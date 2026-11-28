@@ -264,15 +264,26 @@ int kp_hd_loader_request(KpHdLoader *l, int32_t page, const KpHdSource *source, 
 	return rc;
 }
 
-int kp_hd_loader_result(KpHdLoader *l, KpHdLoaded *out, int wait)
+int kp_hd_loader_threaded(const KpHdLoader *l) { return l->thread != NULL; }
+
+int kp_hd_loader_result(KpHdLoader *l, KpHdLoaded *out, int wait, uint32_t generation)
 {
 	int got = 0;
-	if (!l->thread) { /* no thread: the requests whose ranges came, in order (wait cannot block the web's frame) */
-		while (l->request_count > 0) {
+	if (!l->thread) { /* no thread: the first request, once its ranges came (wait cannot block the web's frame); one a
+	                   * call, so that the frame's limit on the pages it takes bounds the decoding the main thread does
+	                   * too; a stale request dropped unread */
+		while (l->request_count > 0 && l->result_count == 0) {
 			Request *r = &l->requests[l->request_head];
 			KpHdLoaded loaded;
 			uint8_t *light[KP_HD_LIGHTS] = { NULL };
-			int k, pending = kp_fetch_state(r->diffuse) == KP_FETCH_PENDING || kp_fetch_state(r->team) == KP_FETCH_PENDING;
+			int k, pending;
+			if (r->generation != generation) {
+				forget(r);
+				l->request_head = (l->request_head + 1) % l->request_cap;
+				l->request_count--;
+				continue;
+			}
+			pending = kp_fetch_state(r->diffuse) == KP_FETCH_PENDING || kp_fetch_state(r->team) == KP_FETCH_PENDING;
 			for (k = 0; k < KP_HD_LIGHTS && r->lit; k++) pending = pending || kp_fetch_state(r->light[k]) == KP_FETCH_PENDING;
 			if (pending) break;
 			if (r->source->url[0]) {

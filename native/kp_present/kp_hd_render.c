@@ -140,9 +140,9 @@ int kp_hd_terrain_relink(KpHdTerrain *a, const uint16_t *ids)
 }
 
 int kp_hd_terrain_build(KpHdTerrain *a, const KpHdTileset *t, const uint16_t *ids, int32_t map_w, int32_t map_h,
-	KpError *err)
+	const uint16_t *extra, int32_t extra_count, KpError *err)
 {
-	int32_t *slot_of, used = 0, cell, rows, fit, per_layer;
+	int32_t *slot_of, used = 0, cell, rows, fit, per_layer, room;
 	size_t tile_bytes = KP_HD_TILE_BC1(t->size), row_blocks, layer_bytes;
 	int32_t tile_blocks = t->size / 4, y;
 	memset(a, 0, sizeof *a);
@@ -162,6 +162,11 @@ int kp_hd_terrain_build(KpHdTerrain *a, const KpHdTileset *t, const uint16_t *id
 	}
 	/* layers of at most SIDE x SIDE; one layer only as tall as its slots */
 	fit = KP_HD_TERRAIN_SIDE / t->size > 0 ? KP_HD_TERRAIN_SIDE / t->size : 1;
+	room = fit * fit * KP_HD_TERRAIN_LAYERS;
+	for (cell = 0; cell < extra_count && used < room; cell++) { /* the ones the map may show later, while they fit */
+		int32_t id = extra[cell] & 0x7fff;
+		if (id < t->count && slot_of[id] < 0) slot_of[id] = used++;
+	}
 	a->columns = fit;
 	rows = used > 0 ? (used + fit - 1) / fit : 1;
 	a->rows = rows < fit ? rows : fit;

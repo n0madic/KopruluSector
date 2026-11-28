@@ -1740,13 +1740,13 @@ static void hd_water_masks_and_normals(KpT *T)
 	ts.water_map = wmap;
 	ts.water_masks = masks;
 	ts.water_mask_count = 1;
-	kp_t_eq(T, kp_hd_terrain_build(&at, &ts, ids, 2, 1, &e), 0, "built");
+	kp_t_eq(T, kp_hd_terrain_build(&at, &ts, ids, 2, 1, NULL, 0, &e), 0, "built");
 	kp_t_ok(T, at.water != NULL, "the map has water");
 	kp_t_ok(T, at.water[0] == 200 && at.water[3 * at.w + 3] == 200, "slot 0 (megatile 1): its mask");
 	kp_t_ok(T, at.water[4] == 0, "slot 1 (megatile 0): dry");
 	kp_hd_terrain_free(&at);
 	ts.tiles = NULL; /* the original's art with the water masks: the slots and masks alone */
-	kp_t_eq(T, kp_hd_terrain_build(&at, &ts, ids, 2, 1, &e), 0, "built without tiles");
+	kp_t_eq(T, kp_hd_terrain_build(&at, &ts, ids, 2, 1, NULL, 0, &e), 0, "built without tiles");
 	kp_t_ok(T, at.blocks == NULL && at.size == 0 && at.slots[0] == 0 && at.water && at.water[0] == 200,
 		"no blocks; the slots and masks");
 	kp_hd_terrain_free(&at);
@@ -1774,7 +1774,7 @@ static void hd_ui_index_and_atlas(KpT *T)
 	KpHdUiPlace *p;
 	KpError e;
 	int32_t first, count;
-	int flags, fresh;
+	int flags, fresh, k;
 	memset(aset, 0, sizeof aset);
 	memset(frms, 0, sizeof frms);
 	memset(imgs, 0x5a, sizeof imgs);
@@ -1799,16 +1799,48 @@ static void hd_ui_index_and_atlas(KpT *T)
 	kp_hd_ui_frame(&u, 2, &f);
 	kp_t_ok(T, f.size == 8 && f.w == 4 && file[f.offset] == 0x5a, "a frame's image in IMGS");
 	kp_t_eq(T, kp_hd_ui_atlas_init(&a, 16, 2, 4), 0, "atlas");
-	p = kp_hd_ui_atlas_place(&a, 0, 6, 6, &fresh);
-	kp_t_ok(T, p && fresh && p->layer == 0 && p->x == 0, "the first frame");
-	kp_t_ok(T, kp_hd_ui_atlas_place(&a, 0, 6, 6, &fresh) == p && !fresh, "placed once");
-	p = kp_hd_ui_atlas_place(&a, 1, 6, 4, &fresh);
-	kp_t_ok(T, p && p->x == 8 && p->y == 0, "beside it on its shelf, past the gap");
-	p = kp_hd_ui_atlas_place(&a, 2, 12, 12, &fresh);
-	kp_t_ok(T, p && p->layer == 1, "too tall for the rest of layer 0: layer 1");
+	kp_t_ok(T, a.layers == 1 && a.layers_max == 2, "one layer to begin with");
+	for (k = 0; k < 2; k++) { /* on one layer, then on two: the frames placed again */
+		p = kp_hd_ui_atlas_place(&a, 0, 6, 6, &fresh);
+		kp_t_ok(T, p && fresh && p->layer == 0 && p->x == 0, "the first frame");
+		kp_t_ok(T, kp_hd_ui_atlas_place(&a, 0, 6, 6, &fresh) == p && !fresh, "placed once");
+		p = kp_hd_ui_atlas_place(&a, 1, 6, 4, &fresh);
+		kp_t_ok(T, p && p->x == 8 && p->y == 0, "beside it on its shelf, past the gap");
+		p = kp_hd_ui_atlas_place(&a, 2, 12, 12, &fresh);
+		if (k == 0) {
+			uint32_t generation = a.generation;
+			kp_t_ok(T, p == NULL, "too tall for the rest of the only layer");
+			kp_hd_ui_atlas_full(&a);
+			kp_t_ok(T, a.layers == 2 && a.generation == generation + 1 && a.places[0].w == 0,
+				"full: a layer more, emptied");
+		} else {
+			kp_t_ok(T, p && p->layer == 1, "too tall for the rest of layer 0: layer 1");
+		}
+	}
 	kp_t_ok(T, kp_hd_ui_atlas_place(&a, 3, 14, 14, &fresh) == NULL, "fits nowhere");
-	kp_hd_ui_atlas_reset(&a);
+	kp_hd_ui_atlas_full(&a);
+	kp_t_eq(T, a.layers, 2, "at its most layers: emptied alone");
 	kp_t_ok(T, (p = kp_hd_ui_atlas_place(&a, 3, 14, 14, &fresh)) != NULL && fresh && p->layer == 0, "after a reset");
+	kp_hd_ui_atlas_free(&a);
+	/* a frame of an earlier draw holding the room empties the atlas without a layer more; the frames of one draw that
+	 * do not fit add one */
+	kp_t_eq(T, kp_hd_ui_atlas_init(&a, 16, 3, 4), 0, "atlas");
+	kp_t_ok(T, kp_hd_ui_atlas_fits(&a, 14, 14) && !kp_hd_ui_atlas_fits(&a, 15, 14) && !kp_hd_ui_atlas_fits(&a, 0, 4),
+		"a frame and its gap within a layer");
+	kp_hd_ui_atlas_draw(&a);
+	kp_t_ok(T, kp_hd_ui_atlas_place(&a, 0, 12, 12, &fresh) != NULL, "the first screen's frame");
+	kp_hd_ui_atlas_draw(&a);
+	kp_t_ok(T, kp_hd_ui_atlas_place(&a, 1, 12, 12, &fresh) == NULL, "the next screen's finds no room");
+	kp_t_eq(T, kp_hd_ui_atlas_full(&a), 0, "the first screen's frame held it: emptied, not grown");
+	kp_t_eq(T, a.layers, 1, "one layer still");
+	kp_hd_ui_atlas_draw(&a);
+	kp_t_ok(T, kp_hd_ui_atlas_place(&a, 1, 12, 12, &fresh) != NULL && fresh, "the next screen's placed");
+	kp_t_ok(T, kp_hd_ui_atlas_place(&a, 0, 12, 12, &fresh) == NULL, "a second frame of one draw finds no room");
+	kp_t_eq(T, kp_hd_ui_atlas_full(&a), 1, "every frame this draw's: a layer more");
+	kp_t_ok(T, a.layers == 2 && a.places[1].w == 0, "two layers, emptied");
+	kp_hd_ui_atlas_draw(&a);
+	kp_t_ok(T, kp_hd_ui_atlas_place(&a, 1, 12, 12, &fresh) != NULL && kp_hd_ui_atlas_place(&a, 0, 12, 12, &fresh) != NULL
+		&& a.places[0].layer == 1, "both on two layers");
 	kp_hd_ui_atlas_free(&a);
 }
 
@@ -1842,7 +1874,7 @@ static void hd_terrain_atlas_slots(KpT *T)
 	ts.count = 3;
 	ts.size = 8;
 	ts.tiles = tiles;
-	kp_t_eq(T, kp_hd_terrain_build(&a, &ts, ids, 2, 2, &e), 0, "built");
+	kp_t_eq(T, kp_hd_terrain_build(&a, &ts, ids, 2, 2, NULL, 0, &e), 0, "built");
 	kp_t_ok(T, a.slots[0] == 0 && a.slots[1] == 1 && a.slots[2] == 0 && a.slots[3] == 2, "slots by first use, bit 15 off");
 	kp_t_eq(T, a.columns, KP_HD_TERRAIN_SIDE / 8, "slots a row");
 	kp_t_eq(T, a.w, KP_HD_TERRAIN_SIDE, "the atlas's width");
@@ -1857,7 +1889,7 @@ static void hd_terrain_atlas_slots(KpT *T)
 		kp_t_ok(T, a.slots[0] == 1 && a.slots[1] == 0 && a.slots[2] == 2 && a.slots[3] == 2, "the shown megatiles' slots");
 		kp_hd_terrain_free(&a);
 		ts.count = 3;
-		kp_t_eq(T, kp_hd_terrain_build(&a, &ts, shown, 2, 2, &e), 0, "built");
+		kp_t_eq(T, kp_hd_terrain_build(&a, &ts, shown, 2, 2, NULL, 0, &e), 0, "built");
 		shown[3] = 2;
 		kp_t_eq(T, kp_hd_terrain_relink(&a, shown), 0, "a megatile the atlas has");
 		shown[3] = 0x7000; /* past the tileset: the first, which this atlas has */
@@ -1867,8 +1899,19 @@ static void hd_terrain_atlas_slots(KpT *T)
 	{ /* one the atlas lacks: built again */
 		static const uint16_t two[4] = { 2, 2, 2, 2 };
 		const uint16_t more[4] = { 2, 2, 2, 1 };
-		kp_t_eq(T, kp_hd_terrain_build(&a, &ts, two, 2, 2, &e), 0, "built");
+		kp_t_eq(T, kp_hd_terrain_build(&a, &ts, two, 2, 2, NULL, 0, &e), 0, "built");
 		kp_t_eq(T, kp_hd_terrain_relink(&a, more), 1, "a megatile without a slot");
+		kp_hd_terrain_free(&a);
+	}
+	{ /* creep's megatiles given up front: slots after the map's, before the map shows them */
+		static const uint16_t two[4] = { 2, 2, 2, 2 };
+		static const uint16_t creep[3] = { 1, 0x8002, 7 }; /* 2 the map's already, 7 past the tileset */
+		const uint16_t more[4] = { 2, 2, 2, 1 };
+		kp_t_eq(T, kp_hd_terrain_build(&a, &ts, two, 2, 2, creep, 3, &e), 0, "built");
+		kp_t_ok(T, a.slot_of[2] == 0 && a.slot_of[1] == 1, "creep's megatile after the map's");
+		kp_t_eq(T, a.slot_of[0], -1, "none for one neither shows");
+		kp_t_eq(T, a.blocks[2 * 8], 2, "slot 1: tile 1");
+		kp_t_eq(T, kp_hd_terrain_relink(&a, more), 0, "creep's megatile shown: relinked, not built again");
 		kp_hd_terrain_free(&a);
 	}
 }
@@ -1900,7 +1943,7 @@ static void hd_terrain_atlas_layers(KpT *T)
 	ts.tiles = tiles;
 	ts.water_map = water_map;
 	ts.water_masks = masks;
-	kp_t_eq(T, kp_hd_terrain_build(&a, &ts, ids, TILES, 1, &e), 0, "%s", e.msg);
+	kp_t_eq(T, kp_hd_terrain_build(&a, &ts, ids, TILES, 1, NULL, 0, &e), 0, "%s", e.msg);
 	if (!a.blocks) kp_t_fail(T, "no atlas");
 	kp_t_ok(T, a.columns == 2 && a.rows == 2 && a.layers == 2, "%d x %d slots, %d layers", (int)a.columns,
 		(int)a.rows, (int)a.layers);
@@ -1922,9 +1965,14 @@ static void hd_terrain_atlas_layers(KpT *T)
 		ts.count = n;
 		ts.tiles = NULL; /* the slots alone */
 		ts.water_map = NULL;
-		kp_t_eq(T, kp_hd_terrain_build(&b, &ts, many, n, 1, &e), -1, "refused");
+		kp_t_eq(T, kp_hd_terrain_build(&b, &ts, many, n, 1, NULL, 0, &e), -1, "refused");
 		kp_t_ok(T, strstr(e.msg, "layers") != NULL, "%s", e.msg);
 		kp_t_ok(T, b.slots == NULL && b.slot_of == NULL, "nothing kept");
+		/* a map that fills the layers: the megatiles it may show later are left out, not the map refused */
+		kp_t_eq(T, kp_hd_terrain_build(&b, &ts, many, n - 1, 1, many + n - 1, 1, &e), 0, "%s", e.msg);
+		kp_t_eq(T, b.layers, KP_HD_TERRAIN_LAYERS, "every layer");
+		kp_t_eq(T, b.slot_of[n - 1], -1, "no slot past the layers");
+		kp_hd_terrain_free(&b);
 	}
 }
 
@@ -1954,7 +2002,7 @@ static void terrain_creep_edges(KpT *T)
 	kp_t_defer(T, free, file);
 	kp_t_eq(T, kp_hd_tileset_load(&ts, file, size, "test", &e), 0, "%s", e.msg);
 	kp_t_ok(T, ts.edge_count == 2 && ts.edges && ts.edges[4 * 4 * 4 + 3] == 255, "two edge tiles of RGBA8");
-	kp_t_eq(T, kp_hd_terrain_build(&a, &ts, ids, 1, 1, &e), 0, "built");
+	kp_t_eq(T, kp_hd_terrain_build(&a, &ts, ids, 1, 1, NULL, 0, &e), 0, "built");
 	kp_t_ok(T, a.edges == ts.edges && a.edge_count == 2, "the atlas carries the edges");
 	kp_hd_terrain_free(&a);
 	sections[2].size--;

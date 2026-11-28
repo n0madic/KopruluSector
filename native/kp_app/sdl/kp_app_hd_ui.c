@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define UI_ATLAS_LAYERS 4
+#define UI_ATLAS_LAYERS 4 /* at most: it grows as the frames shown need (kp_hd_ui_atlas_full) */
 #define UI_ATLAS_SIZE_HD 4096  /* an atlas layer's side for the HD art (x4) */
 #define UI_ATLAS_SIZE_HD2 2048 /* and for HD2 (x2) */
 #define UI_LUMA_MIN (8.0f / 255.0f)
@@ -401,10 +401,16 @@ void kp_hd_ui_draw(KpApp *a, KpCanvas *c)
 		return;
 	}
 	if (u->gfx_generation != u->atlas.generation) { /* kp_gfx's atlas emptied with ours (or lost with a context) */
-		kp_gfx_ui_atlas(a->gfx, u->atlas.size, u->atlas.layers);
+		while (kp_gfx_ui_atlas(a->gfx, u->atlas.size, u->atlas.layers) != 0 && u->atlas.layers > 1) {
+			/* a grown texture the GPU could not make: back to the layers it held, the most from here on */
+			u->atlas.layers_max = --u->atlas.layers;
+			kp_hd_ui_atlas_reset(&u->atlas);
+			SDL_Log("hd ui: the atlas could not take another layer: %d layers at most", (int)u->atlas.layers_max);
+		}
 		u->gfx_generation = u->atlas.generation;
 	}
 	u->draws++;
+	kp_hd_ui_atlas_draw(&u->atlas);
 	count = c->canvas.item_count;
 	u->item_count = 0;
 	if (count + 1 > u->item_cap) {
@@ -440,6 +446,10 @@ void kp_hd_ui_draw(KpApp *a, KpCanvas *c)
 				continue;
 			}
 			kp_hd_ui_frame(&u->index, frame, &f);
+			if (!kp_hd_ui_atlas_fits(&u->atlas, f.w, f.h)) { /* larger than a layer: no emptying places it */
+				u->states[k] = KP_HD_UI_ITEM_NO_ART;
+				continue;
+			}
 			rgba = NULL;
 			if (u->atlas.places[frame].w == 0 && (got = frame_texels(u, frame, &f, &rgba)) <= 0) { /* SD meanwhile */
 				if (got < 0) u->states[k] = KP_HD_UI_ITEM_FAILED;
@@ -503,7 +513,12 @@ void kp_hd_ui_draw(KpApp *a, KpCanvas *c)
 			}
 		}
 	}
-	if (full) kp_hd_ui_atlas_reset(&u->atlas);
+	if (full || u->cursor_full) {
+		u->cursor_full = 0;
+		if (kp_hd_ui_atlas_full(&u->atlas)) {
+			SDL_Log("hd ui: the atlas grew to %d layers of %d", (int)u->atlas.layers, (int)u->atlas.layers_max);
+		}
+	}
 	kp_gfx_ui_items(a->gfx, u->items, count);
 }
 
@@ -601,14 +616,15 @@ void kp_hd_ui_cursor(KpApp *a, int drawn)
 		return;
 	}
 	kp_hd_ui_frame(&u->index, frame, &f);
-	if (u->gfx_generation != u->atlas.generation
+	if (u->gfx_generation != u->atlas.generation || !kp_hd_ui_atlas_fits(&u->atlas, f.w, f.h)
 		|| (u->atlas.places[frame].w == 0 && frame_texels(u, frame, &f, &rgba) <= 0)) {
 		kp_gfx_ui_cursor(a->gfx, NULL, NULL, 0); /* the atlas is made on the next canvas frame, or the frame comes */
 		return;
 	}
 	if (!(p = kp_hd_ui_atlas_place(&u->atlas, frame, f.w, f.h, &fresh))) {
 		free(rgba);
-		kp_gfx_ui_cursor(a->gfx, NULL, NULL, 0); /* emptied on the next canvas frame */
+		u->cursor_full = 1; /* emptied by the next canvas frame */
+		kp_gfx_ui_cursor(a->gfx, NULL, NULL, 0);
 		return;
 	}
 	if (fresh && rgba) kp_gfx_ui_atlas_put(a->gfx, p->layer, p->x, p->y, f.w, f.h, rgba);

@@ -464,7 +464,9 @@ step "the data's checks start in the background (build/early-checks.log: the lan
 early_checks >build/early-checks.log 2>&1 &
 EARLY_CHECKS=$!
 # test_gfx compiles kp_gfx's shaders with glslang's validator, the only check of them before a context runs them: the
-# native suites fail without it (KP_TEST_GLSLANG), the wasm ones under node, which cannot run it, skip it
+# native suites fail without it (KP_TEST_GLSLANG), the wasm ones under node, which cannot run it, skip it; and a stage
+# of kp_gfx_gpu_shaders.c without its metallib fails them too (KP_TEST_METALLIB: the file written where Xcode's Metal
+# toolchain was not would leave Metal compiling every stage at the product's start)
 if ! command -v glslangValidator >/dev/null; then
   echo "ci: glslangValidator (glslang) is needed for test_gfx's shader checks (brew install glslang)" >&2
   exit 2
@@ -521,7 +523,7 @@ if [ -z "${KOPRULU_SCR:-}" ]; then
   # the HUD's tests lay out over the consoles' art, which only a Remastered install has (ADR 0011; kp_t_console_art)
   echo "ci: no KOPRULU_SCR: the HUD's tests of the console in test_hud SKIP" >&2
 fi
-c_suites native build/cmake/kp_test all "" "" KP_TEST_GLSLANG=1 "$RES_ORIGINAL" "$RES_SCR"
+c_suites native build/cmake/kp_test all "" "" KP_TEST_GLSLANG=1 KP_TEST_METALLIB=1 "$RES_ORIGINAL" "$RES_SCR"
 # A current LLVM clang (17 or later, not Apple's) for what the default compiler's sanitizers lack: -fsanitize=function
 # (in `undefined` since clang 17, a call through a pointer of another function type) and LeakSanitizer on macOS.
 # KOPRULU_CLANG=<clang> names one; else Homebrew's llvm, else a clang on the PATH that qualifies.
@@ -559,7 +561,7 @@ else
   step "C suites under ASan and UBSan (no clang 17 or later for -fsanitize=function and leaks; KOPRULU_CLANG=<clang>)"
   logged build/native_asan_build.log 0 cmake --build build/cmake-asan
   c_suites asan build/cmake-asan/kp_test long "" "$(cc --version | head -n 1)" \
-    KP_TEST_GLSLANG=1 KP_TEST_LOGS=build/c-tests-asan "$RES_ORIGINAL" "$RES_SCR"
+    KP_TEST_GLSLANG=1 KP_TEST_METALLIB=1 KP_TEST_LOGS=build/c-tests-asan "$RES_ORIGINAL" "$RES_SCR"
 fi
 build/cmake-asan/kp_hd_phone --selftest | tail -1
 if [ -n "$LLVM_CLANG" ]; then
@@ -570,7 +572,7 @@ if [ -n "$LLVM_CLANG" ]; then
   # kp_test -j counts a job whose process fails after its tests passed (a leak report at exit) as a failure
   c_suites asan-llvm build/cmake-asan-llvm/kp_test long "" "$("$LLVM_CLANG" --version | head -n 1)" \
     ASAN_OPTIONS=detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1 \
-    KP_TEST_GLSLANG=1 KP_TEST_LOGS=build/c-tests-asan-llvm "$RES_ORIGINAL" "$RES_SCR"
+    KP_TEST_GLSLANG=1 KP_TEST_METALLIB=1 KP_TEST_LOGS=build/c-tests-asan-llvm "$RES_ORIGINAL" "$RES_SCR"
   build/cmake-asan-llvm/kp_hd_phone --selftest | tail -1 # the codecs without the ASTC encoder
 fi
 # The fuzzing (ADR 0022, stage T2): the full mode's, every libFuzzer target of tools/fuzz.sh KOPRULU_FUZZ_TIME seconds

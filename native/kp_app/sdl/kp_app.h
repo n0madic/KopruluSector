@@ -127,8 +127,11 @@ void kp_hd_loader_free(KpHdLoader *l);
  * team mask's red) when decode is set, else with light (not NULL) its lighting layers' blocks at those offsets. */
 int kp_hd_loader_request(KpHdLoader *l, int32_t page, const KpHdSource *source, int32_t local, uint32_t diffuse_offset,
 	uint32_t team_offset, const uint32_t *light, int32_t page_size, int format, int decode, uint32_t generation);
-/* A page read, if any (wait: until one is, while any is asked for); 0 none. */
-int kp_hd_loader_result(KpHdLoader *l, KpHdLoaded *out, int wait);
+/* A page read, if any (wait: until one is, while any is asked for); 0 none. Without a thread a request of another
+ * generation than `generation` is dropped unread (the main thread decodes none it would throw away). */
+int kp_hd_loader_result(KpHdLoader *l, KpHdLoaded *out, int wait, uint32_t generation);
+/* Whether the loader reads and decodes on a thread of its own (else the main thread does, in kp_hd_loader_result). */
+int kp_hd_loader_threaded(const KpHdLoader *l);
 void kp_hd_loaded_free(KpHdLoaded *r);
 
 /* An HD portrait being shown (kp_app_hd_ui.c, stage R4e): its clip read whole, decoded frame by frame into its place
@@ -161,6 +164,7 @@ typedef struct {
 	KpResReader *reader;    /* the install's files, the repack's open group: read here, on the main thread */
 	KpHdUiAtlas atlas;
 	uint32_t gfx_generation; /* the atlas's generation kp_gfx's texture was made for */
+	int cursor_full;        /* the cursor's frame found no room: the next draw empties the atlas (kp_hd_ui_atlas_full) */
 	float *items;           /* the item table of the frame */
 	uint8_t *states;        /* and per item what became of its HD image (KP_HD_UI_ITEM_*) */
 	int32_t item_cap, item_count;
@@ -244,14 +248,18 @@ typedef struct {
  * when it is there, HD (x4) above KP_HD_X4_SCALE on a computer, else HD2. */
 #define KP_HD_AUTO_SCALE 2.0
 #define KP_HD_X4_SCALE 3.0
-/* The memory the HD pages' slots may take (bytes of texture), and the pages uploaded a frame at most. */
-#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+/* The memory the HD pages' slots may take (bytes of texture; the web's as a phone's, a browser on one running it), and
+ * the pages taken a frame at most: a decoded page (RGBA8 and the team mask, the context taking none of the blocks)
+ * takes about three times a block page's bytes (5 a texel against 1.5), and a loader without a thread (the web)
+ * decodes it on the main thread, one a frame (KP_HD_DECODED_A_FRAME). */
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_EMSCRIPTEN)
 #define KP_HD_BUDGET (384u << 20)
 #else
 #define KP_HD_BUDGET (768u << 20)
 #endif
 #define KP_HD_SLOTS_MAX 256 /* GLES 3.0's least GL_MAX_ARRAY_TEXTURE_LAYERS */
 #define KP_HD_UPLOADS_A_FRAME 4
+#define KP_HD_DECODED_A_FRAME 1
 #define KP_HD_PRIME_PAGES 64 /* the pages the first frame waits for at most */
 
 /* kp_app_cine.c: the cinematics' state (ADR 0015; ADR 0019, stage C4) */

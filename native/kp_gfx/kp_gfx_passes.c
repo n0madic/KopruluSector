@@ -747,11 +747,10 @@ void kp_gfx_effects(KpGfx *g, int32_t sd_scale, int smooth, int water)
 /* The target's pixels a logical pixel of the RGBA world: the original's art's scale, else the HD art's. */
 static float world_scale(const KpGfx *g) { return g->sd_scale > 0 ? (float)g->sd_scale : g->hd_scale; }
 
-void kp_gfx_ui_atlas(KpGfx *g, int32_t size, int32_t layers)
+int kp_gfx_ui_atlas(KpGfx *g, int32_t size, int32_t layers)
 {
-	if (!g->b) return;
-	kp_gb_texture(g->b, KP_TEX_UI_ATLAS, KP_FMT_RGBA8, size, size, layers);
-	g->ui_atlas = 1;
+	g->ui_atlas = g->b && kp_gb_texture(g->b, KP_TEX_UI_ATLAS, KP_FMT_RGBA8, size, size, layers) == 0;
+	return g->ui_atlas ? 0 : -1;
 }
 
 void kp_gfx_ui_atlas_put(KpGfx *g, int32_t layer, int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t *rgba)

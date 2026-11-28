@@ -1056,6 +1056,23 @@ static void terrain_tileset(KpT *T)
 	}
 	kp_t_eq(T, ts->megatiles, 40, "megatile flags 0..39");
 	kp_t_eq(T, ts->edge_count, 2, "creep's two edge frames");
+	{ /* creep's sixteen megatiles: those a map of the tile words creep writes (0x10..0x1f) imports to */
+		uint16_t creep[KP_CREEP_MEGATILES], imported[KP_CREEP_MEGATILES];
+		uint8_t words[2 * KP_CREEP_MEGATILES];
+		KpMission m;
+		int64_t bad = -1;
+		memset(&m, 0, sizeof m);
+		for (k = 0; k < KP_CREEP_MEGATILES; k++) kp_le_put16(words + 2 * k, (uint32_t)(0x10 + k));
+		m.width = KP_CREEP_MEGATILES;
+		m.height = 1;
+		m.tiles.data = words;
+		m.tiles.size = sizeof words;
+		kp_t_eq(T, kp_terrain_import(&m, ts, imported, &bad), 0, "a row of creep's tile words imported");
+		kp_t_eq(T, kp_tileset_creep_megatiles(ts, creep), KP_CREEP_MEGATILES, "group 1's megatiles");
+		for (k = 0; k < KP_CREEP_MEGATILES; k++) {
+			kp_t_eq(T, creep[k], imported[k] & 0x7fff, "creep's megatile %d", k);
+		}
+	}
 	kp_t_ok(T, ts->edges != NULL, "the edges' indices");
 	kp_t_eq(T, ts->edges[0], 5, "the full edge's index");
 	kp_t_eq(T, ts->edges[29 * 64 + 32 + 30], 7, "the corner edge's first pixel at (30, 29)");

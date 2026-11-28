@@ -50,7 +50,7 @@ tools and the suites only). `kp_oracle` (`kp_oracle_main.c`, `kp_oracle_cli_ui.c
 (`build/cmake/kp_oracle` or `KP_ORACLE`).
 
 `kp_test` (`tests/c`) runs the C suites: `kp_test [SUITE[:TEST[@I/N]]]`, `kp_test -j N` (a sharded test's shards and
-the other suites in parallel processes, the logs in `KP_TEST_LOGS`, default `build/c-tests`; `KP_TEST_EXEC` starts
+the other suites in parallel processes, the logs in `KP_TEST_LOGS`, default `build/c-tests`; `KP_TEST_METALLIB=1` (set by `tools/ci.sh`) fails `test_gfx` for an SDL_GPU stage without its metallib, which elsewhere only warns; `KP_TEST_EXEC` starts
 the jobs with another program: `node build/cmake-wasm/kp_test.js` runs them in WebAssembly, the HTML5 proxy of the
 deterministic core). `kp_t_eq`/`kp_t_ok` end the test, `kp_t_pcall` catches a game's failure, `kp_t_mine` takes a
 shard's items, `kp_t_read`/`kp_t_has`/`kp_t_golden`/`kp_t_game` release what they made at the test's end, a game's

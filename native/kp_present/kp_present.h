@@ -678,10 +678,11 @@ typedef struct {
 
 int kp_hd_water_load(KpHdWater *w, const uint8_t *data, size_t size, const char *name, KpError *err);
 
-/* The atlas of the megatiles ids show; a tileset whose tiles are NULL gives the slots and water masks alone (blocks
- * NULL: the original's art drawn with the water masks, stage R5). */
+/* The atlas of the megatiles ids show, then of the extra_count in extra the map may show later (creep's,
+ * kp_tileset_creep_megatiles), while its layers hold them; a tileset whose tiles are NULL gives the slots and water masks
+ * alone (blocks NULL: the original's art drawn with the water masks, stage R5). */
 int kp_hd_terrain_build(KpHdTerrain *a, const KpHdTileset *t, const uint16_t *ids, int32_t map_w, int32_t map_h,
-	KpError *err);
+	const uint16_t *extra, int32_t extra_count, KpError *err);
 /* The cells' slots again for the megatiles the map shows now (creep, the remembered terrain): 0, or 1 when one of them
  * has no slot (the caller builds the atlas again). */
 int kp_hd_terrain_relink(KpHdTerrain *a, const uint16_t *ids);
@@ -772,26 +773,38 @@ typedef struct {
 void kp_hd_ui_count_coverage(const KpUiCanvas *v, const KpHdUiCovered *items, int32_t count, KpHdUiCoverage *out);
 
 /* The interface's HD atlas (kp_hd_ui.c): layers of size squared texels where the frames shown are placed along
- * shelves as they are first needed; full, it is emptied (kp_hd_ui_atlas_reset) and the frames placed again. */
+ * shelves as they are first needed. It starts with one layer and takes one more, up to layers_max, only when the frames
+ * of one draw do not fit; a frame of an earlier draw holding room empties it instead (kp_hd_ui_atlas_full), the frames
+ * placed again either way: a screen's art takes the layers it needs, not the 4 x 64 MiB of HD's up front. */
 #define KP_HD_UI_ATLAS_LAYERS 8
 typedef struct {
 	int32_t layer, x, y, w, h; /* w 0: not placed */
+	uint32_t drawn;            /* the atlas's draw that last placed or found it */
 	uint8_t tint[3];           /* [0]: the luminance of the image's light texels (a tinted frame's colour is over it) */
 } KpHdUiPlace;
 
 typedef struct {
-	int32_t size, layers;
+	int32_t size, layers, layers_max; /* layers: the ones in use, the texture's */
 	int32_t shelf_x[KP_HD_UI_ATLAS_LAYERS], shelf_y[KP_HD_UI_ATLAS_LAYERS], shelf_h[KP_HD_UI_ATLAS_LAYERS];
 	KpHdUiPlace *places;       /* per HDUI frame */
 	int32_t frame_count;
 	uint32_t generation;       /* counts the resets: the texels of an earlier one are gone */
+	uint32_t draw;             /* counts the draws (kp_hd_ui_atlas_draw) */
 } KpHdUiAtlas;
 
-int kp_hd_ui_atlas_init(KpHdUiAtlas *a, int32_t size, int32_t layers, int32_t frame_count);
+int kp_hd_ui_atlas_init(KpHdUiAtlas *a, int32_t size, int32_t layers_max, int32_t frame_count);
 void kp_hd_ui_atlas_free(KpHdUiAtlas *a);
+/* Emptied at the layers it has (a lost context's texels gone); generation counts it. */
 void kp_hd_ui_atlas_reset(KpHdUiAtlas *a);
-/* The place of a frame, placed before or now (w x h texels, *fresh set: its texels to upload); NULL when it does not
- * fit (the caller resets the atlas and tries again on the next frame). */
+/* A new draw: the frames placed or found from here on are its own. */
+void kp_hd_ui_atlas_draw(KpHdUiAtlas *a);
+/* A frame of this draw did not fit: emptied, with one layer more (fewer than layers_max) when every placed frame is
+ * this draw's (no earlier draw's frame holds room); 1 when it grew (the caller's texture made anew at layers), else 0. */
+int kp_hd_ui_atlas_full(KpHdUiAtlas *a);
+/* Whether a frame of w x h texels fits an empty layer (one that does not has no HD art: no emptying places it). */
+int kp_hd_ui_atlas_fits(const KpHdUiAtlas *a, int32_t w, int32_t h);
+/* The place of a frame, placed before or now (w x h texels, *fresh set: its texels to upload), stamped with the draw;
+ * NULL when it does not fit (the caller calls kp_hd_ui_atlas_full and tries again on the next frame). */
 KpHdUiPlace *kp_hd_ui_atlas_place(KpHdUiAtlas *a, int32_t frame, int32_t w, int32_t h, int *fresh);
 
 /* BC1 (bc3 0) or BC3 blocks of a w x h image decoded to RGBA8 (kp_bcn.c). */
@@ -958,6 +971,11 @@ void kp_tileset_free(KpTileset *t);
 /* ImportMapTiles 0x445720 over the mission's MTXM: the megatile id of each cell (bit 15 the tile's high bit), w * h;
  * -1 with *bad_cell when a tile selects a missing CV5 group. */
 int kp_terrain_import(const KpMission *m, const KpTileset *t, uint16_t *ids, int64_t *bad_cell);
+/* The megatiles creep may show: CV5 group 1's sixteen, the tile words 0x10..0x1f (kp_creep.c writes 0x10..0x1c, its
+ * thirteen variants; the rest a harmless superset), into out, their count (0: the tileset has no group 1). The HD
+ * terrain atlas gives them slots up front, so creep's spread builds none. */
+#define KP_CREEP_MEGATILES 16
+int32_t kp_tileset_creep_megatiles(const KpTileset *t, uint16_t out[KP_CREEP_MEGATILES]);
 /* The creep edge the game draws over a tile of megatile word `word` and border byte `border` (kp_creep.c): 1 + the frame
  * of the tileset's edges (border - 1, 0x4c03b0) where the word has bit 15 (0x40ad1b) and the frame is one of `edges`,
  * else 0. */

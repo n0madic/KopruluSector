@@ -208,6 +208,14 @@ void kp_tileset_free(KpTileset *t)
 	memset(t, 0, sizeof *t);
 }
 
+int32_t kp_tileset_creep_megatiles(const KpTileset *t, uint16_t out[KP_CREEP_MEGATILES])
+{
+	int32_t k;
+	if (!t->cv5 || t->groups < 2) return 0;
+	for (k = 0; k < KP_CREEP_MEGATILES; k++) out[k] = (uint16_t)kp_le_u16(t->cv5 + CV5_RECORD + 20 + 2 * (size_t)k);
+	return KP_CREEP_MEGATILES;
+}
+
 int kp_terrain_import(const KpMission *m, const KpTileset *t, uint16_t *ids, int64_t *bad_cell)
 {
 	int64_t n = (int64_t)m->width * (int64_t)m->height;

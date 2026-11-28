@@ -43,7 +43,8 @@ tiles and water in ETC2 ([ADR 0013](0013-remastered-data-source-and-hd.md)). SDL
    `kp_gfx_gpu_shaders.c`, is committed: the platforms' builds and the hosted CI need none of these tools (the phones'
    and the web's builds leave the metallibs out, `KP_GFX_NO_METALLIB`). test_gfx checks the file against the transform
    (each stage's reflection and the SHA-256 of its text) and each metallib against its MSL (the SHA-256 it was built
-   from, Metal's library magic).
+   from, Metal's library magic). Since 2026-11-29 `tools/ci.sh` sets `KP_TEST_METALLIB=1`, under which a stage
+   without its metallib fails the check (elsewhere it still only warns): a cold Metal cache compiles the MSL in seconds.
 5. **Every slot a stage declares is bound.** A slot the pass does not bind reads a zero texel of its kind, as on GL.
    glslang keeps unused samplers, and SDL_GPU checks that each is bound.
 6. **The pipelines are built when the backend starts**, from a table of the draw states the passes use. A failure there

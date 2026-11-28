@@ -386,7 +386,10 @@ static void gpu_glsl_lays_out_the_declarations(KpT *T)
 
 /* A stage's metallib (where the generator had Xcode's Metal toolchain, or kept one) is built from the MSL beside it:
  * the SHA-256 it records is that MSL's, so an MSL changed without its metallib fails here. The builds without SDL_GPU
- * (KP_GFX_NO_METALLIB) have none. */
+ * (KP_GFX_NO_METALLIB) have none. A stage without one, the file written where no Metal toolchain was, passes alone
+ * (Metal compiles its MSL at the start: 4.6 s instead of 0.26 s on a cold macOS start), unless KP_TEST_METALLIB is set
+ * (tools/ci.sh). */
+#define METALLIB_REQUIRED "KP_TEST_METALLIB"
 static void gpu_metallib_is_its_msls(KpT *T, const KpGfxGpuShader *sh, int n)
 {
 #ifdef KP_GFX_NO_METALLIB
@@ -394,7 +397,11 @@ static void gpu_metallib_is_its_msls(KpT *T, const KpGfxGpuShader *sh, int n)
 #else
 	char hex[2 * KP_SHA256_SIZE + 1];
 	uint8_t digest[KP_SHA256_SIZE];
-	if (!sh->metallib) return; /* Metal compiles its MSL at the start (the generator warned) */
+	if (!sh->metallib) { /* Metal compiles its MSL at the start (the generator warned) */
+		kp_t_ok(T, getenv(METALLIB_REQUIRED) == NULL,
+			"stage %d has no metallib: regenerate native/kp_gfx/kp_gfx_gpu_shaders.c with Xcode's Metal toolchain", n);
+		return;
+	}
 	kp_sha256(sh->msl, sh->msl_size, digest);
 	kp_sha256_hex(digest, hex);
 	kp_t_ok(T, sh->metallib_msl_sha256 && strcmp(hex, sh->metallib_msl_sha256) == 0,
@@ -991,7 +998,7 @@ static void gpu_pipelines_cover_the_passes(KpT *T)
 	f.mode = KP_SCALE_SHARP;
 	f.scale = 1.5;
 	kp_gfx_frame(g, &f);
-	kp_gfx_ui_atlas(g, 16, 1);
+	kp_t_eq(T, kp_gfx_ui_atlas(g, 16, 1), 0, "the interface's atlas made");
 	kp_gfx_ui_items(g, items, 1);
 	kp_gfx_ui_cursor(g, RECT, SRC, 0);
 	kp_gfx_hd(g, 1);

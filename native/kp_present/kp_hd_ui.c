@@ -266,12 +266,13 @@ void kp_hd_ui_count_coverage(const KpUiCanvas *v, const KpHdUiCovered *items, in
 
 /* --- the atlas --- */
 
-int kp_hd_ui_atlas_init(KpHdUiAtlas *a, int32_t size, int32_t layers, int32_t frame_count)
+int kp_hd_ui_atlas_init(KpHdUiAtlas *a, int32_t size, int32_t layers_max, int32_t frame_count)
 {
 	memset(a, 0, sizeof *a);
-	if (layers < 1 || layers > KP_HD_UI_ATLAS_LAYERS || size <= 0) return -1;
+	if (layers_max < 1 || layers_max > KP_HD_UI_ATLAS_LAYERS || size <= 0) return -1;
 	a->size = size;
-	a->layers = layers;
+	a->layers = 1;
+	a->layers_max = layers_max;
 	a->frame_count = frame_count;
 	a->places = (KpHdUiPlace *)calloc((size_t)(frame_count > 0 ? frame_count : 1), sizeof *a->places);
 	if (!a->places) return -1;
@@ -293,6 +294,24 @@ void kp_hd_ui_atlas_reset(KpHdUiAtlas *a)
 	a->generation++;
 }
 
+void kp_hd_ui_atlas_draw(KpHdUiAtlas *a) { a->draw++; }
+
+int kp_hd_ui_atlas_full(KpHdUiAtlas *a)
+{
+	int32_t k;
+	int grow = a->layers < a->layers_max;
+	for (k = 0; grow && k < a->frame_count; k++) /* room an earlier draw's frame holds: emptying makes it */
+		if (a->places[k].w > 0 && a->places[k].drawn != a->draw) grow = 0;
+	if (grow) a->layers++;
+	kp_hd_ui_atlas_reset(a);
+	return grow;
+}
+
+int kp_hd_ui_atlas_fits(const KpHdUiAtlas *a, int32_t w, int32_t h)
+{
+	return w > 0 && h > 0 && w + ATLAS_GAP <= a->size && h + ATLAS_GAP <= a->size;
+}
+
 KpHdUiPlace *kp_hd_ui_atlas_place(KpHdUiAtlas *a, int32_t frame, int32_t w, int32_t h, int *fresh)
 {
 	KpHdUiPlace *p;
@@ -300,8 +319,11 @@ KpHdUiPlace *kp_hd_ui_atlas_place(KpHdUiAtlas *a, int32_t frame, int32_t w, int3
 	*fresh = 0;
 	if (!a->places || frame < 0 || frame >= a->frame_count || w <= 0 || h <= 0) return NULL;
 	p = &a->places[frame];
-	if (p->w > 0) return p;
-	if (gw > a->size || gh > a->size) return NULL;
+	if (p->w > 0) {
+		p->drawn = a->draw;
+		return p;
+	}
+	if (!kp_hd_ui_atlas_fits(a, w, h)) return NULL;
 	for (k = 0; k < a->layers; k++) { /* the open shelf of a layer, else a new shelf under it */
 		if (a->shelf_x[k] + gw <= a->size && gh <= a->shelf_h[k]) break;
 		if (a->shelf_y[k] + a->shelf_h[k] + gh <= a->size) {
@@ -317,6 +339,7 @@ KpHdUiPlace *kp_hd_ui_atlas_place(KpHdUiAtlas *a, int32_t frame, int32_t w, int3
 	p->y = a->shelf_y[k];
 	p->w = w;
 	p->h = h;
+	p->drawn = a->draw;
 	a->shelf_x[k] += gw;
 	*fresh = 1;
 	return p;

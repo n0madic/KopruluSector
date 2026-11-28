@@ -287,6 +287,29 @@ done:
 	return rc;
 }
 
+/* The HD terrain atlas of the megatiles the map shows, then of those it may show later: the map's own (its MTXM's,
+ * which receding creep and the fog's remembered terrain bring back where the game shows another now: a web build or
+ * an art reload builds after the start's creep) and creep's (CV5 group 1's). The terrain's changes relink the slots
+ * instead of building the atlas again on the main thread. */
+static int build_hd_terrain(KpAppWorld *w, KpError *e)
+{
+	size_t n = (size_t)w->mission->width * (size_t)w->mission->height;
+	uint16_t *extra = (uint16_t *)malloc(sizeof *extra * (n + KP_CREEP_MEGATILES));
+	int64_t bad = 0;
+	int32_t count = 0;
+	int rc;
+	if (!extra) {
+		snprintf(e->msg, sizeof e->msg, "%s", "the HD terrain's megatiles: out of memory");
+		return -1;
+	}
+	if (kp_terrain_import(w->mission, &w->tileset, extra, &bad) == 0) count = (int32_t)n; /* build() refused the rest */
+	count += kp_tileset_creep_megatiles(&w->tileset, extra + count);
+	rc = kp_hd_terrain_build(&w->hd_terrain, &w->hd_tileset, w->ids, (int32_t)w->mission->width,
+		(int32_t)w->mission->height, extra, count, e);
+	free(extra);
+	return rc;
+}
+
 /* The HD world's tileset and water once they are read (fetched on the web, the original drawn meanwhile): its
  * terrain, water and page loader. 1 while they are on their way, 0 done, -1 when the tileset cannot be read or
  * loaded. */
@@ -309,8 +332,7 @@ static int hd_finish(KpApp *a)
 		return -1;
 	}
 	if (w->fx) w->hd_tileset.tiles = NULL; /* under the original's art the water masks alone: no HD tiles */
-	if (kp_hd_terrain_build(&w->hd_terrain, &w->hd_tileset, w->ids, (int32_t)w->mission->width,
-			(int32_t)w->mission->height, &e) != 0) {
+	if (build_hd_terrain(w, &e) != 0) {
 		SDL_Log("world: %s", e.msg);
 		return -1;
 	}
@@ -819,13 +841,16 @@ KpRect kp_world_view(const KpApp *a)
 }
 
 /* The HD pages the drawn images show (again when the image data changed: `changed`): asked of the loader, and those
- * it read uploaded (KP_HD_UPLOADS_A_FRAME a frame; the first frame with images waits for its own). */
+ * it read uploaded (KP_HD_UPLOADS_A_FRAME a frame, KP_HD_DECODED_A_FRAME decoded ones; the first frame with images
+ * waits for its own). */
 static void stream_hd(KpApp *a, int changed)
 {
 	KpAppWorld *w = &a->world;
 	KpHdCache *c = &w->hd_cache;
 	KpHdLoaded r;
-	int32_t page, uploads = 0, limit = KP_HD_UPLOADS_A_FRAME;
+	int32_t page, taken = 0;
+	/* the main thread decodes what it takes when the loader has no thread: one page a frame */
+	int32_t limit = w->hd_decode && !kp_hd_loader_threaded(w->hd_loader) ? KP_HD_DECODED_A_FRAME : KP_HD_UPLOADS_A_FRAME;
 	int prime;
 	if (!c->slot_of) return;
 	if (changed || w->hd_prime) {
@@ -848,7 +873,7 @@ static void stream_hd(KpApp *a, int changed)
 	prime = w->hd_prime && kp_hd_cache_pending(c) > 0;
 	if (prime || (w->hd_prime && changed)) w->hd_prime = 0; /* a frame whose images have their pages waits for none */
 	if (prime) limit = KP_HD_PRIME_PAGES;
-	while (uploads < limit && kp_hd_loader_result(w->hd_loader, &r, prime)) {
+	while (taken < limit && kp_hd_loader_result(w->hd_loader, &r, prime, w->hd_generation)) {
 		int32_t slot, evicted;
 		if (r.generation != w->hd_generation) {
 			kp_hd_loaded_free(&r);
@@ -860,11 +885,9 @@ static void stream_hd(KpApp *a, int changed)
 			kp_hd_loaded_free(&r);
 			continue;
 		}
+		taken++; /* read (and decoded) whether or not a slot takes it */
 		slot = kp_hd_cache_place(c, r.page, &evicted);
-		if (slot >= 0) {
-			kp_gfx_hd_page(a->gfx, slot, r.diffuse, r.team, r.light[0] ? r.light : NULL);
-			uploads++;
-		}
+		if (slot >= 0) kp_gfx_hd_page(a->gfx, slot, r.diffuse, r.team, r.light[0] ? r.light : NULL);
 		kp_hd_loaded_free(&r);
 	}
 	if (kp_hd_cache_take_dirty(c)) kp_gfx_hd_page_slots(a->gfx, c->slot_of, c->pages);
@@ -872,7 +895,7 @@ static void stream_hd(KpApp *a, int changed)
 
 /* The terrain the game shows (its display megatiles: creep, the remembered terrain; and creep's edges over the tiles
  * beside it: kp_terrain_edge), uploaded when it changed; the HD atlas built again when it shows a megatile the atlas
- * lacks. */
+ * lacks (creep's are in it from the start: a damaged map's word, a tileset whose group 1 did not fit). */
 static void sync_terrain(KpApp *a)
 {
 	KpAppWorld *w = &a->world;
@@ -900,9 +923,9 @@ static void sync_terrain(KpApp *a)
 		kp_gfx_hd_terrain_slots(a->gfx, &w->hd_terrain);
 		return;
 	}
+	SDL_Log("world: the HD terrain atlas built again: the map shows a megatile it has no slot for");
 	kp_hd_terrain_free(&w->hd_terrain);
-	if (kp_hd_terrain_build(&w->hd_terrain, &w->hd_tileset, w->ids, (int32_t)w->mission->width,
-			(int32_t)w->mission->height, &e) != 0) {
+	if (build_hd_terrain(w, &e) != 0) {
 		SDL_Log("world: %s", e.msg);
 		return;
 	}
