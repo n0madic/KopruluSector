@@ -51,6 +51,8 @@ ICON=""
 for dir in "$GENERATED/icon" generated/icon; do
   if [ -z "$ICON" ] && [ -d "$dir" ]; then ICON="$(cd "$dir" && pwd)"; fi
 done
+# without them a bundle carries the platform's default icon (SDL's on Android): said, so that it is no surprise
+[ -n "$ICON" ] || echo "product: no $GENERATED/icon: the platform's default icon (kp_convert icon <the 1.17 install> --out $GENERATED)" >&2
 
 tools/toolchain/fetch.sh >/dev/null
 
