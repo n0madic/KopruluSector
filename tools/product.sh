@@ -34,6 +34,8 @@
 # must be current.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. tools/build_lock.sh
+kp_build_lock "tools/product.sh $*" # build/product, build/app-*, dist/product: one run at a time (inherited from ci.sh)
 ROOT="$(pwd)"
 PLATFORM="${1:-macos}"
 VARIANT="${2:-release}"

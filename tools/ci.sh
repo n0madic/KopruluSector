@@ -16,13 +16,15 @@
 #   - A step that passed on the same binaries and data is not run again (build/ci-passed, tools/ci_cache.py), so a run
 #     stopped late goes on where it stopped; a full pass also answers for the quick mode, not the other way round.
 #     KOPRULU_NO_CACHE=1 runs everything. The product's checks always run: they depend on the machine's GPU and display.
+#   - One run at a time over build/ (tools/build_lock.sh); each step's seconds go to build/ci-steps.tsv.
 # Optional:
 #   KOPRULU_PUBLIC=1 (the mode is on by itself without tests/golden/oracle, see below);
 #   KOPRULU_FULL=1 and KOPRULU_NO_CACHE=1 (above);
 #   KOPRULU_CLANG=<clang 17 or later, not Apple's, with its clang++ beside it> for the LLVM sanitizer step (one that
 #     does not qualify stops the run; default: Homebrew's llvm, or a clang on the PATH that qualifies; the step is
 #     skipped without one) and, in the full mode, the fuzzing's (tools/fuzz.sh; skipped when it has no libFuzzer);
-#   KOPRULU_FUZZ_TIME=<seconds> each fuzz target runs in the full mode (default 60);
+#   KOPRULU_FUZZ_TIME=<seconds> each fuzz target runs in the full mode (default 60), KOPRULU_FUZZ_JOBS of them at a time
+#     (default half the processors);
 #   KOPRULU_ORIGINAL=<dir with StarCraft.exe and the profile MPQs> enables the tests that read original data,
 #     kp_convert manifest --check (the input manifest is what the runtime's loaders read from the install; ADR 0019),
 #     kp_convert verify's read of every manifest file through StormLib (ADR 0018; KOPRULU_SCR: kp_convert digests'
@@ -114,6 +116,10 @@ for var in KOPRULU_ORIGINAL KOPRULU_SCR KOPRULU_CAPTURES KOPRULU_HUD KOPRULU_INP
   export "$var=$(CDPATH='' cd -- "$dir" && pwd)"
 done
 cd "$(dirname "$0")/.."
+# One run at a time over build/ (tools/build_lock.sh: other sessions share this checkout); product.sh and fuzz.sh
+# run by it take the lock only in name.
+. tools/build_lock.sh
+kp_build_lock tools/ci.sh
 
 # The public mode: tests/golden/ is not in the repository (it is recorded from the original game and not published,
 # docs/golden-oracle.md), so a fresh clone, hosted CI included, has none. The steps that read it are left out and
@@ -163,10 +169,32 @@ join_early_checks() {
   fi
   return "$status"
 }
+# Where a run's time goes: each step's seconds as a line of build/ci-steps.tsv (the run's start, the mode, the step, its
+# seconds, ok or the exit status of the run's last step; a background run's failure that a step's start finds is the
+# step before's), the last CI_STEPS_KEPT lines kept.
+CI_STEPS_LOG=build/ci-steps.tsv
+CI_STEPS_KEPT=4000
+CI_RUN="$(date +%Y-%m-%dT%H:%M:%S)"
+CI_STEP=""
+CI_STEP_START=0
+if [ -f "$CI_STEPS_LOG" ]; then
+  tail -n "$CI_STEPS_KEPT" "$CI_STEPS_LOG" >"$CI_STEPS_LOG.tmp" && mv "$CI_STEPS_LOG.tmp" "$CI_STEPS_LOG"
+fi
+step_done() { # the step that ran up to now: ok, or the status the run ends with
+  local status="${1:-0}"
+  [ -n "$CI_STEP" ] || return 0
+  [ "$status" != 0 ] || status=ok
+  printf '%s\t%s\t%s\t%s\t%s\n' "$CI_RUN" "$CI_MODE" "$CI_STEP" "$((SECONDS - CI_STEP_START))" "$status" \
+    >>"$CI_STEPS_LOG"
+  CI_STEP=""
+}
 # A step's title; the background runs, if they have ended, report here, so that their failure stops the run early.
 step() {
   if [ -n "$PYTHON_TESTS" ] && ! kill -0 "$PYTHON_TESTS" 2>/dev/null; then join_python_tests; fi
   if [ -n "$EARLY_CHECKS" ] && ! kill -0 "$EARLY_CHECKS" 2>/dev/null; then join_early_checks; fi
+  step_done
+  CI_STEP="$*"
+  CI_STEP_START=$SECONDS
   printf '\n== %s (%ss so far)\n' "$*" "$SECONDS"
 }
 # The background runs ended with the run. The Python tests' cleanup is awaited: a run started right after a stopped one
@@ -177,7 +205,7 @@ kill_tree() {
   for child in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$child"; done
   kill "$1" 2>/dev/null || true
 }
-trap 'if [ -n "$PYTHON_TESTS" ]; then kill "$PYTHON_TESTS" 2>/dev/null || true; wait "$PYTHON_TESTS" 2>/dev/null || true; fi
+trap 'step_done "$?"; if [ -n "$PYTHON_TESTS" ]; then kill "$PYTHON_TESTS" 2>/dev/null || true; wait "$PYTHON_TESTS" 2>/dev/null || true; fi
   if [ -n "$EARLY_CHECKS" ]; then kill_tree "$EARLY_CHECKS"; fi' EXIT
 # The product's development checks under a time limit: a run that hangs (a driver, a stopped display link) fails the
 # check instead of blocking CI (perl's alarm: macOS has no timeout(1)).
@@ -447,9 +475,18 @@ fi
 # LABEL names its memory under build/ci-passed; RUNNER is the kp_test that starts the jobs; `long` samples the long loops
 # in the quick mode, `all` never; OTHER_BINARIES are those the jobs run instead of RUNNER; VERSIONS are what the binaries
 # need that is no file of theirs; the rest is kp_test's environment.
+# What the suites read besides their binaries: the goldens, fixtures, seeds, regressions, scripts and fonts by content;
+# the converted data, the research's evidence (2.3 GB), the emulator's recorded replays and the installs (their paths are
+# in ENVIRONMENT, their files here: an update of Remastered changes what test_res, test_locale, test_speech, test_hd
+# and test_hud read) by their files' names, sizes and times.
+C_SUITES_CONTENT=(tests/golden tests/fixtures tests/fuzz tests/scripts third_party/fonts koprulu-private/fuzz/regress)
+C_SUITES_META=(generated docs/research/evidence koprulu-private/emu/rp)
+for var in KOPRULU_ORIGINAL KOPRULU_SCR; do
+  if [ -n "${!var:-}" ]; then C_SUITES_META+=("${!var}"); fi
+done
 c_suites_key() { # "BINARIES" "VERSIONS" "ENVIRONMENT"
   # shellcheck disable=SC2086 # the binaries' words
-  "$PYTHON" tools/ci_cache.py key --content $1 tests/golden tests/fixtures --meta generated \
+  "$PYTHON" tools/ci_cache.py key --content $1 "${C_SUITES_CONTENT[@]}" --meta "${C_SUITES_META[@]}" \
     --text "$2" "$3" "$(uname -sr)" "$(glslangValidator --version 2>/dev/null | head -n 1)"
 }
 c_suites() {

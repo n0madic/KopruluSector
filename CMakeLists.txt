@@ -29,11 +29,25 @@ endif()
 # The tools and the suites run the simulation for hours a CI run: linked whole, bench_200 steps take 5 % fewer cycles
 # (kp_bench, 2026-11-27), with every scenario's CRCs the same. Not the product (its step is a tenth of a millisecond),
 # nor the sanitizers' or the web's builds.
-if(KP_LTO AND KP_TOOLS AND NOT KP_APP AND NOT KP_SANITIZE AND NOT EMSCRIPTEN AND CMAKE_BUILD_TYPE STREQUAL "Release")
+if(KP_LTO AND KP_TOOLS AND NOT KP_APP AND NOT KP_SANITIZE AND NOT KP_TSAN AND NOT EMSCRIPTEN
+	AND CMAKE_BUILD_TYPE STREQUAL "Release")
 	include(CheckIPOSupported)
 	check_ipo_supported(RESULT KP_IPO OUTPUT KP_IPO_WHY LANGUAGES C CXX)
 	if(KP_IPO)
 		set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+		# ThinLTO's cache: a link optimizes again only the modules a change touched (without it a one-line change
+		# relinked kp_convert in 14 s, the tools in 10 s each). Apple's linker and LLVM's lld (whichever links: the flag
+		# is tried, CMAKE_C_COMPILER_LINKER_ID being CMake 3.29's); GCC's LTO has none.
+		set(KP_LTO_CACHE ${CMAKE_BINARY_DIR}/lto-cache)
+		if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND APPLE)
+			add_link_options(-Wl,-cache_path_lto,${KP_LTO_CACHE})
+		elseif(CMAKE_C_COMPILER_ID MATCHES "Clang")
+			include(CheckLinkerFlag)
+			check_linker_flag(C "LINKER:--thinlto-cache-dir=${KP_LTO_CACHE}" KP_LTO_CACHE_DIR)
+			if(KP_LTO_CACHE_DIR)
+				add_link_options(LINKER:--thinlto-cache-dir=${KP_LTO_CACHE})
+			endif()
+		endif()
 	else()
 		message(STATUS "KP_LTO: no link-time optimization (${KP_IPO_WHY})")
 	endif()
@@ -48,12 +62,13 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
 	# GCC's guesses about snprintf truncation (the messages are cut on purpose) and its stricter float conversions
 	list(APPEND KP_WARNINGS -Wno-format-truncation)
 endif()
-# The project's warnings on a target; CXX: its sources join the C++11 check (KP_CXX_CHECK) too.
+# The project's warnings on a target; CXX: its sources join the C++11 check (KP_CXX_CHECK) too, as a part of their own.
 function(kp_target name)
 	target_compile_options(${name} PRIVATE ${KP_WARNINGS})
 	if("CXX" IN_LIST ARGN)
 		get_target_property(sources ${name} SOURCES)
-		set_property(GLOBAL APPEND PROPERTY KP_CXX_SOURCES ${sources})
+		set_property(GLOBAL APPEND PROPERTY KP_CXX_TARGETS ${name})
+		set_property(GLOBAL PROPERTY KP_CXX_SOURCES_${name} ${sources})
 	endif()
 endfunction()
 
@@ -340,26 +355,48 @@ endif()
 
 endif()
 
-# --- the C++11 check of everything above (a stamp per run of the check, redone when a source changes) ---
+# --- the C++11 check of everything above: a stamp per part of at most KP_CXX_PART sources of one target, so that the
+# parts run side by side and a source's change checks its part again (one run over all of them took 11 s on one core,
+# redone on any change) ---
 if(KP_CXX_CHECK AND KP_TOOLS)
 	file(GLOB KP_CXX_HEADERS CONFIGURE_DEPENDS ${KP_CORE_DIR}/src/core/*.h ${KP_CORE_DIR}/src/ui/*.h ${KP_CORE_DIR}/src/defs/*.h ${KP_PRESENT_DIR}/*.h ${KP_APP_DIR}/*.h ${KP_TOOLS_DIR}/*.h
 		${KP_TESTS_DIR}/*.h ${KP_GFX_DIR}/kp_gfx.h ${KP_GFX_DIR}/kp_gfx_internal.h ${CMAKE_CURRENT_SOURCE_DIR}/native/kp_convert/*.h)
-	get_property(KP_CXX_SOURCES GLOBAL PROPERTY KP_CXX_SOURCES)
-	set(KP_CXX_STAMP ${CMAKE_BINARY_DIR}/kp_cxx_check.stamp)
+	set(KP_CXX_PART 16)
 	set(KP_CXX_HOST_DEFS "")
 	if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 		# libstdc++'s <cstdlib> wants quick_exit, which macOS's <stdlib.h> hides from a file that defines _POSIX_C_SOURCE
 		set(KP_CXX_HOST_DEFS -D_DARWIN_C_SOURCE=) # empty, as the files that define it themselves
 	endif()
-	add_custom_command(OUTPUT ${KP_CXX_STAMP}
-		COMMAND ${CMAKE_CXX_COMPILER} -std=c++11 -fsyntax-only -x c++ ${KP_WARNINGS} -DKP_CPP_CHECK ${KP_CXX_HOST_DEFS}
-			-I${KP_CORE_DIR}/src/core -I${KP_CORE_DIR}/src/ui -I${KP_CORE_DIR}/src/defs -I${KP_PRESENT_DIR} -I${KP_APP_DIR} -I${KP_TOOLS_DIR} -I${KP_TESTS_DIR} -I${KP_GFX_DIR}
-			-I${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb -isystem ${KP_STORM_DIR}/src -isystem ${KP_ZLIB_DIR} -isystem ${KP_VPX_DIR} -isystem ${KP_NESTEGG_DIR}/include ${KP_CXX_ASTC_INCLUDE} ${KP_CXX_ENCODERS_INCLUDE} ${KP_CXX_SOURCES}
-		COMMAND ${CMAKE_COMMAND} -E touch ${KP_CXX_STAMP}
-		DEPENDS ${KP_CXX_SOURCES} ${KP_CXX_HEADERS}
-		COMMENT "Checking the C sources as C++11"
-		VERBATIM)
-	add_custom_target(kp_cxx_check ALL DEPENDS ${KP_CXX_STAMP})
+	set(KP_CXX_STAMPS "")
+	get_property(KP_CXX_TARGETS GLOBAL PROPERTY KP_CXX_TARGETS)
+	foreach(target ${KP_CXX_TARGETS})
+		get_property(sources GLOBAL PROPERTY KP_CXX_SOURCES_${target})
+		list(FILTER sources INCLUDE REGEX "\\.(c|cpp)$")
+		list(LENGTH sources count)
+		set(first 0)
+		set(part 0)
+		while(first LESS count)
+			math(EXPR remaining "${count} - ${first}")
+			if(remaining GREATER KP_CXX_PART)
+				set(remaining ${KP_CXX_PART})
+			endif()
+			list(SUBLIST sources ${first} ${remaining} part_sources)
+			set(stamp ${CMAKE_BINARY_DIR}/kp_cxx_check/${target}-${part}.stamp)
+			add_custom_command(OUTPUT ${stamp}
+				COMMAND ${CMAKE_CXX_COMPILER} -std=c++11 -fsyntax-only -x c++ ${KP_WARNINGS} -DKP_CPP_CHECK ${KP_CXX_HOST_DEFS}
+					-I${KP_CORE_DIR}/src/core -I${KP_CORE_DIR}/src/ui -I${KP_CORE_DIR}/src/defs -I${KP_PRESENT_DIR} -I${KP_APP_DIR} -I${KP_TOOLS_DIR} -I${KP_TESTS_DIR} -I${KP_GFX_DIR}
+					-I${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb -isystem ${KP_STORM_DIR}/src -isystem ${KP_ZLIB_DIR} -isystem ${KP_VPX_DIR} -isystem ${KP_NESTEGG_DIR}/include ${KP_CXX_ASTC_INCLUDE} ${KP_CXX_ENCODERS_INCLUDE} ${part_sources}
+				COMMAND ${CMAKE_COMMAND} -E touch ${stamp}
+				DEPENDS ${part_sources} ${KP_CXX_HEADERS}
+				COMMENT "Checking ${target}'s sources as C++11 (part ${part})"
+				VERBATIM)
+			list(APPEND KP_CXX_STAMPS ${stamp})
+			math(EXPR first "${first} + ${remaining}")
+			math(EXPR part "${part} + 1")
+		endwhile()
+	endforeach()
+	file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/kp_cxx_check) # Ninja makes an output's folder, Make does not
+	add_custom_target(kp_cxx_check ALL DEPENDS ${KP_CXX_STAMPS})
 endif()
 
 # --- the product: kp_gfx and kp_app over SDL 3.4.18 and SDL3_mixer 3.2.4 (tools/toolchain/fetch.sh) ---

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # libFuzzer's targets (phase T, stage T2; ADR 0022): build/cmake-fuzz with an LLVM clang that has libFuzzer
 # (KOPRULU_CLANG=<clang>, else Homebrew's llvm; Apple's has none), the seeds, then each target KOPRULU_FUZZ_TIME seconds
-# (default 60) under ASan and UBSan.
+# (default 60) under ASan and UBSan, KOPRULU_FUZZ_JOBS of them at a time (default half the processors: each fuzzer is
+# one process of at most about 0.7 GB; one after another the eleven took eleven minutes of a full CI run).
 #   tools/fuzz.sh [rep|chk|save|commands|turns|udp|snet|lobby|transfer|game|watch ...]   (no target: all eleven)
 # The targets' entries are tests/c/kp_fuzz.c's (kp_fuzz.h tells what each feeds). Their corpora:
 #   build/fuzz/corpus/<target>   what the fuzzer found, kept between runs (the first directory: new inputs go there;
@@ -21,13 +22,22 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TIME="${KOPRULU_FUZZ_TIME:-60}"
+CPUS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+FUZZ_JOBS="${KOPRULU_FUZZ_JOBS:-$((CPUS / 2 > 0 ? CPUS / 2 : 1))}"
+case "$FUZZ_JOBS" in
+  '' | *[!0-9]* | 0) echo "fuzz: KOPRULU_FUZZ_JOBS=$FUZZ_JOBS is no count of jobs (1 or more)" >&2; exit 2 ;;
+esac
 HANG_SECONDS=30
 ALL=(rep chk save commands turns udp snet lobby transfer game watch)
-TARGETS=("$@")
-[ ${#TARGETS[@]} -gt 0 ] || TARGETS=("${ALL[@]}")
-for t in "${TARGETS[@]}"; do
+TARGETS=()
+for t in "$@"; do
   case " ${ALL[*]} " in *" $t "*) ;; *) echo "fuzz: no target $t (${ALL[*]})" >&2; exit 2 ;; esac
+  # a target named twice runs once: two at a time would share its corpus, log and findings
+  case " ${TARGETS[*]-} " in *" $t "*) ;; *) TARGETS+=("$t") ;; esac
 done
+[ ${#TARGETS[@]} -gt 0 ] || TARGETS=("${ALL[@]}")
+. tools/build_lock.sh
+kp_build_lock tools/fuzz.sh
 
 CLANG="${KOPRULU_CLANG:-}"
 if [ -z "$CLANG" ]; then
@@ -63,31 +73,58 @@ build/cmake-fuzz/kp_fuzz_seeds build/fuzz/seeds
 HAVE_DATA=0
 [ -d build/fuzz/seeds/save ] && HAVE_DATA=1
 
-found=0
-for t in "${TARGETS[@]}"; do
-  if [ "$HAVE_DATA" = 0 ] && { [ "$t" = save ] || [ "$t" = commands ] || [ "$t" = game ]; }; then
-    echo "fuzz_$t: skipped (no game data: make convert)"
-    continue
-  fi
+# One target's run: its log in build/fuzz/<target>.log, its summary (or its finding) in build/fuzz/<target>.result,
+# whose first word is ok or finding.
+fuzz_one() {
+  local t="$1" before after status=0 corpora d
   mkdir -p "build/fuzz/corpus/$t" "build/fuzz/$t"
   corpora=("build/fuzz/corpus/$t")
   for d in "tests/fuzz/seeds/$t" "build/fuzz/seeds/$t" "tests/fuzz/regress/$t" "koprulu-private/fuzz/regress/$t"; do
     [ -d "$d" ] && corpora+=("$d")
   done
   before="$(ls "build/fuzz/$t" | wc -l)"
-  status=0
   # -report_slow_units: libFuzzer writes an input slower than it as an artifact too (slow-unit-*, default 10 s), and
   # a new artifact is a finding: only a hang is one
-  build/cmake-fuzz/fuzz_$t -max_total_time="$TIME" -timeout="$HANG_SECONDS" -report_slow_units="$HANG_SECONDS" \
+  "build/cmake-fuzz/fuzz_$t" -max_total_time="$TIME" -timeout="$HANG_SECONDS" -report_slow_units="$HANG_SECONDS" \
     -print_final_stats=1 -artifact_prefix="build/fuzz/$t/" "${corpora[@]}" >"build/fuzz/$t.log" 2>&1 || status=$?
   after="$(ls "build/fuzz/$t" | wc -l)"
   if [ "$status" != 0 ] || [ "$after" != "$before" ]; then
-    echo "fuzz_$t: FINDING (exit $status; build/fuzz/$t.log, build/fuzz/$t/)"
-    grep -E 'ERROR|SUMMARY|fuzz_'"$t"':|runtime error|Test unit written' "build/fuzz/$t.log" | head -n 12 || true
-    found=1
+    {
+      echo "finding fuzz_$t: FINDING (exit $status; build/fuzz/$t.log, build/fuzz/$t/)"
+      grep -E 'ERROR|SUMMARY|fuzz_'"$t"':|runtime error|Test unit written' "build/fuzz/$t.log" | head -n 12 || true
+    } >"build/fuzz/$t.result"
   else
-    echo "$(grep -E '^fuzz_'"$t"':' "build/fuzz/$t.log" | tail -n 1) in ${TIME}s; $(grep -E '[[:space:]]DONE[[:space:]]' "build/fuzz/$t.log" | sed 's/^#[0-9]*[[:space:]]*DONE[[:space:]]*//')"
-    grep -E '^  refused ' "build/fuzz/$t.log" || true
+    {
+      echo "ok $(grep -E '^fuzz_'"$t"':' "build/fuzz/$t.log" | tail -n 1) in ${TIME}s; $(grep -E '[[:space:]]DONE[[:space:]]' "build/fuzz/$t.log" | sed 's/^#[0-9]*[[:space:]]*DONE[[:space:]]*//')"
+      grep -E '^  refused ' "build/fuzz/$t.log" || true
+    } >"build/fuzz/$t.result"
+  fi
+}
+
+RUN=()
+for t in "${TARGETS[@]}"; do
+  if [ "$HAVE_DATA" = 0 ] && { [ "$t" = save ] || [ "$t" = commands ] || [ "$t" = game ]; }; then
+    echo "fuzz_$t: skipped (no game data: make convert)"
+    continue
+  fi
+  RUN+=("$t")
+done
+for t in ${RUN[@]+"${RUN[@]}"}; do
+  rm -f "build/fuzz/$t.result"
+  while [ "$(jobs -rp | wc -l)" -ge "$FUZZ_JOBS" ]; do sleep 1; done
+  fuzz_one "$t" &
+done
+wait
+found=0
+for t in ${RUN[@]+"${RUN[@]}"}; do # in the targets' order, whichever ended first
+  if [ ! -f "build/fuzz/$t.result" ]; then
+    echo "fuzz_$t: FINDING (the run left no result; build/fuzz/$t.log)"
+    found=1
+  elif read -r first _ <"build/fuzz/$t.result" && [ "$first" = ok ]; then
+    sed '1s/^ok //' "build/fuzz/$t.result"
+  else
+    sed '1s/^finding //' "build/fuzz/$t.result"
+    found=1
   fi
 done
 exit "$found"
