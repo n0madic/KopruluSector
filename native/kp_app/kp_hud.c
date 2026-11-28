@@ -5,8 +5,9 @@
  * the minimap, the menu button), repaints the invalid region as the original's PresentFrame does, the canvas composes
  * the open dialogs by the layout of the logical screen. A point on a panel goes to it in the original's coordinates
  * (ADR 0011: the panels keep their content, the layout moves them); a point on the console art elsewhere is over the
- * console; the rest is the game view. A button's press picks the panel (or the game view) the gesture keeps until the
- * buttons are up.
+ * console; the rest is the game view, the resources', the leaderboard's and the text box's places too (no panels for a
+ * point: they pass the mouse to the game, panel_at). A button's press picks the panel (or the game view) the gesture
+ * keeps until the buttons are up.
  *
  * The glue: one interface runs the original's menus, the ready room of each game and the score screen after it; the
  * console of the game is the same interface's. The screen's dialog, its popups composited, is drawn at the logical
@@ -546,19 +547,44 @@ static int is_open(const KpUi *ui, int32_t dialog)
 	return 0;
 }
 
-/* The topmost open dialog the arrangement placed under the logical point, or -1. */
-static int32_t panel_at(const KpUi *ui, const KpCanvas *c, int32_t lx, int32_t ly)
+/* The topmost open dialog the arrangement placed under the logical point whose own answer to the hit test is takes (1
+ * or 0), or -1. HitTestDialog 0x4c2090 asks the dialog last; DialogDefaultInteract answers 1. The resources
+ * (ResourceDialogInteract 0x4a77d0), the leaderboard (LeaderboardDialogInteract 0x4a5bd0) and the text box
+ * (TextboxDialogProc 0x4b3960) answer 0 and pass the mouse to the game: they lie over the original's game view. */
+static int32_t placed_at(KpUi *ui, const KpCanvas *c, int32_t lx, int32_t ly, int takes)
 {
 	int32_t d;
 	for (d = ui->open; d >= 0; d = ui->controls[d].next) {
 		const KpUiControl *k = &ui->controls[d];
 		int32_t px, py;
 		if (kp_canvas_place(c, d, &px, &py) && lx >= px && lx <= px + k->right - k->left && ly >= py
-			&& ly <= py + k->bottom - k->top) {
+			&& ly <= py + k->bottom - k->top && (kp_ui_send_user(ui, d, KP_UI_HIT_TEST, 0) != 0) == takes) {
 			return d;
 		}
 	}
 	return -1;
+}
+
+/* The topmost placed dialog under the logical point that takes points (a panel), or -1. A point over a dialog that
+ * passes the mouse to the game is the game view's, in the logical screen's coordinates: in the dialog's own the game
+ * would read it off by the layout's move (the narrow layout's leaderboard under the resources, 20 rows lower: a box
+ * over it selected the units 20 pixels above). */
+static int32_t panel_at(KpUi *ui, const KpCanvas *c, int32_t lx, int32_t ly) { return placed_at(ui, c, lx, ly, 1); }
+
+/* Whether a logical point on none of the panels is on the console's art: the canvas's opaque pixels; over a dialog that
+ * passes the mouse to the game, the original's art under that dialog's original rectangle (IsPointOverConsole
+ * 0x43e890 tests the art alone, not the resources' or the leaderboard's text drawn over the view). */
+static int on_console_art(const KpHud *h, int32_t lx, int32_t ly)
+{
+	int32_t s = placed_at(h->ui, h->canvas, lx, ly, 0), px, py;
+	uint8_t index, alpha;
+	if (s >= 0 && kp_canvas_place(h->canvas, s, &px, &py)) {
+		const KpUiControl *k = &h->ui->controls[s];
+		return kp_ui_console_art_at(h->ui, k->left + lx - px, k->top + ly - py);
+	}
+	if (lx < 0 || ly < 0 || lx >= h->canvas->w || ly >= h->canvas->h) return 0;
+	kp_canvas_pixel(h->canvas, lx, ly, &index, &alpha);
+	return alpha == CONSOLE_A;
 }
 
 /* The event's point on the map of the minimap's ping near the logical point (KP_HUD_PING_DP), if any. */
@@ -580,14 +606,7 @@ int kp_hud_touch_target(KpHud *h, int32_t lx, int32_t ly, int64_t cam_x, int64_t
 	int32_t mx, my;
 	if (kp_hud_pad_at(h, lx, ly) >= 0) return KP_TOUCH_BUTTON;
 	if (ping_at(h, lx, ly, &mx, &my)) return KP_TOUCH_PANEL_BUTTON; /* a slide is the minimap's drag */
-	if (h->has_composed) {
-		uint8_t index, alpha;
-		if (panel_at(ui, h->canvas, lx, ly) >= 0) return KP_TOUCH_PANEL;
-		if (lx >= 0 && ly >= 0 && lx < h->canvas->w && ly < h->canvas->h) {
-			kp_canvas_pixel(h->canvas, lx, ly, &index, &alpha);
-			if (alpha == CONSOLE_A) return KP_TOUCH_PANEL;
-		}
-	}
+	if (h->has_composed && (panel_at(ui, h->canvas, lx, ly) >= 0 || on_console_art(h, lx, ly))) return KP_TOUCH_PANEL;
 	if (lx >= ui->view_w || ly >= ui->view_h) return KP_TOUCH_PANEL; /* below the game view */
 	kp_ui_set_screen(ui, (int32_t)cam_x, (int32_t)cam_y);
 	switch (kp_ui_touch_target(ui, lx, ly)) {
@@ -625,12 +644,7 @@ static int hud_point(const KpHud *h, int32_t d, int32_t lx, int32_t ly, int32_t 
 		*y = k->top + ly - py;
 		return -1;
 	}
-	if (lx >= 0 && ly >= 0 && lx < h->canvas->w && ly < h->canvas->h) {
-		uint8_t index, alpha;
-		kp_canvas_pixel(h->canvas, lx, ly, &index, &alpha);
-		return alpha == CONSOLE_A;
-	}
-	return 0;
+	return on_console_art(h, lx, ly);
 }
 
 /* The point a wheel or a finger scrolls a list at: a placed dialog's, or none off the dialogs (-1, -1). */

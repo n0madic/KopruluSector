@@ -2692,6 +2692,9 @@ uint16_t kp_ui_edge_scroll(KpUi *ui, int32_t cursor_x, int32_t cursor_y, int *dx
  * layout's panels, -1 for a point mapped onto one (the original's console art decides). A host that never calls it
  * keeps the original's test. */
 void kp_ui_set_over_console(KpUi *ui, int over);
+/* Whether the original's console art is opaque at a point of the original's coordinates (IsPointOverConsole 0x43e890's
+ * test; 0 outside the art or without it). */
+int kp_ui_console_art_at(const KpUi *ui, int32_t x, int32_t y);
 /* Whether the layout put the last event's point on one of its panels (in that dialog's coordinates, not the game
  * view's): the placement's preview keeps its place there. 0 for a host without a layout. */
 int kp_ui_on_panel(const KpUi *ui);

@@ -59,7 +59,10 @@ Phase 9 ran it on the browser pane. Phase S ([phaseS.md](phaseS.md)) moved the p
 - [x] The text box shows above the console's art on any screen but the original's (under it, it would be typed into but unseen).
 - [x] The console closes at every width: `test_hud.console_pieces_close_at_every_width` (3 races, `wide`, `edges`, `narrow`, 502..2000, in SD and in the HD art's pieces alone), `console_items_follow_the_pieces`, `console_of_the_original_screen_is_exact`; screenshots at 560, 640, 720, 800, 960, 1280 wide, SD and HD, each race.
 - [x] The box selection in the narrow layout (540 × 960) with mouse events; the pane's touch emulation itself (a
-  touch drag) was not driven: touch controls are phase 10's.
+  touch drag) was not driven: touch controls are phase 10's. A box over the leaderboard's place (under the resources)
+  took the units 20 pixels above until 2026-11-28: the layout read the point in the moved leaderboard's coordinates
+  ([ADR 0011](adr/0011-interface-panels-and-layouts.md), narrow screens;
+  `test_hud.a_box_over_the_moved_leaderboard_is_the_game_views`).
 - [x] The macOS bundle (`tools/product.sh macos debug`) builds and runs: its window shows the main menu at the
   window's size with the margins (a screen capture), the log reaches the glue's main menu.
 - [x] A whole mission played through the interface by hand: Boot Camp (terran/tutorial) at 1024 × 576 from the main

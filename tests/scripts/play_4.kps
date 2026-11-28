@@ -1,6 +1,7 @@
 # Play check 4 (docs/phase-script.md, stage SC5): the first campaign mission, whose triggers play their WAVs. A box
 # over the five Marines at the start (as determinism.kps boxes them), a right click away from them (the camera placed
-# in the frame of each, as a trigger may move it), the game's steps until 600; then play_tail.kps's checks.
+# in the frame of each, as a trigger may move it; each point inside the narrow layout's view, 502 columns around the
+# camera's centre), the game's steps until 600; then play_tail.kps's checks.
 # tools/ci.sh wants exit code 0 and "0 failures".
 mission terran/terran01
 video originals
@@ -16,6 +17,6 @@ log box selected
 expect selected == 5
 wait tick >= 2
 camera 400 150 &
-rclick world 700 200
+rclick world 600 200
 wait tick >= 600
 include play_tail.kps

@@ -686,12 +686,18 @@ static void box_select(KpUi *ui, int32_t l, int32_t t, int32_t r, int32_t b)
  * first fully opaque row: the console) and Storm's trans mask (0x6d0c44, the one STransCreateE of this art with colour
  * key 0, 0x4cb2b0) between them: the same answer as this pixel test on the four races' art
  * (scdata/tests/test_ui.py), for the points the 640 x 480 screen has. */
-static int over_console(KpUi *ui, int32_t x, int32_t y)
+int kp_ui_console_art_at(const KpUi *ui, int32_t x, int32_t y)
 {
 	const KpUiSurface *c = &ui->console;
-	if (in(ui)->over_console >= 0) return in(ui)->over_console;
 	if (c->pixels == NULL || x < 0 || y < 0 || x >= c->w || y >= c->h) return 0;
 	return c->pixels[(size_t)y * (size_t)c->w + (size_t)x] != 0;
+}
+
+/* The layout's answer, else IsPointOverConsole's. */
+static int over_console(KpUi *ui, int32_t x, int32_t y)
+{
+	if (in(ui)->over_console >= 0) return in(ui)->over_console;
+	return kp_ui_console_art_at(ui, x, y);
 }
 
 static void reset_box(KpUi *ui) { in(ui)->box = 0; } /* ResetDragBox 0x4bbe30 (its dirty cells are the view's) */

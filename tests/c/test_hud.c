@@ -790,6 +790,69 @@ static void wide_game_view_clicks_reach_the_game(KpT *T)
 	}
 }
 
+/* The dialogs over the original's game view (the resources, the leaderboard, the text box) answer the hit test 0 and
+ * pass the mouse to the game: a point over one that a layout placed is the game view's, in the logical screen's
+ * coordinates. The narrow layout puts the leaderboard under the resources, below its original rectangle: a box drawn
+ * there was read in the leaderboard's coordinates and took the units 20 pixels above (play_4.kps on a phone's portrait
+ * screen boxed four Marines of five), and a touch there was a panel's. Their own pixels are not the console's art. */
+static void a_box_over_the_moved_leaderboard_is_the_game_views(KpT *T)
+{
+	enum { NARROW_W = 540, NARROW_H = 1151, INSIDE = 60, HALF = 8, PANEL_A = 255 }; /* HALF: under the 20-row move */
+	Hud *H;
+	KpGame *g;
+	KpUi *ui;
+	Frame f;
+	int32_t lb, rs, px = 0, py = 0, rx = 0, ry = 0, lx, ly, x, y, tx = -1, ty = -1;
+	int64_t a;
+	int k, chosen = 0;
+	if (!ready(T, "test_hud.a_box_over_the_moved_leaderboard_is_the_game_views", TERRAN01)) return;
+	H = with_hud(T, terran01(T), NARROW_W, NARROW_H);
+	g = H->g;
+	ui = H->ui;
+	frame(H, NARROW_W, NARROW_H, 1000, 0, NO_CURSOR, CAMERA(0, 0));
+	kp_t_eq_str(T, kp_layout_name(H->hud.canvas->arrangement.layout), "narrow", NULL);
+	lb = ui->hud.leaderboard;
+	kp_t_ok(T, lb >= 0 && kp_canvas_place(H->hud.canvas, lb, &px, &py), "the leaderboard placed");
+	kp_t_ok(T, py != ui->controls[lb].top, "below its original rectangle (%d, %d)", (int)py, (int)ui->controls[lb].top);
+	a = own_unit(g, 1, MARINE, 0);
+	kp_t_ok(T, a != 0, "a Marine");
+	/* the view with the Marine inside the leaderboard's placed rectangle */
+	f = frame(H, NARROW_W, NARROW_H, 1016, 0, NO_CURSOR,
+		CAMERA(max64(0, g->u.x[a] - (px + INSIDE)), max64(0, g->u.y[a] - (py + INSIDE))));
+	lx = (int32_t)(g->u.x[a] - f.x);
+	ly = (int32_t)(g->u.y[a] - f.y);
+	kp_t_ok(T, lx - HALF >= px && lx + HALF <= px + ui->controls[lb].right - ui->controls[lb].left && ly - HALF >= py
+		&& ly + HALF <= py + ui->controls[lb].bottom - ui->controls[lb].top, "the box inside the leaderboard (%d, %d)",
+		(int)lx, (int)ly);
+	kp_t_eq(T, kp_hud_touch_target(&H->hud, lx, ly, f.x, f.y), KP_TOUCH_SELECT, "a touch there is the game view's");
+	input(H, MOUSE_MOVE, lx - HALF, ly - HALF, f.x, f.y);
+	input(H, LEFT_DOWN, lx - HALF, ly - HALF, f.x, f.y);
+	input(H, MOUSE_MOVE, lx + HALF, ly + HALF, f.x, f.y);
+	input(H, LEFT_UP, lx + HALF, ly + HALF, f.x, f.y);
+	for (k = 0; k < 12; k++) chosen |= g->local_selection[k] == a;
+	kp_t_ok(T, chosen, "the box takes the Marine under it");
+	/* IsPointOverConsole tests the console's art alone: a press on the resources' own opaque pixels (drawn over the
+	 * view) starts the box too, and a touch there is the game view's */
+	f = frame(H, NARROW_W, NARROW_H, 3000, 0, NO_CURSOR, CAMERA(f.x, f.y));
+	rs = ui->hud.resources;
+	kp_t_ok(T, rs >= 0 && kp_canvas_place(H->hud.canvas, rs, &rx, &ry), "the resources placed");
+	for (y = ry; y <= ry + ui->controls[rs].bottom - ui->controls[rs].top && tx < 0; y++) {
+		for (x = rx; x <= rx + ui->controls[rs].right - ui->controls[rs].left; x++) {
+			if (alpha_at(H->hud.canvas, x, y) == PANEL_A) {
+				tx = x;
+				ty = y;
+				break;
+			}
+		}
+	}
+	kp_t_ok(T, tx >= 0, "the resources drawn");
+	kp_t_ok(T, kp_hud_touch_target(&H->hud, tx, ty, f.x, f.y) != KP_TOUCH_PANEL, "a touch on them is the game view's");
+	input(H, MOUSE_MOVE, tx, ty, f.x, f.y);
+	input(H, LEFT_DOWN, tx, ty, f.x, f.y);
+	kp_t_eq(T, ui->cursor, 9, "the drag box from the resources' pixel at %d, %d", (int)tx, (int)ty);
+	input(H, LEFT_UP, tx, ty, f.x, f.y);
+}
+
 /* The SDL host's text (UTF-8) reaches the window as single-byte characters: Latin-1's code points, nothing for the
  * others, nor for a control character (a browser's Enter brings a carriage return as text too, whose WM_CHAR the key
  * gives). The window's characters land in the message line Enter opened: a carriage return would send it, the Escape
@@ -6445,6 +6508,7 @@ static const KpTest TESTS[] = {
 	{ "addon_anchor_is_the_layouts_alone", addon_anchor_is_the_layouts_alone, 0 },
 	{ "a_new_screen_keeps_the_view_centre", a_new_screen_keeps_the_view_centre, 0 },
 	{ "wide_game_view_clicks_reach_the_game", wide_game_view_clicks_reach_the_game, 0 },
+	{ "a_box_over_the_moved_leaderboard_is_the_game_views", a_box_over_the_moved_leaderboard_is_the_game_views, 0 },
 	{ "wide_gestures_keep_their_panel", wide_gestures_keep_their_panel, 0 },
 };
 KP_SUITE(kp_suite_hud, "test_hud", TESTS);
