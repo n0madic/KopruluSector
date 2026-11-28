@@ -55,7 +55,7 @@ static int repelled(KpGame *g, int64_t n)
 }
 
 /* The density cell of unit n (the grid holds every cell repulse_x/y 0..255 give; another fails). */
-static int64_t *cell(KpGame *g, int64_t n)
+static uint8_t *cell(KpGame *g, int64_t n)
 {
 	int64_t c = g->u.repulse_x[n] + g->u.repulse_y[n] * KP_DENSITY_COLUMNS;
 	if (c < 0 || c >= KP_DENSITY_CELLS) kp_game_fail(g, "repulse: density cell %lld out of range", (long long)c);
@@ -67,7 +67,7 @@ void kp_air_density_add(KpGame *g, int64_t n)
 {
 	KpUnits *u = &g->u;
 	int32_t s;
-	int64_t *v;
+	uint8_t *v;
 	if (!repelled(g, n)) return;
 	if (kp_band(u->repulse_flags[n], 0xf0) == 0) {
 		int64_t r = (int64_t)kp_rng_game_raw(g->rng, RANDOM_DENSITY), high;
@@ -81,16 +81,16 @@ void kp_air_density_add(KpGame *g, int64_t n)
 	u->repulse_x[n] = kp_mod(kp_idiv64(g, kp_s16v(g->w->spr.x[s]), CELL), 256);
 	u->repulse_y[n] = kp_mod(kp_idiv64(g, kp_s16v(g->w->spr.y[s]), CELL), 256);
 	v = cell(g, n);
-	if (*v != 0xff) *v = *v + 1;
+	if (*v != 0xff) *v = (uint8_t)(*v + 1);
 }
 
 /* RemoveAirDensity 0x481830. */
 void kp_air_density_remove(KpGame *g, int64_t n)
 {
-	int64_t *v;
+	uint8_t *v;
 	if (!repelled(g, n)) return;
 	v = cell(g, n);
-	if (*v != 0) *v = *v - 1;
+	if (*v != 0) *v = (uint8_t)(*v - 1);
 }
 
 /* UpdateRepulseAngle 0x4814e0: the angle turns to the jittered direction of the move target and away from

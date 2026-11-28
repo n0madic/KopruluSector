@@ -450,7 +450,7 @@ int kp_can_enter_nydus(KpGame *g, int64_t n, int64_t canal)
 	KpUnits *u = &g->u;
 	int64_t exit;
 	if (canal == 0 || kp_band(u->status[canal], STATUS_COMPLETED) == 0) return 0;
-	exit = u->union_0xd0[canal];
+	exit = kp_union_index(g, u->union_0xd0[canal]);
 	return exit != 0 && kp_band(u->status[exit], STATUS_COMPLETED) != 0 && u->owner[n] == u->owner[canal]
 		&& kp_band(u->status[n], STATUS_AIR) == 0 && kp_unit_race(g, n) == KP_RACE_ZERG;
 }
@@ -459,7 +459,7 @@ int kp_can_enter_nydus(KpGame *g, int64_t n, int64_t canal)
 static void nydus_travel(KpGame *g, int64_t n, int64_t canal)
 {
 	KpImages *w = g->w;
-	int64_t exit = g->u.union_0xd0[canal], x, y;
+	int64_t exit = kp_union_index(g, g->u.union_0xd0[canal]), x, y;
 	int32_t s = kp_unit_sprite(g, n), es = kp_unit_sprite(g, exit);
 	int64_t ox = kp_s16v(w->spr.x[s]), oy = kp_s16v(w->spr.y[s]), ex = kp_s16v(w->spr.x[es]), ey = kp_s16v(w->spr.y[es]);
 	kp_unit_detach(g, n, 1);

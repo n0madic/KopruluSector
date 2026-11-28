@@ -73,7 +73,7 @@
 
 static int64_t field(KpGame *g, int64_t n, int offset, int size) { return kp_union_get(g, n, offset, size); }
 static void set_field(KpGame *g, int64_t n, int offset, int size, int64_t v) { kp_union_set(g, n, offset, size, v); }
-static int64_t ref(KpGame *g, int64_t n, int word) { return kp_union_word(g, word)[n]; }
+static int64_t ref(KpGame *g, int64_t n, int word) { return kp_union_index(g, kp_union_word(g, word)[n]); }
 static void set_ref(KpGame *g, int64_t n, int word, int64_t m) { kp_set_union_unit(g, n, word, m); }
 
 static int mineral(KpGame *g, int64_t n) { return n != 0 && kp_mineral_field(g->u.type[n]); }

@@ -53,7 +53,7 @@ static void beacon_visit(KpGame *g, int64_t u, int64_t b)
 	int64_t carried;
 	if (un->owner[u] == un->owner[b]) {
 		if (kp_band(KP_DAT(g, units, special_ability_flags, un->type[u]), DAT_WORKER) == 0) return;
-		carried = un->union_0xc0[u];
+		carried = kp_union_index(g, un->union_0xc0[u]);
 		if (carried == 0 || un->type[carried] != KP_TYPE_FLAG) return;
 		message(g, un->owner[carried], STRING_CAPTURED, 1);
 		kp_destroy_worker_cargo(g, u);

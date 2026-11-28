@@ -21,7 +21,7 @@ static inline int64_t kp_s16v(int64_t a) { return kp_s16((uint32_t)a); }
 static inline int64_t kp_shrv(int64_t a, int64_t n) { return (int64_t)kp_shr((uint32_t)a, (uint32_t)n); }
 static inline int64_t kp_shlv(int64_t a, int64_t n) { return (int64_t)kp_shl((uint32_t)a, (uint32_t)n); }
 /* kp_idiv64 (truncating division of the numbers as they are), kp_udiv64 and kp_urem64 (of
- * their low 32 bits); a zero divisor and INT_MIN / -1 fail. */
+ * their low 32 bits); a zero divisor and INT_MIN / -1 (32 or 64 bits) fail. */
 int64_t kp_idiv64(KpGame *g, int64_t a, int64_t b);
 int64_t kp_udiv64(KpGame *g, int64_t a, int64_t b);
 int64_t kp_urem64(KpGame *g, int64_t a, int64_t b);
@@ -34,6 +34,26 @@ static inline int64_t kp_mod(int64_t a, int64_t m)
 {
 	int64_t r = a % m;
 	return r < 0 ? r + m : r;
+}
+
+/* A unit reference read from a union word (+0xc0..+0xd8: a hangar's lists, a worker's harvest target and powerup, an
+ * add-on, a Nydus exit, a resource's waiting list): returned when it is 0 (none) or a unit record (1..KP_UNITS, as the
+ * load check bounds every other unit reference), else the game fails. The load check leaves these words' reads alone, since a word's meaning follows the unit's type and
+ * order and a morph leaves stale values the step never reads as references (kp_load_check.c); so the step checks a
+ * value where it reads one as a record. A game's own values always pass: only a forged save holds one outside, which
+ * would otherwise be read past the arrays. */
+static inline int64_t kp_union_index(KpGame *g, int64_t v)
+{
+	if (v < 0 || v > KP_UNITS) kp_game_fail(g, "unit: union word %lld out of the unit records", (long long)v);
+	return v;
+}
+
+/* A Pylon's Psi field sprite from its union word +0xd0 (the sprite + 1, nonzero): the sprite record, else the game
+ * fails (a forged save's word past the sprites, or past 32 bits). */
+static inline int32_t kp_union_sprite(KpGame *g, int64_t v)
+{
+	if (v < 1 || v > KP_SPRITES) kp_game_fail(g, "unit: union word %lld names no sprite", (long long)v);
+	return (int32_t)(v - 1);
 }
 
 /* The native list helpers over int64_t links whose null link is `none` (0 for units). */

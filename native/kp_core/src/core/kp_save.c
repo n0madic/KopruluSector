@@ -1182,7 +1182,7 @@ static void walk(Codec *c, KpGame *g)
 	section(c, "PATH");
 	walk_pathing(c, g);
 	section(c, "COLL");
-	I64S(g->collision.density);
+	NUMS(g->collision.density, 0);
 	section(c, "TERR");
 	/* the viewer's remembered terrain (the megatiles, the creep borders) is the seat's; so are the creep shown and a
 	 * creep tile's variant within the tiles' flags and words (hash_shared_tiles) */

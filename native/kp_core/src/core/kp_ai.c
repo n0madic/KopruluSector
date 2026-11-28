@@ -682,8 +682,8 @@ static int64_t carrier_of(KpGame *g, int64_t n, int64_t c)
 	KpUnits *u = &g->u;
 	if (c == 0 || n == 0) return 0;
 	if (u->type[c] == KP_TYPE_INTERCEPTOR && u->union_0xc0[c] != 0
-		&& (kp_target_in_range(g, n, u->union_0xc0[c]) || kp_band(u->status[n], STATUS_CAN_MOVE) != 0)) {
-		return u->union_0xc0[c];
+		&& (kp_target_in_range(g, n, kp_union_index(g, u->union_0xc0[c])) || kp_band(u->status[n], STATUS_CAN_MOVE) != 0)) {
+		return kp_union_index(g, u->union_0xc0[c]);
 	}
 	return c;
 }
@@ -1567,8 +1567,8 @@ void kp_ai_react_to_attack(KpGame *g, int64_t n, int64_t a, int direct, int prop
 	if (a != 0 && n != 0) {
 		t = a;
 		if (u->type[a] == KP_TYPE_INTERCEPTOR && u->union_0xc0[a] != 0
-			&& (kp_target_in_range(g, n, u->union_0xc0[a]) || kp_band(u->status[n], STATUS_CAN_MOVE) != 0)) {
-			t = u->union_0xc0[a];
+			&& (kp_target_in_range(g, n, kp_union_index(g, u->union_0xc0[a])) || kp_band(u->status[n], STATUS_CAN_MOVE) != 0)) {
+			t = kp_union_index(g, u->union_0xc0[a]);
 		}
 	}
 	if (t == 0) kp_game_fail(g, "ai: a reaction without an attacker (0x4aebc0)");

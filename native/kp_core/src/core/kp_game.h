@@ -1147,7 +1147,7 @@ const KpDumpField *kp_dump_fields(int *count);
  * leaves the game unchanged when it refuses the save. *out is malloc'd. A save loads only in a build of its version:
  * a change of the walk raises it (tests/c/test_save.c's save_schema_matches_its_version), and there are no
  * migrations (ADR 0021). */
-#define KP_SAVE_VERSION 7
+#define KP_SAVE_VERSION 8
 #define KP_SAVE_NAME 256
 int kp_save(KpGame *g, const char *mission, const char *data, uint8_t **out, size_t *size, KpError *err);
 int kp_load(KpGame *g, const uint8_t *bytes, size_t size, const char *mission, const char *data, KpError *err);

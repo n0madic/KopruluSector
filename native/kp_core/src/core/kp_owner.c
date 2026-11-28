@@ -112,7 +112,7 @@ void kp_change_owner(KpGame *g, int64_t n, int64_t owner, int score)
 	}
 	kp_apply_creation_upgrades(g, n);
 	if (kp_band(KP_DAT(g, units, special_ability_flags, u->type[n]), DAT_WORKER) != 0) {
-		int64_t item = u->union_0xc0[n];
+		int64_t item = kp_union_index(g, u->union_0xc0[n]);
 		if (item != 0 && u->type[item] == KP_TYPE_FLAG && (owner == u->owner[item] || owner >= 8)) {
 			kp_drop_powerup(g, n);
 		}
@@ -342,17 +342,19 @@ int kp_give_unit_checked(KpGame *g, int64_t n, int64_t to)
 	}
 	if (kp_hangar_child_type(t) != 0) { /* ForEachHangarChild 0x41ca90: the counts bound the walks */
 		int64_t k, count = kp_band(u->union_0xc8[n], 0xff);
-		for (c = u->union_0xc0[n], k = 0; k < count && c != 0; k++, c = u->union_0xc4[c]) kp_give_unit(g, c, to);
+		for (c = kp_union_index(g, u->union_0xc0[n]), k = 0; k < count && c != 0; k++, c = kp_union_index(g, u->union_0xc4[c]))
+			kp_give_unit(g, c, to);
 		count = kp_band(kp_shrv(u->union_0xc8[n], 8), 0xff);
-		for (c = u->union_0xc4[n], k = 0; k < count && c != 0; k++, c = u->union_0xc4[c]) kp_give_unit(g, c, to);
+		for (c = kp_union_index(g, u->union_0xc4[n]), k = 0; k < count && c != 0; k++, c = kp_union_index(g, u->union_0xc4[c]))
+			kp_give_unit(g, c, to);
 	}
 	if (kp_band(u->status[n], STATUS_GROUNDED_BUILDING) != 0) {
-		if (u->union_0xc0[n] != 0) kp_give_unit(g, u->union_0xc0[n], to);
+		if (u->union_0xc0[n] != 0) kp_give_unit(g, kp_union_index(g, u->union_0xc0[n]), to);
 		if (kp_constructing_addon(g, n)) {
 			c = building_child(g, n);
 			if (c != 0) kp_give_unit(g, c, to);
 		}
-		if (t == KP_TYPE_NYDUS_CANAL && u->union_0xd0[n] != 0) kp_give_unit(g, u->union_0xd0[n], to);
+		if (t == KP_TYPE_NYDUS_CANAL && u->union_0xd0[n] != 0) kp_give_unit(g, kp_union_index(g, u->union_0xd0[n]), to);
 	}
 	return 1;
 }

@@ -31,7 +31,7 @@ static void unlink_pylons(KpGame *g)
 	for (n = g->lists[KP_LIST_ACTIVE].head; n != 0; n = u->next[n]) {
 		int64_t prev, next;
 		if (!completed_pylon(g, n)) continue;
-		if (u->union_0xd0[n] != 0) kp_sprite_destroy(g->w, (int32_t)(u->union_0xd0[n] - 1));
+		if (u->union_0xd0[n] != 0) kp_sprite_destroy(g->w, kp_union_sprite(g, u->union_0xd0[n]));
 		u->union_0xd0[n] = 0;
 		prev = g->power.prev[n];
 		next = u->rally_unit[n];

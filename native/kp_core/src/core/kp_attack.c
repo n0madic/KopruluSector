@@ -812,7 +812,7 @@ void kp_issue_attack(KpGame *g, int64_t n, int64_t target, int ready, int ai_pat
 	KpUnits *u = &g->u;
 	int64_t sub;
 	int32_t s;
-	if (u->type[target] == KP_TYPE_INTERCEPTOR && u->union_0xc0[target] != 0) target = u->union_0xc0[target];
+	if (u->type[target] == KP_TYPE_INTERCEPTOR && u->union_0xc0[target] != 0) target = kp_union_index(g, u->union_0xc0[target]);
 	kp_issue_order_target(g, n, KP_DAT(g, units, attack_unit, u->type[n]), target);
 	if (ready) kp_set_target_switch(g, n);
 	sub = u->subunit[n];

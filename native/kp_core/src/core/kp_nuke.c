@@ -183,9 +183,10 @@ void kp_order_nuke_track(KpGame *g, int64_t n)
 /* The Ghost's target dot plays its death and is let go (NukeTrack, TeardownUnitTypeLinks 0x4253a0). */
 void kp_ghost_drop_dot(KpGame *g, int64_t n)
 {
-	int64_t dot = g->u.union_0xd0[n];
+	int64_t dot = g->u.union_0xd0[n]; /* its lone sprite's record + 1 */
 	if (dot == 0) return;
-	kp_sprite_play(g->w, g->w->thg.sprite[dot - 1], KP_ANIM_DEATH, 1);
+	if (dot < 1 || dot > KP_LONE) kp_game_fail(g, "nuke: the target dot %lld is no lone sprite", (long long)dot);
+	kp_sprite_play(g->w, kp_check_sprite(g->w, g->w->thg.sprite[dot - 1]), KP_ANIM_DEATH, 1);
 	g->u.union_0xd0[n] = 0;
 }
 

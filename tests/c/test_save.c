@@ -695,6 +695,51 @@ static void loads_refuse_indices_out_of_their_arrays(KpT *T)
 	}
 }
 
+typedef struct {
+	KpGame *g;
+	int64_t n, canal;
+	int entered;
+} NydusCall;
+
+static void enter_nydus(KpT *T, void *ud)
+{
+	NydusCall *c = (NydusCall *)ud;
+	(void)T;
+	c->entered = kp_can_enter_nydus(c->g, c->n, c->canal);
+}
+
+/* The load check leaves the union words alone (a morph leaves stale values there that the step never reads): the step
+ * checks each word where it reads it as a record number (kp_union_index), so a crafted save's Nydus exit one past the
+ * unit records fails the game with its message instead of reading past the unit arrays. The reader is called on the
+ * loaded game directly (a unit of the scenario standing in for the canal, whose exit word it reads). */
+static void loads_leave_union_words_to_their_readers(KpT *T)
+{
+	const char *path = "scenarios/marine_group";
+	KpOracleGame *game, *into;
+	NydusCall call;
+	char msg[256];
+	uint8_t *bytes;
+	size_t size;
+	int64_t n, canal, was;
+	if (!kp_t_ready(T, "test_save", FILES)) return;
+	game = kp_t_game(T, path, 1, 0, NULL);
+	into = kp_t_game(T, path, 1, 0, NULL);
+	n = game->g->lists[KP_LIST_ACTIVE].head;
+	canal = game->g->u.next[n];
+	kp_t_ok(T, n > 0 && canal > 0, "two units in the scenario");
+	was = game->g->u.union_0xd0[canal];
+	game->g->u.union_0xd0[canal] = KP_UNITS + 1;
+	bytes = save(T, game->g, "a", DATA, &size);
+	game->g->u.union_0xd0[canal] = was;
+	load(T, into->g, bytes, size, "a", DATA); /* the union word passes the load */
+	call.g = into->g, call.n = n, call.canal = canal, call.entered = -1;
+	/* the scenario's units are completed: the check reads the forged exit */
+	kp_t_ok(T, (into->g->u.status[canal] & 1) != 0, "the unit standing in for the canal is completed");
+	kp_t_eq(T, kp_t_pcall(T, enter_nydus, &call, msg, sizeof msg), -1, "the forged exit fails the game");
+	kp_t_ok(T, strstr(msg, "union word") != NULL, "told as a union word out of the records: %s", msg);
+	kp_t_eq(T, call.entered, -1, "no answer from the forged exit");
+}
+
 /* A record never used keeps kp_units_init's zero bounds, which the load check lets through: a loaded save's reference
  * that hands it to the spatial index's move or remove leaves the other units' entries and the index's count as they
  * are (the zeros name another unit's entry). */
@@ -888,6 +933,7 @@ static const struct {
 	{ 5, 0x65b4b52f5940175dULL }, /* the network game's pauses left, a team game's lobby races and leaders (ADR 0025) */
 	{ 6, 0x9437b019adb3182cULL }, /* the setup's Storm IDs of slots 8..11, the seat's (phase N, stage N4) */
 	{ 7, 0x671dee72d3e8f79cULL }, /* the narrowed fields at their widths (ADR 0008's addition, 2026-11-27) */
+	{ 8, 0xb5639ef7acc86c86ULL }, /* the collision grid's density as bytes, the original's (2026-11-29) */
 };
 
 static void save_schema_matches_its_version(KpT *T)
@@ -1355,6 +1401,7 @@ static const KpTest TESTS[] = {
 	{ "loads_reject_other_saves", loads_reject_other_saves, 0 },
 	{ "loads_refuse_scalars_a_game_cannot_hold", loads_refuse_scalars_a_game_cannot_hold, 0 },
 	{ "loads_refuse_indices_out_of_their_arrays", loads_refuse_indices_out_of_their_arrays, 0 },
+	{ "loads_leave_union_words_to_their_readers", loads_leave_union_words_to_their_readers, 0 },
 	{ "a_record_never_used_stays_out_of_the_spatial_index", a_record_never_used_stays_out_of_the_spatial_index, 0 },
 	{ "loads_show_the_loaded_countdown", loads_show_the_loaded_countdown, 0 },
 };

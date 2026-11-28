@@ -29,11 +29,13 @@
 #define FREED_LIFE_MIN 15
 #define FREED_LIFE_MAX 45
 
-static int64_t *inside(KpGame *g) { return g->u.union_0xc0; }
-static int64_t *outside(KpGame *g) { return g->u.union_0xc4; }
-static int64_t *parent(KpGame *g) { return g->u.union_0xc0; }
-static int64_t *next(KpGame *g) { return g->u.union_0xc4; }
-static int64_t *prev(KpGame *g) { return g->u.union_0xc8; }
+/* The hangar's links (union words 0..2 as unit references, kp_union_index): a parent's first fighter inside and
+ * outside, a fighter's parent and its neighbours in its list. */
+static int64_t inside(KpGame *g, int64_t n) { return kp_union_index(g, g->u.union_0xc0[n]); }
+static int64_t outside(KpGame *g, int64_t n) { return kp_union_index(g, g->u.union_0xc4[n]); }
+static int64_t parent(KpGame *g, int64_t c) { return kp_union_index(g, g->u.union_0xc0[c]); }
+static int64_t next(KpGame *g, int64_t c) { return kp_union_index(g, g->u.union_0xc4[c]); }
+static int64_t prev(KpGame *g, int64_t c) { return kp_union_index(g, g->u.union_0xc8[c]); }
 
 static int64_t inside_count(KpGame *g, int64_t n) { return kp_band(g->u.union_0xc8[n], 0xff); }
 static int64_t outside_count(KpGame *g, int64_t n) { return kp_band(kp_shrv(g->u.union_0xc8[n], 8), 0xff); }
@@ -61,13 +63,13 @@ static int reaver(int64_t t) { return t == KP_TYPE_REAVER || t == KP_TYPE_WARBRI
 static int64_t launch(KpGame *g, int64_t n)
 {
 	KpUnits *u = &g->u;
-	int64_t c = inside(g)[n], best, first_hp, x, y;
+	int64_t c = inside(g, n), best, first_hp, x, y;
 	int32_t s;
-	while (c != 0 && kp_band(u->status[c], STATUS_COMPLETED) == 0) c = next(g)[c];
+	while (c != 0 && kp_band(u->status[c], STATUS_COMPLETED) == 0) c = next(g, c);
 	if (c == 0) return 0;
 	best = c;
 	first_hp = kp_s32v(u->hp[c]);
-	for (c = next(g)[best]; c != 0; c = next(g)[c]) {
+	for (c = next(g, best); c != 0; c = next(g, c)) {
 		if (kp_band(u->status[c], STATUS_COMPLETED) != 0 && kp_s32v(u->hp[c]) > first_hp) best = c;
 	}
 	if (u->type[best] == KP_TYPE_INTERCEPTOR && kp_s32v(u->hp[best]) < KP_DAT(g, units, hit_points, KP_TYPE_INTERCEPTOR) / 2) return 0;
@@ -83,13 +85,13 @@ static int64_t launch(KpGame *g, int64_t n)
 		kp_flingy_set_heading(g, best, u->heading[n]);
 	}
 	g->interface_refresh++; /* RefreshStatusUi 0x4a7ed0, for the interface */
-	if (inside(g)[n] == best) link(g, n, 0, next(g)[best]);
-	if (next(g)[best] != 0) link(g, next(g)[best], 2, prev(g)[best]);
-	if (prev(g)[best] != 0) link(g, prev(g)[best], 1, next(g)[best]);
+	if (inside(g, n) == best) link(g, n, 0, next(g, best));
+	if (next(g, best) != 0) link(g, next(g, best), 2, prev(g, best));
+	if (prev(g, best) != 0) link(g, prev(g, best), 1, next(g, best));
 	add_count(g, n, 0, -1);
-	link(g, best, 1, outside(g)[n]);
+	link(g, best, 1, outside(g, n));
 	link(g, best, 2, 0);
-	if (outside(g)[n] != 0) link(g, outside(g)[n], 2, best);
+	if (outside(g, n) != 0) link(g, outside(g, n), 2, best);
 	add_count(g, n, 1, 1);
 	link(g, n, 1, best);
 	kp_unit_relocate(g, best, x, y);
@@ -101,13 +103,13 @@ static int64_t launch(KpGame *g, int64_t n)
 /* ReturnToHangar 0x41ce40: fighter c leaves the outside list of parent n for the inside list and hides. */
 static void dock(KpGame *g, int64_t n, int64_t c)
 {
-	if (prev(g)[c] != 0) link(g, prev(g)[c], 1, next(g)[c]);
-	else link(g, n, 1, next(g)[c]);
-	if (next(g)[c] != 0) link(g, next(g)[c], 2, prev(g)[c]);
+	if (prev(g, c) != 0) link(g, prev(g, c), 1, next(g, c));
+	else link(g, n, 1, next(g, c));
+	if (next(g, c) != 0) link(g, next(g, c), 2, prev(g, c));
 	add_count(g, n, 1, -1);
-	link(g, c, 1, inside(g)[n]);
+	link(g, c, 1, inside(g, n));
 	link(g, c, 2, 0);
-	if (inside(g)[n] != 0) link(g, inside(g)[n], 2, c);
+	if (inside(g, n) != 0) link(g, inside(g, n), 2, c);
 	add_count(g, n, 0, 1);
 	link(g, n, 0, c);
 	set_outside_flag(g, c, 0);
@@ -117,16 +119,16 @@ static void dock(KpGame *g, int64_t n, int64_t c)
 /* UnlinkHangarChild 0x41cfe0: a dying fighter leaves its parent's list. */
 void kp_hangar_unlink(KpGame *g, int64_t c)
 {
-	int64_t p = parent(g)[c];
+	int64_t p = parent(g, c);
 	if (p == 0) {
 		link(g, c, 1, 0);
 		link(g, c, 2, 0);
 		return;
 	}
-	if (prev(g)[c] != 0) link(g, prev(g)[c], 1, next(g)[c]);
-	else link(g, p, is_outside(g, c) ? 1 : 0, next(g)[c]);
+	if (prev(g, c) != 0) link(g, prev(g, c), 1, next(g, c));
+	else link(g, p, is_outside(g, c) ? 1 : 0, next(g, c));
 	add_count(g, p, is_outside(g, c), -1);
-	if (next(g)[c] != 0) link(g, next(g)[c], 2, prev(g)[c]);
+	if (next(g, c) != 0) link(g, next(g, c), 2, prev(g, c));
 }
 
 /* ReleaseHangarChildrenOnDeath 0x41ced0: the fighters inside die with their parent; those outside lose it and an
@@ -136,15 +138,15 @@ void kp_hangar_release(KpGame *g, int64_t n)
 	KpUnits *u = &g->u;
 	int64_t c;
 	while (inside_count(g, n) != 0) {
-		c = inside(g)[n];
-		link(g, n, 0, next(g)[c]);
+		c = inside(g, n);
+		link(g, n, 0, next(g, c));
 		link(g, c, 0, 0);
 		kp_unit_kill(g, c);
 		add_count(g, n, 0, -1);
 	}
-	c = outside(g)[n];
+	c = outside(g, n);
 	while (outside_count(g, n) != 0) {
-		int64_t following = next(g)[c];
+		int64_t following = next(g, c);
 		link(g, c, 0, 0);
 		if (u->type[c] != KP_TYPE_SCARAB) {
 			int64_t life = kp_rng_game_range(g->rng, FREED_RANDOM, FREED_LIFE_MIN, FREED_LIFE_MAX);
@@ -164,14 +166,14 @@ void kp_hangar_hallucinate(KpGame *g, int64_t h, int64_t original)
 	int out;
 	for (out = 0; out < 2; out++) {
 		int64_t count = out ? outside_count(g, original) : inside_count(g, original);
-		int64_t c = out ? outside(g)[original] : inside(g)[original];
+		int64_t c = out ? outside(g, original) : inside(g, original);
 		while (count-- > 0) {
 			int64_t copy = kp_create_hallucination(g, c, g->u.owner[h]);
 			if (copy != 0) {
 				link(g, copy, 0, h);
 				kp_hangar_add(g, h, copy);
 			}
-			c = next(g)[c];
+			c = next(g, c);
 		}
 	}
 }
@@ -180,11 +182,11 @@ void kp_hangar_hallucinate(KpGame *g, int64_t h, int64_t original)
  * original walks the count without a null check, 0x430ae8; a list shorter than its count would crash it). */
 void kp_hangar_hallucinate_inside(KpGame *g, int64_t n)
 {
-	int64_t count = inside_count(g, n), c = inside(g)[n];
+	int64_t count = inside_count(g, n), c = inside(g, n);
 	while (count-- > 0) {
 		if (c == 0) kp_game_fail(g, "hangar: %lld children inside past the end of the list (0x430ae8)", (long long)(count + 1));
 		kp_convert_to_hallucination(g, c);
-		c = next(g)[c];
+		c = next(g, c);
 	}
 }
 
@@ -192,7 +194,7 @@ void kp_hangar_hallucinate_inside(KpGame *g, int64_t n)
 void kp_hangar_recall_outside(KpGame *g, int64_t n)
 {
 	int64_t c;
-	for (c = outside(g)[n]; c != 0; c = next(g)[c]) kp_issue_order(g, c, KP_ORD_INTERCEPTOR_RETURN);
+	for (c = outside(g, n); c != 0; c = next(g, c)) kp_issue_order(g, c, KP_ORD_INTERCEPTOR_RETURN);
 }
 
 /* RetargetOutsideChildren 0x41d060. */
@@ -201,7 +203,7 @@ static void retarget_outside(KpGame *g, int64_t n)
 	KpUnits *u = &g->u;
 	int64_t c;
 	int32_t s = kp_unit_sprite(g, n);
-	for (c = outside(g)[n]; c != 0; c = next(g)[c]) {
+	for (c = outside(g, n); c != 0; c = next(g, c)) {
 		g->w->spr.elevation[kp_unit_sprite(g, c)] = g->w->spr.elevation[s] - 1;
 		kp_issue_order_target(g, c, KP_DAT(g, units, attack_unit, u->type[c]), u->order_unit[n]);
 	}
@@ -355,7 +357,7 @@ void kp_order_reaver(KpGame *g, int64_t n)
 		u->queue_timer[n] = 0;
 		return;
 	}
-	if (kp_band(u->status[n], STATUS_CANNOT_ATTACK) != 0 || outside(g)[n] != 0) return;
+	if (kp_band(u->status[n], STATUS_CANNOT_ATTACK) != 0 || outside(g, n) != 0) return;
 	c = launch(g, n);
 	if (c == 0) return;
 	kp_issue_order_target(g, c, KP_DAT(g, units, attack_unit, KP_TYPE_SCARAB), u->order_unit[n]);
@@ -368,7 +370,7 @@ void kp_order_carrier_stop(KpGame *g, int64_t n)
 {
 	int64_t c;
 	kp_stop_and_face(g, n);
-	for (c = outside(g)[n]; c != 0; c = next(g)[c]) kp_issue_order(g, c, KP_ORD_INTERCEPTOR_RETURN);
+	for (c = outside(g, n); c != 0; c = next(g, c)) kp_issue_order(g, c, KP_ORD_INTERCEPTOR_RETURN);
 	kp_issue_order_target(g, n, KP_ORD_CARRIER, g->u.order_unit[n]);
 }
 
@@ -378,7 +380,7 @@ void kp_order_reaver_stop(KpGame *g, int64_t n)
 {
 	int64_t c;
 	kp_stop_and_face(g, n);
-	for (c = outside(g)[n]; c != 0; c = next(g)[c]) kp_issue_order(g, c, KP_ORD_SELF_DESTRUCTING);
+	for (c = outside(g, n); c != 0; c = next(g, c)) kp_issue_order(g, c, KP_ORD_SELF_DESTRUCTING);
 	kp_issue_order_target(g, n, KP_ORD_REAVER, g->u.order_unit[n]);
 }
 
@@ -427,7 +429,7 @@ static int keep_target(KpGame *g, int64_t n)
 	s = kp_unit_sprite(g, t);
 	u->order_x[n] = kp_s16v(g->w->spr.x[s]);
 	u->order_y[n] = kp_s16v(g->w->spr.y[s]);
-	p = parent(g)[n];
+	p = parent(g, n);
 	range = (kp_seek_range(g, p != 0 ? p : n) + 2) * 32;
 	if (p != 0 && !kp_within_range_moving(g, p, range, t)) {
 		kp_issue_order(g, n, KP_ORD_INTERCEPTOR_RETURN);
@@ -440,14 +442,14 @@ static int keep_target(KpGame *g, int64_t n)
 void kp_order_interceptor_attack(KpGame *g, int64_t n)
 {
 	KpUnits *u = &g->u;
-	if (parent(g)[n] != 0 && kp_s32v(u->shields[n]) < kp_sarv(KP_DAT(g, units, shield_amount, KP_TYPE_INTERCEPTOR) * 256, 2)) {
+	if (parent(g, n) != 0 && kp_s32v(u->shields[n]) < kp_sarv(KP_DAT(g, units, shield_amount, KP_TYPE_INTERCEPTOR) * 256, 2)) {
 		kp_issue_order(g, n, KP_ORD_INTERCEPTOR_RETURN);
 		return;
 	}
 	if (!keep_target(g, n)) return;
 	switch (u->order_state[n]) {
 	case 0:
-		if (parent(g)[n] == 0) {
+		if (parent(g, n) == 0) {
 			kp_unit_kill(g, n);
 			return;
 		}
@@ -488,7 +490,7 @@ void kp_order_interceptor_attack(KpGame *g, int64_t n)
 void kp_order_interceptor_return(KpGame *g, int64_t n)
 {
 	KpUnits *u = &g->u;
-	int64_t p = parent(g)[n], px, py;
+	int64_t p = parent(g, n), px, py;
 	int32_t ps;
 	if (p == 0) {
 		kp_unit_kill(g, n);
@@ -554,7 +556,7 @@ void kp_order_train_fighter(KpGame *g, int64_t n)
 			u->secondary_state[n] = 4;
 			return;
 		}
-		for (c = inside(g)[n]; c != 0; c = next(g)[c]) {
+		for (c = inside(g, n); c != 0; c = next(g, c)) {
 			if (kp_s32v(u->hp[c]) < KP_DAT(g, units, hit_points, KP_TYPE_INTERCEPTOR)) {
 				kp_set_unit_hp(g, c, u->hp[c] + REPAIR); /* AddUnitHp 0x41b900 */
 				return;

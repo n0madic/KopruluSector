@@ -25,8 +25,8 @@ extern "C" {
 #define KP_COLLISION_QUERY_MAX 1700
 
 typedef struct {
-	/* The flyers counted in cell c (0 for none); values 0..0xff. */
-	int64_t density[KP_DENSITY_CELLS];
+	/* The flyers counted in cell c (0 for none); values 0..0xff, the original's bytes (save version 8). */
+	uint8_t density[KP_DENSITY_CELLS];
 	/* Scratch lists of the collision checks (not game state). */
 	int64_t swept[KP_COLLISION_SWEPT_MAX];
 	int64_t adjacent[KP_COLLISION_ADJACENT_MAX];

@@ -176,7 +176,7 @@ void kp_order_drone_build(KpGame *g, int64_t n)
 			kp_worker_error(g, n, STRING_CANNOT_BUILD);
 		} else if (kp_check_unit_cost(g, u->owner[n], t, 1, 1)) {
 			kp_deduct_cost(g, u->owner[n]);
-			powerup = kp_band(KP_DAT(g, units, special_ability_flags, u->type[n]), DAT_WORKER) != 0 ? u->union_0xc0[n] : 0;
+			powerup = kp_band(KP_DAT(g, units, special_ability_flags, u->type[n]), DAT_WORKER) != 0 ? kp_union_index(g, u->union_0xc0[n]) : 0;
 			if (powerup != 0) kp_drop_powerup(g, n);
 			if (t == KP_TYPE_EXTRACTOR) {
 				begin_extractor(g, n);

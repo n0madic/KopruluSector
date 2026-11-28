@@ -71,6 +71,9 @@ int kp_point_powered(KpGame *g, int64_t type, int64_t x, int64_t y, int64_t play
 
 static int local_provider(KpGame *g, int64_t n) { return !g->w->replay && g->u.owner[n] == g->local_player; }
 
+/* The provider's Psi field sprite (+0xd0 holds its record + 1, 0 for none; kp_union_sprite). */
+static int32_t field_sprite(KpGame *g, int64_t n) { return kp_union_sprite(g, g->u.union_0xd0[n]); }
+
 /* CreatePsiFieldSprite 0x42f270: the provider's Psi field, hidden unless the local player shows the fields (all of
  * them when the provider is selected); 0 when no sprite is left. */
 static int psi_field(KpGame *g, int64_t n)
@@ -108,7 +111,7 @@ void kp_power_show_fields(KpGame *g)
 		int32_t f;
 		if (!local_provider(g, n)) continue;
 		if (g->u.union_0xd0[n] == 0 && !psi_field(g, n)) continue;
-		f = (int32_t)(g->u.union_0xd0[n] - 1);
+		f = field_sprite(g, n);
 		w->spr.flags[f] = (int32_t)kp_band(w->spr.flags[f], kp_bnot(SPRITE_HIDDEN));
 		kp_sprite_set_visibility(w, f, (int32_t)g->local_vision);
 	}
@@ -123,7 +126,7 @@ void kp_power_hide_fields(KpGame *g)
 	for (n = g->power_head; n != 0; n = g->u.rally_unit[n]) {
 		int32_t f;
 		if (g->u.union_0xd0[n] == 0 && !psi_field(g, n)) continue;
-		f = (int32_t)(g->u.union_0xd0[n] - 1);
+		f = field_sprite(g, n);
 		w->spr.flags[f] = (int32_t)kp_bor(w->spr.flags[f], SPRITE_HIDDEN);
 		kp_sprite_set_visibility(w, f, 0);
 	}
@@ -154,7 +157,7 @@ void kp_power_remove_provider(KpGame *g, int64_t n)
 	KpUnits *u = &g->u;
 	int64_t prev = g->power.prev[n], next = u->rally_unit[n];
 	if (u->union_0xd0[n] != 0) {
-		kp_sprite_destroy(g->w, (int32_t)(u->union_0xd0[n] - 1));
+		kp_sprite_destroy(g->w, field_sprite(g, n));
 		u->union_0xd0[n] = 0;
 	}
 	if (prev != 0) u->rally_unit[prev] = next;

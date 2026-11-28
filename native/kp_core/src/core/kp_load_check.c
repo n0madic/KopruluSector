@@ -6,11 +6,15 @@
  * original's, and stays unchecked). The spatial index is checked whole: its entries and the units' bounds name each
  * other (spatial below).
  *
- * The union words (+0xc0..+0xd8) are checked where the step writes through them (a Nuclear Silo's missile, a research's
- * tech and an upgrade's id, a resource's area); their reads stay unchecked.
- * TODO: the union words the step reads unchecked (a hangar's lists, a worker's harvest target and powerup, an add-on, a
- * Nydus exit, a Pylon's field sprite, a Ghost's nuke dot, a resource's waiting list), the town requests' unit ids and
- * the bullets' sprite positions (the terrain's tiles): a value out of range there is read past its array. */
+ * The union words (+0xc0..+0xd8) are checked here where the step writes through them (a Nuclear Silo's missile, a
+ * research's tech and an upgrade's id, a resource's area). Their reads are checked where the step makes them, not here:
+ * a word's meaning follows the unit's type and order, and a morph leaves stale values the step never reads as
+ * references, so a check here would refuse a game's own saves. A hangar's lists, a worker's harvest target and powerup,
+ * a powerup's carrier, an add-on, a Nydus exit and a resource's waiting list go through kp_union_index or
+ * kp_game_unit, a Pylon's field sprite through kp_union_sprite (the power's and the save's unlinking) and a Ghost's
+ * nuke dot through the sprite records' check; the town requests' unit types and the bullets' tiles are checked where
+ * they index (kp_ai_town.c, kp_bullets.c). Such a value out of its array then fails the game instead of being read
+ * past it. */
 #include "kp_game_internal.h"
 
 #include <stddef.h>

@@ -347,15 +347,24 @@ static void dispatch(KpGame *g, int64_t b)
 	}
 }
 
+/* The flags of the tile under sprite s (its position / 32 as the original indexes the tiles, a row's end running
+ * into the next row). A game's own sprites stay on the map; a position past the tile arrays (a forged save's: the load
+ * check leaves the sprites' positions alone) fails. */
+static int64_t sprite_tile(KpGame *g, int32_t s)
+{
+	int64_t x = kp_idiv64(g, kp_s16v(g->w->spr.x[s]), 32), y = kp_idiv64(g, kp_s16v(g->w->spr.y[s]), 32);
+	int64_t i = y * g->map_w + x;
+	if (i < 0 || i >= KP_TILES) kp_game_fail(g, "bullets: sprite %d at tile %lld, %lld", (int)s, (long long)x, (long long)y);
+	return g->terrain.tiles[i];
+}
+
 /* UpdateThingyVisibility 0x417e50: the sprite takes the visibility of its center tile. */
 static void update_visibility(KpGame *g, int64_t f)
 {
 	int32_t s = (int32_t)g->u.sprite[f];
-	int64_t x, y, mask;
+	int64_t mask;
 	if (s == KP_NONE || kp_band(g->w->spr.flags[s], 0x20) != 0) return;
-	x = kp_idiv64(g, kp_s16v(g->w->spr.x[s]), 32);
-	y = kp_idiv64(g, kp_s16v(g->w->spr.y[s]), 32);
-	mask = kp_band(kp_bnot(g->terrain.tiles[y * g->map_w + x]), 0xff);
+	mask = kp_band(kp_bnot(sprite_tile(g, s)), 0xff);
 	if (g->w->spr.visibility[s] != mask) kp_sprite_set_visibility(g->w, s, (int32_t)mask);
 }
 
@@ -402,7 +411,6 @@ int64_t kp_cover_miss_chance(KpGame *g, int64_t target)
 {
 	KpUnits *u = &g->u;
 	int32_t s;
-	int64_t tx, ty;
 	if (kp_band(u->status[target], STATUS_AIR) != 0) return 0;
 	s = kp_unit_sprite(g, target);
 	if (kp_band(KP_DAT(g, units, special_ability_flags, u->type[target]), DAT_BUILDING) == 0
@@ -417,9 +425,7 @@ int64_t kp_cover_miss_chance(KpGame *g, int64_t target)
 		kp_query_release(g, found);
 		if (covered) return SWARM_MISS;
 	}
-	tx = kp_idiv64(g, kp_s16v(g->w->spr.x[s]), 32);
-	ty = kp_idiv64(g, kp_s16v(g->w->spr.y[s]), 32);
-	return kp_band(g->terrain.tiles[ty * g->map_w + tx], TILE_COVER) != 0 ? COVER_MISS : 0;
+	return kp_band(sprite_tile(g, s), TILE_COVER) != 0 ? COVER_MISS : 0;
 }
 
 /* GetMissThreshold 0x41fd10: the cover, at least 0x77 against a higher ground target. */
@@ -472,7 +478,7 @@ static int init_bullet(KpGame *g, int64_t b, int64_t weapon, int64_t x, int64_t 
 	}
 	bl->source[b] = spawner;
 	if (kp_band(KP_DAT(g, units, special_ability_flags, u->type[spawner]), DAT_SUBUNIT) != 0) bl->source[b] = u->subunit[spawner];
-	if (u->type[spawner] == KP_TYPE_SCARAB) bl->source[b] = u->union_0xc0[spawner];
+	if (u->type[spawner] == KP_TYPE_SCARAB) bl->source[b] = kp_union_index(g, u->union_0xc0[spawner]);
 	if (kp_band(u->status[spawner], STATUS_HALLUCINATION) != 0) bl->hit_flags[b] = kp_bor(bl->hit_flags[b], HIT_HALLUCINATION);
 	bl->previous_target[b] = 0;
 	s = kp_flingy_sprite(g, f);

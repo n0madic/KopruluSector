@@ -432,7 +432,7 @@ int64_t kp_can_train_unit(KpGame *g, int64_t t, int64_t player, int64_t n)
 			case 0xff04:
 				if (kp_band(c, KP_CHEAT_PHASE_VARIANCE) != 0) {
 					k++;
-				} else if (u->union_0xc0[n] == 0 || u->type[u->union_0xc0[n]] != word(g, KP_REQ_UNITS, ++k)) {
+				} else if (u->union_0xc0[n] == 0 || u->type[kp_union_index(g, u->union_0xc0[n])] != word(g, KP_REQ_UNITS, ++k)) {
 					if (!mismatch) kp_scalar_set(g, KP_REQUIREMENT_ERROR, KP_ERR_ADDON);
 					return -1;
 				}

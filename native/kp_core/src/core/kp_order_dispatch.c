@@ -1347,7 +1347,7 @@ static void acid_or_interceptor_alert(KpGame *g, int64_t n)
 		return;
 	}
 	if (kp_scalar(g, KP_INTERCEPTOR_ALERTED) != 1 && u->type[n] == KP_TYPE_INTERCEPTOR && u->union_0xc0[n] != 0) {
-		alert_around(g, u->union_0xc0[n]);
+		alert_around(g, kp_union_index(g, u->union_0xc0[n]));
 		kp_scalar_set(g, KP_INTERCEPTOR_ALERTED, 1);
 	}
 }

@@ -41,7 +41,7 @@ void kp_clear_references(KpGame *g, int64_t n, int full)
 	}
 	if (kp_band(KP_DAT(g, units, special_ability_flags, u->type[n]), DAT_WORKER) != 0 && u->union_0xd0[n] != 0
 		&& kp_band(u->union_units[n], 16) != 0) {
-		kp_harvest_cancel(g, u->union_0xd0[n], n); /* 0x424170 */
+		kp_harvest_cancel(g, kp_union_index(g, u->union_0xd0[n]), n); /* 0x424170 */
 	}
 }
 
@@ -209,7 +209,7 @@ void kp_remove_body(KpGame *g, int64_t n)
 	} else if (hangar_parent(t)) {
 		kp_hangar_release(g, n);
 	} else if (t == KP_TYPE_NYDUS_CANAL) {
-		int64_t exit = u->union_0xd0[n];
+		int64_t exit = kp_union_index(g, u->union_0xd0[n]);
 		if (exit != 0) {
 			kp_set_union_unit(g, n, KP_UNION_PEER, 0);
 			kp_set_union_unit(g, exit, KP_UNION_PEER, 0);

@@ -115,7 +115,8 @@ regions) were bound by that memory. The architecture review of 2026-11-27 narrow
    `KP_NARROW_CHECKS` (on with `KP_SANITIZE`, so in the CI's ASan/UBSan suites) a value the type would change stops
    the program (`kp_narrow_failed`); the full suites passed with the checks on.
 3. **Readers by width.** The save's walk visits a narrowed array at its width (`nums`: little-endian, signed or not;
-   the schema's kinds `I8`, `I16`, `U16`), so the save's bytes and the state hash change and the save is version 7;
+   the schema's kinds `I8`, `I16`, `U16`), so the save's bytes and the state hash change and the save is version 7
+   (version 8 since 2026-11-29: the collision grid's density, `0x67cf60`, as the original's bytes, 307 KB less);
    the load check, the dump and the tests read through `kp_num_get` / `KP_ELEM`.
 4. **The goldens are the proof.** The dump prints the same lines (its fingerprints come from the dump, not the save),
    so every golden checks that no value was cut.
@@ -123,3 +124,9 @@ regions) were bound by that memory. The architecture review of 2026-11-27 narrow
 Measured on the Mac (M4 Max, ThinLTO): `KpGame` 12.25 → 7.32 MB, the save 8.03 → 5.45 MB (`bench_200`; the capacity
 scenario's 8.87 → 5.64 MB), the capacity scenario's mean step −2.6 % ([phase 3N](../phase3n.md)), `bench_200` the
 same. The other unit fields stay `int64_t` until each one's values are shown to fit (`TODO` in `kp_game.h`).
+
+The simulation's two floating-point sites (`kp_strength.c`'s `floor(sqrt(x) * 758 / 100)`, `kp_formation.c`'s
+`floor(sqrt(area * scale))`; the only sources of `src/core` and `src/defs` that may include `<math.h>`, `<tgmath.h>` or
+`<fenv.h>`: `tools/boundaries.sh`) build with `-ffp-contract=off` since 2026-11-29, a precaution: neither has a
+multiply and an add today, but one added would be fused into one rounding by clang on arm64 and GCC where an x86-64
+build (no FMA in its baseline) rounds twice, and two platforms of one network game could part.

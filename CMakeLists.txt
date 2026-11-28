@@ -134,6 +134,10 @@ endif()
 file(GLOB KP_SIM_SOURCES CONFIGURE_DEPENDS ${KP_CORE_DIR}/src/core/*.c ${KP_CORE_DIR}/src/defs/*.c)
 add_library(kp_sim STATIC ${KP_SIM_SOURCES})
 kp_target(kp_sim CXX)
+# The simulation's two float sites (kp_strength.c, kp_formation.c; tools/boundaries.sh keeps <math.h> to them) stay
+# correctly rounded on every compiler: no fused multiply-add where a target has one (clang contracts a * b + c by
+# default, and arm64 has the instruction). MSVC contracts only under /fp:contract.
+target_compile_options(kp_sim PRIVATE $<$<NOT:$<C_COMPILER_ID:MSVC>>:-ffp-contract=off>)
 target_include_directories(kp_sim PUBLIC ${KP_CORE_DIR}/src/core ${KP_CORE_DIR}/src/defs)
 if(NOT WIN32)
 	target_link_libraries(kp_sim PUBLIC m)

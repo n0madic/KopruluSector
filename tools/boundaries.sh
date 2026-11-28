@@ -3,6 +3,8 @@
 #   - no mutable static or global state in native/kp_core/src (two games and two interfaces live in one process: a
 #     rewind's preview, tests on threads); a const table instead of a lazily built one, the state in KpGame or KpUi.
 #     The only process-wide one: kp_smk.c's video_codec, set once before any game (kp_smk_set_video).
+#   - <math.h> (and <tgmath.h>, <fenv.h>) in the simulation only in kp_strength.c and kp_formation.c, its two
+#     correctly rounded float sites.
 #   - the layers over the simulation (the interface native/kp_core/src/ui, the application native/kp_app, the
 #     presentation native/kp_present) read a unit through kp_unit_get_<field> (KP_UNIT_VIEW_FIELDS, kp_game.h) and
 #     write its view state through the simulation's functions (KP_UNIT_VIEW_STATE), never through g->u or KpUnits.
@@ -37,6 +39,22 @@ statics="$(printf '%s\n' "$found" \
 if [ -n "$statics" ]; then
   echo "boundaries: mutable static state in native/kp_core/src (a const table, or a field of KpGame or KpUi):" >&2
   printf '%s\n' "$statics" >&2
+  failed=1
+fi
+
+# The simulation's floats: <math.h> only in its two correctly rounded sites (kp_strength.c's and kp_formation.c's;
+# CMakeLists.txt builds kp_sim without contraction); the header anywhere else would bring floats into the step, whose
+# results would then depend on the compiler and the machine (the rule sees the includes: a float written without one
+# is the review's to see).
+for dir in native/kp_core/src/core native/kp_core/src/defs; do # macOS's grep -r says nothing of a folder gone
+  [ -d "$dir" ] || { echo "boundaries: $dir is gone: the rules below would pass on nothing" >&2; exit 2; }
+done
+maths="$(grep -rlE --include='*.[ch]' '^[[:space:]]*#[[:space:]]*include[[:space:]]*[<"](math|tgmath|fenv)\.h[>"]' \
+  native/kp_core/src/core native/kp_core/src/defs)" || [ $? -eq 1 ] # 2, an error: the script fails (set -e)
+maths="$(printf '%s\n' "$maths" | { grep -vxE 'native/kp_core/src/core/kp_(strength|formation)\.c|^$' || [ $? -eq 1 ]; })"
+if [ -n "$maths" ]; then
+  echo "boundaries: floating point in the simulation beyond kp_strength.c and kp_formation.c:" >&2
+  printf '%s\n' "$maths" >&2
   failed=1
 fi
 

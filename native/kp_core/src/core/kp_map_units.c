@@ -248,7 +248,7 @@ void kp_hangar_add(KpGame *g, int64_t n, int64_t c)
 	KpUnits *u = &g->u;
 	int64_t head;
 	kp_unit_hide(g, c);
-	head = kp_band(u->union_units[n], 1) != 0 ? u->union_0xc0[n] : 0;
+	head = kp_band(u->union_units[n], 1) != 0 ? kp_union_index(g, u->union_0xc0[n]) : 0;
 	kp_set_union_unit(g, c, 1, head);
 	kp_set_union_unit(g, c, 2, 0);
 	if (head != 0) kp_set_union_unit(g, head, 2, c);
@@ -356,7 +356,7 @@ static void addon_voice(KpGame *g, int64_t a)
 void kp_detach_addon(KpGame *g, int64_t n)
 {
 	KpUnits *u = &g->u;
-	int64_t a = u->union_0xc0[n];
+	int64_t a = kp_union_index(g, u->union_0xc0[n]);
 	KpCtx saved;
 	g->interface_refresh++; /* RefreshStatusUi 0x4a7ed0, for the interface */
 	kp_make_neutral(g, a);

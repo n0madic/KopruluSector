@@ -125,7 +125,7 @@ void kp_drop_powerup(KpGame *g, int64_t w)
 	int64_t p, x, y, px, py, home;
 	int field = 1;
 	if (u->resource_type[w] == 0 || kp_band(u->resource_type[w], CARRY_RESOURCE) != 0) return;
-	p = u->union_0xc0[w];
+	p = kp_union_index(g, u->union_0xc0[w]);
 	kp_remove_cargo_images(g, w);
 	x = sprite_x(g, w);
 	y = sprite_y(g, w);
@@ -149,7 +149,9 @@ void kp_drop_powerup(KpGame *g, int64_t w)
 void kp_destroy_worker_cargo(KpGame *g, int64_t w)
 {
 	KpUnits *u = &g->u;
-	int64_t p = u->union_0xc0[w];
+	int64_t p;
+	kp_game_unit(g, w); /* a powerup's carrier word (+0xd4) at the triggers' calls: a unit record */
+	p = kp_union_index(g, u->union_0xc0[w]);
 	if (u->resource_type[w] != 0) kp_remove_cargo_images(g, w);
 	if (p != 0) kp_kill_flagged(g, p);
 	u->resource_type[w] = 0;

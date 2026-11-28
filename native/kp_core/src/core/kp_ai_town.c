@@ -393,7 +393,7 @@ void kp_ai_run_worker(KpGame *g, int64_t w)
 	if (main == 0 || !kp_valid_depot(g, main)) return;
 	assignment = wk->assignment[r];
 	if (assignment == ASSIGN_MINERALS) {
-		int64_t target = kp_union_get(g, w, U_HARVEST_TARGET, 4), mineral, gas;
+		int64_t target = kp_union_index(g, kp_union_get(g, w, U_HARVEST_TARGET, 4)), mineral, gas;
 		int32_t s;
 		if (target != 0 && kp_mineral_field(u->type[target])) {
 			issue_harvest(g, w, target, 0);
@@ -926,6 +926,10 @@ void kp_ai_process_town_requests(KpGame *g, int64_t p)
 			if (kp_band(req, 0xf8) == 0) break;
 			kind = kp_band(kp_shrv(req, 1), 3);
 			id = kp_band(kp_shrv(req, 16), 0xffff);
+			/* a unit type the counts index: a game's own requests hold one, only a forged save another (the load
+			 * check leaves the requests alone) */
+			if (kind == REQUEST_KIND_UNIT && id >= KP_UNIT_TYPES)
+				kp_game_fail(g, "ai: town %lld requests unit type %lld", (long long)k, (long long)id);
 			if (kind == REQUEST_KIND_UNIT) {
 				if (kp_band(req, 1) != 0) have = kp_u32v(g->count_all[id * KP_PLAYERS + p]);
 				else have = kp_ai_count_town_units(g, k, id, 0);

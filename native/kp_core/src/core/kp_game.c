@@ -107,7 +107,8 @@ void kp_narrow_failed(int64_t v, const char *type)
 int64_t kp_idiv64(KpGame *g, int64_t a, int64_t b)
 {
 	if (b == 0) kp_game_fail(g, "integer division by zero");
-	if (a == -2147483648LL && b == -1) kp_game_fail(g, "integer overflow in division");
+	/* x86's IDIV faults on INT_MIN / -1; INT64_MIN / -1 (KP_NIL's value) is undefined in C and traps on x86-64 and wasm */
+	if ((a == -2147483648LL || a == INT64_MIN) && b == -1) kp_game_fail(g, "integer overflow in division");
 	return a / b;
 }
 
