@@ -452,31 +452,31 @@ int64_t kp_region_all_neighbors(KpGame *g, int64_t r, int64_t *at)
 }
 
 /* BuildMilitaryReachCache 0x4abe90: from the source, the ground neighbours reachable through regions without targets
- * are marked 1 and flooded; a region with an air or ground target ends the flood there (2 once visited). */
+ * are marked 1 and flooded; a region with an air or ground target ends the flood there (2 once visited). The original
+ * sweeps regions 1..count-1 again until a sweep marks none, as many sweeps as the flood's longest run against the
+ * regions' order; a region is marked once and the marks do not depend on the order, so a queue of the regions marked 1
+ * leaves the same marks in one pass (region 0 and any past count are marked but never flooded, as in the sweeps). */
 static void build_reach(KpGame *g, int64_t p, int64_t source)
 {
 	KpRegionGraph *rg = &g->pathing.rg;
 	uint8_t *reach = g->ai_reach[p];
-	int64_t count = (int64_t)g->regions.count, r, changed;
+	int64_t count = (int64_t)g->regions.count, head = 0, tail = 0;
+	uint16_t queue[KP_AI_REGIONS];
 	g->ai_reach_time[p] = kp_scalar(g, KP_ELAPSED);
 	g->ai_reach_source[p] = source;
 	memset(reach, 0, KP_AI_REGIONS);
 	reach[source] = 1;
-	do {
-		changed = 0;
-		for (r = 1; r < count; r++) {
-			int64_t k, at;
-			if (reach[r] != 1) continue;
-			reach[r] = 2;
-			at = rg->nb_at[r];
-			for (k = 0; k < rg->ground[r]; k++) {
-				int64_t nb = rg->neighbors[at + k];
-				if (reach[nb] != 0) continue;
-				reach[nb] = g->air.target_air[p][nb] == 0 && g->air.target_ground[p][nb] == 0 ? 1 : 2;
-				changed = 1;
-			}
+	if (source >= 1 && source < count) queue[tail++] = kp_to_u16(source);
+	while (head < tail) {
+		int64_t r = queue[head++], k, at = rg->nb_at[r];
+		reach[r] = 2;
+		for (k = 0; k < rg->ground[r]; k++) {
+			int64_t nb = rg->neighbors[at + k];
+			if (reach[nb] != 0) continue;
+			reach[nb] = g->air.target_air[p][nb] == 0 && g->air.target_ground[p][nb] == 0 ? 1 : 2;
+			if (reach[nb] == 1 && nb >= 1 && nb < count) queue[tail++] = kp_to_u16(nb);
 		}
-	} while (changed);
+	}
 }
 
 /* IsRegionReachableForMilitary 0x4ab330. */

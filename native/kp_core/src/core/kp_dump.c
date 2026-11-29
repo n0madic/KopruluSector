@@ -18,6 +18,7 @@
 #define SHORT_COPY 16       /* copy_short's bytes */
 #define ARENA_SLACK SHORT_COPY /* the bytes past a reservation */
 #define HASH_MUL 0x9e3779b97f4a7c15ull
+#define VIEW_MEMO 512       /* field_take's memo of the view fields, direct-mapped by the name's pointer */
 
 typedef struct {
 	const char *name;        /* a literal or a static table's: it outlives the line */
@@ -55,9 +56,22 @@ typedef struct {
 	int failed;
 } Text;
 
+/* kp_dump_crcs: the CRC-32 of each category's lines joined by newlines, computed as the lines come. */
+typedef struct {
+	KpCategoryCrc each;
+	void *ud;
+	char category[32];
+	char done[64][32]; /* categories already reported */
+	int done_count;
+	uint32_t crc;
+	int lines; /* of the current category */
+	int failed;
+} Crcs;
+
 typedef struct Dump {
 	KpDumpLine emit;
 	void *ud;
+	Crcs *crcs; /* kp_dump_crcs: the lines CRC'd, a list's bytes where they are (no line copies them) */
 	int drawn; /* leave out the fields the original's interface refreshes (image x, y; the minimap's unit notices) */
 	int hash;  /* kp_dump_hash: the lines' values hashed into h, no text */
 	uint64_t h;
@@ -76,6 +90,9 @@ typedef struct Dump {
 	char *spares[TEXT_SPARES]; /* list buffers to reuse, with their sizes */
 	size_t spare_caps[TEXT_SPARES];
 	int spare_count;
+	/* field_take's answers of kp_unit_view_field by the name's pointer (a literal: the same one on every unit's line) */
+	const char *view_names[VIEW_MEMO];
+	signed char view_is[VIEW_MEMO];
 	char *owned[MAX_FIELDS]; /* the line's list buffers (its fields' external values), given back at its end */
 	size_t owned_caps[MAX_FIELDS];
 	int owned_count;
@@ -457,7 +474,14 @@ static int field_take(Dump *d, const char *name)
 	/* the units' view state (KP_UNIT_VIEW_STATE): the minimap's blink counter, which the minimap's drawing counts
 	 * down (0x46e490), its color and the silence of the under-attack notices (0x446f00), which the camera and the
 	 * idle loop (0x446ff0) decide */
-	if (d->filter == FILTER_UNIT && kp_unit_view_field(name)) return 0;
+	if (d->filter == FILTER_UNIT) {
+		size_t at = ((uintptr_t)name >> 3) % VIEW_MEMO;
+		if (d->view_names[at] != name) {
+			d->view_names[at] = name;
+			d->view_is[at] = (signed char)kp_unit_view_field(name);
+		}
+		if (d->view_is[at]) return 0;
+	}
 	if (d->count >= MAX_FIELDS) {
 		d->failed = 1;
 		return 0;
@@ -635,19 +659,72 @@ static void give_back(Dump *d)
 	d->owned_count = 0;
 }
 
-/* Appends n bytes at p and returns the end. */
+/* Appends n bytes at p and returns the end. A line's pieces are mostly a few bytes: up to 2 * SHORT_COPY they are two
+ * fixed copies that overlap (inlined, where memcpy of a variable count is a call; the profile's memmove in end()). */
 static char *append(char *p, const char *s, size_t n)
 {
-	memcpy(p, s, n);
+	size_t k;
+	if (n >= SHORT_COPY && n <= 2 * SHORT_COPY) {
+		memcpy(p, s, SHORT_COPY);
+		memcpy(p + n - SHORT_COPY, s + n - SHORT_COPY, SHORT_COPY);
+	} else if (n >= 8 && n < SHORT_COPY) {
+		memcpy(p, s, 8);
+		memcpy(p + n - 8, s + n - 8, 8);
+	} else if (n >= 4 && n < 8) {
+		memcpy(p, s, 4);
+		memcpy(p + n - 4, s + n - 4, 4);
+	} else if (n > 2 * SHORT_COPY) {
+		memcpy(p, s, n);
+	} else {
+		for (k = 0; k < n; k++) p[k] = s[k];
+	}
 	return p + n;
 }
 
 /* append() of a few bytes as one fixed copy: SHORT_COPY bytes readable at s and writable at p. */
 static char *copy_short(char *p, const char *s, size_t n)
 {
-	if (n <= SHORT_COPY) memcpy(p, s, SHORT_COPY);
-	else memcpy(p, s, n);
-	return p + n;
+	if (n <= SHORT_COPY) {
+		memcpy(p, s, SHORT_COPY);
+		return p + n;
+	}
+	return append(p, s, n);
+}
+
+static void crcs_flush(Crcs *o)
+{
+	if (o->category[0] == '\0') return;
+	o->each(o->ud, o->category, o->crc);
+	if (o->done_count < 64) snprintf(o->done[o->done_count++], sizeof o->done[0], "%s", o->category);
+	o->category[0] = '\0';
+	o->crc = 0;
+	o->lines = 0;
+}
+
+/* A line of category (c bytes) starts: the category's lines so far reported when it is another, a newline before the
+ * category's second line on; a category met again after another fails the CRCs. */
+static void crcs_start(Crcs *o, const char *category, size_t c)
+{
+	int k;
+	if (o->failed) return;
+	if (c >= sizeof o->category) {
+		o->failed = 1;
+		return;
+	}
+	if (strncmp(o->category, category, c) != 0 || o->category[c] != '\0') {
+		crcs_flush(o);
+		memcpy(o->category, category, c);
+		o->category[c] = '\0';
+		for (k = 0; k < o->done_count; k++) {
+			if (strcmp(o->done[k], o->category) == 0) o->failed = 1;
+		}
+	}
+	if (o->lines++ > 0) o->crc = kp_crc32_update(o->crc, (const uint8_t *)"\n", 1);
+}
+
+static void crcs_add(Crcs *o, const char *s, size_t n)
+{
+	if (!o->failed && n > 0) o->crc = kp_crc32_update(o->crc, (const uint8_t *)s, n);
 }
 
 static void end(Dump *d)
@@ -670,7 +747,9 @@ static void end(Dump *d)
 		return;
 	}
 	size = d->category_len + 1 + d->key.len + sh->prefix_size;
-	for (k = 0; k < d->count; k++) size += d->fields[k].value_len;
+	for (k = 0; k < d->count; k++) {
+		if (!d->crcs || !d->fields[k].external) size += d->fields[k].value_len; /* the CRCs' lists stay where they are */
+	}
 	if (size + 1 + SHORT_COPY > d->line_cap) {
 		size_t cap = d->line_cap ? d->line_cap : 4096;
 		char *line;
@@ -683,17 +762,28 @@ static void end(Dump *d)
 		d->line = line;
 		d->line_cap = cap;
 	}
+	if (d->crcs) crcs_start(d->crcs, d->category, d->category_len);
 	p = append(d->line, d->category, d->category_len);
 	*p++ = ' ';
 	p = append(p, d->key.s, d->key.len);
 	for (k = 0; k < d->count; k++) {
 		const Field *f = &d->fields[sh->order[k]];
 		p = copy_short(p, sh->prefix + sh->at[k], sh->length[sh->order[k]]);
+		if (f->external && d->crcs) { /* the line so far, then the list's bytes in place: the CRC of the whole line */
+			crcs_add(d->crcs, d->line, (size_t)(p - d->line));
+			crcs_add(d->crcs, f->external, f->value_len);
+			p = d->line;
+			continue;
+		}
 		/* a list's own buffer has no slack past it; the arena's values do (ARENA_SLACK) */
 		p = f->external ? append(p, f->external, f->value_len) : copy_short(p, d->arena + f->value, f->value_len);
 	}
-	*p = '\0';
-	d->emit(d->ud, d->line, (size_t)(p - d->line));
+	if (d->crcs) {
+		crcs_add(d->crcs, d->line, (size_t)(p - d->line));
+	} else {
+		*p = '\0';
+		d->emit(d->ud, d->line, (size_t)(p - d->line));
+	}
 	give_back(d);
 }
 
@@ -1839,7 +1929,7 @@ static void later_lines(Dump *d, KpGame *g)
  * cannot read (a failure of the game's accessors: a state no game reaches, such as the mixed ones of
  * test_save.dump_shows_the_saved_state), the reason in g->w->error. The dump's own memory is freed then; in the text's
  * modes a line being built keeps its buffer. */
-static int run_dump(KpGame *g, int drawn, KpDumpLine emit, void *ud, uint64_t *hash)
+static int run_dump(KpGame *g, int drawn, KpDumpLine emit, void *ud, uint64_t *hash, Crcs *crcs)
 {
 	Dump *d = (Dump *)calloc(1, sizeof *d);
 	KpTry t;
@@ -1851,6 +1941,7 @@ static int run_dump(KpGame *g, int drawn, KpDumpLine emit, void *ud, uint64_t *h
 	}
 	d->emit = emit;
 	d->ud = ud;
+	d->crcs = crcs;
 	d->drawn = drawn;
 	d->hash = hash != NULL;
 	kp_images_begin(g->w, &t);
@@ -1877,54 +1968,9 @@ static int run_dump(KpGame *g, int drawn, KpDumpLine emit, void *ud, uint64_t *h
 	return failed ? -1 : 0;
 }
 
-int kp_dump(KpGame *g, int drawn, KpDumpLine emit, void *ud) { return run_dump(g, drawn, emit, ud, NULL); }
+int kp_dump(KpGame *g, int drawn, KpDumpLine emit, void *ud) { return run_dump(g, drawn, emit, ud, NULL, NULL); }
 
-int kp_dump_hash(KpGame *g, int drawn, uint64_t *out) { return run_dump(g, drawn, NULL, NULL, out); }
-
-/* The CRC-32 of each category's lines joined by newlines, computed as the lines come. */
-typedef struct {
-	KpCategoryCrc each;
-	void *ud;
-	char category[32];
-	char done[64][32]; /* categories already reported */
-	int done_count;
-	uint32_t crc;
-	int lines; /* of the current category */
-	int failed;
-} Crcs;
-
-static void crcs_flush(Crcs *o)
-{
-	if (o->category[0] == '\0') return;
-	o->each(o->ud, o->category, o->crc);
-	if (o->done_count < 64) snprintf(o->done[o->done_count++], sizeof o->done[0], "%s", o->category);
-	o->category[0] = '\0';
-	o->crc = 0;
-	o->lines = 0;
-}
-
-static void crcs_line(void *ud, const char *line, size_t length)
-{
-	Crcs *o = (Crcs *)ud;
-	size_t c = 0;
-	int k;
-	if (o->failed) return;
-	while (c < length && line[c] != ' ') c++;
-	if (c >= sizeof o->category) {
-		o->failed = 1;
-		return;
-	}
-	if (strncmp(o->category, line, c) != 0 || o->category[c] != '\0') {
-		crcs_flush(o);
-		memcpy(o->category, line, c);
-		o->category[c] = '\0';
-		for (k = 0; k < o->done_count; k++) {
-			if (strcmp(o->done[k], o->category) == 0) o->failed = 1;
-		}
-	}
-	if (o->lines++ > 0) o->crc = kp_crc32_update(o->crc, (const uint8_t *)"\n", 1);
-	o->crc = kp_crc32_update(o->crc, (const uint8_t *)line, length);
-}
+int kp_dump_hash(KpGame *g, int drawn, uint64_t *out) { return run_dump(g, drawn, NULL, NULL, out, NULL); }
 
 int kp_dump_crcs(KpGame *g, int drawn, KpCategoryCrc each, void *ud)
 {
@@ -1936,7 +1982,7 @@ int kp_dump_crcs(KpGame *g, int drawn, KpCategoryCrc each, void *ud)
 	}
 	o->each = each;
 	o->ud = ud;
-	r = kp_dump(g, drawn, crcs_line, o);
+	r = run_dump(g, drawn, NULL, NULL, NULL, o);
 	if (r == 0 && !o->failed) crcs_flush(o);
 	if (r == 0 && o->failed) snprintf(g->w->error, sizeof g->w->error, "dump: a category's lines not in one run");
 	r = r != 0 || o->failed ? -1 : 0;
