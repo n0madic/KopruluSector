@@ -19,6 +19,7 @@
  * dialogs keep their place on the original's screen centred.
  */
 #include "kp_present.h"
+#include "kp_text.h"
 
 #include <math.h>
 #include <string.h>
@@ -198,14 +199,7 @@ void kp_layout_arrange(KpArrangement *a, int32_t w, int32_t h, int layout)
 	a->top = a->groups[GROUP_LEFT].y + (layout == KP_LAYOUT_NARROW ? PIECES_TOP : ORIGINAL_TOP);
 }
 
-static int same_lower(const char *a, const char *b)
-{
-	for (; *a && *b; a++, b++) {
-		char x = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a, y = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
-		if (x != y) return 0;
-	}
-	return *a == *b;
-}
+static int same_lower(const char *a, const char *b) { return kp_ascii_casecmp(a, b) == 0; }
 
 static const Panel *find_panel(int layout, const char *bin)
 {

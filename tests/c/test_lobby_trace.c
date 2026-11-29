@@ -40,6 +40,7 @@
 #include "kp_oracle_ui.h"
 #include "kp_session.h"
 #include "kp_sha256.h"
+#include "kp_text.h"
 
 #define INDEX "tests/golden/oracle/net/index.json"
 #define GOLDEN_VERSION KP_ORACLE_NET_VERSION
@@ -433,10 +434,9 @@ static int h_find_save(void *ud, uint32_t id, KpNetGameSave *out)
 		const char *guest = kp_json_field_str(p, "guest", ""), *base = strrchr(guest, '\\');
 		KpNetGameHeader h;
 		const uint8_t *bytes;
-		size_t size = 0, n;
+		size_t size = 0;
 		base = base ? base + 1 : guest;
-		n = strlen(base);
-		if (n < strlen(ext) || kp_compare_nocase(base + n - strlen(ext), ext) != 0) continue;
+		if (!kp_ascii_ends_with(base, ext)) continue;
 		bytes = kp_t_read(r->T, kp_json_field_str(p, "file", ""), &size);
 		if (kp_netsave_probe(bytes, size, base, &h, NULL) == KP_NETSAVE_VALID && h.save_id == id)
 			return kp_netsave_read(bytes, size, r->expansion, out);

@@ -84,19 +84,6 @@ static inline size_t kp_net_text_len(const char *s, size_t max)
 	while (n < max && s[n] != 0) n++;
 	return n;
 }
-/* An ASCII letter's lower case (the C locale's tolower) */
-static inline int kp_net_lower(int c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; }
-/* _strnicmp and _stricmp in the C locale (Storm's and the exe's name compares): <0, 0, >0 */
-static inline int kp_net_ncasecmp(const char *a, const char *b, size_t n)
-{
-	size_t k;
-	for (k = 0; k < n; k++) {
-		int x = kp_net_lower((unsigned char)a[k]), y = kp_net_lower((unsigned char)b[k]);
-		if (x != y || !x) return x - y;
-	}
-	return 0;
-}
-static inline int kp_net_casecmp(const char *a, const char *b) { return kp_net_ncasecmp(a, b, (size_t)-1); }
 
 #ifdef __cplusplus
 }

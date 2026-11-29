@@ -9,6 +9,7 @@
 #include "kp_ids.h"
 #include "kp_net.h"
 #include "kp_record.h"
+#include "kp_text.h"
 
 /* The pending lobby messages other than 0x3e and 0x3f, in FlushLobbyMessages 0x470460's order (0x3e and 0x3f flush
  * between DOWNLOAD and RACE) */
@@ -1863,12 +1864,12 @@ static const char *match_player(const KpNetGame *ng, const char *text, const cha
 	size_t n = strlen(keyword);
 	const char *rest;
 	int i;
-	if (kp_net_ncasecmp(text, keyword, n) != 0) return NULL;
+	if (kp_ascii_ncasecmp(text, keyword, n) != 0) return NULL;
 	rest = text + n;
 	for (i = 0; i < 8; i++) {
 		const KpNetSlot *r = &ng->slots[i];
 		size_t len = kp_net_text_len(r->name, sizeof r->name);
-		if (r->type != KP_CTRL_HUMAN || !len || kp_net_ncasecmp(rest, r->name, len) != 0) continue;
+		if (r->type != KP_CTRL_HUMAN || !len || kp_ascii_ncasecmp(rest, r->name, len) != 0) continue;
 		if (!require_space) {
 			*slot = i;
 			return rest + len;
@@ -1916,7 +1917,7 @@ static int slash_command(KpNetGame *ng, const char *text)
 		}
 	/* MatchReplyTarget 0x4703d0: the reply name is Storm ordinal 146's, which the UDP provider never sets, so no slot
 	 * matches and nothing is sent (kp_netgame.h) */
-	if (kp_net_ncasecmp(t, "reply ", 6) == 0 || kp_net_ncasecmp(t, "r ", 2) == 0) return 1;
+	if (kp_ascii_ncasecmp(t, "reply ", 6) == 0 || kp_ascii_ncasecmp(t, "r ", 2) == 0) return 1;
 	for (k = 0; k < 4; k++)
 		if ((rest = match_player(ng, t, WHISPER[k], 1, &slot)) != NULL) {
 			send_whisper(ng, rest, ng->slots[slot].storm);
@@ -2014,7 +2015,7 @@ static int name_banned(const KpNetGame *ng, const char *name)
 {
 	int k;
 	for (k = 0; k < ng->ban_count; k++)
-		if (kp_net_casecmp(ng->bans[k], name) == 0) return 1;
+		if (kp_ascii_casecmp(ng->bans[k], name) == 0) return 1;
 	return 0;
 }
 
@@ -2269,7 +2270,7 @@ static const char *hex_field(const char *s, uint32_t *out, uint32_t def)
 		return s + 1;
 	}
 	for (*out = 0;; s++) {
-		int c = kp_net_lower((unsigned char)*s);
+		int c = (unsigned char)kp_ascii_lower(*s);
 		if (c >= '0' && c <= '9') *out = *out * 16 + (uint32_t)(c - '0');
 		else if (c >= 'a' && c <= 'f') *out = *out * 16 + (uint32_t)(c - 'a' + 10);
 		else return c == ',' ? s + 1 : NULL;
@@ -2500,7 +2501,7 @@ static int on_enum_game(void *ud, const KpSnetGame *g)
 		return 1;
 	}
 	for (at = 0; at < ng->listed_count; at++)
-		if (kp_net_casecmp(ng->listed[at].name, h.name) >= 0) break;
+		if (kp_ascii_casecmp(ng->listed[at].name, h.name) >= 0) break;
 	for (k = ng->listed_count; k > at; k--) ng->listed[k] = ng->listed[k - 1];
 	ng->listed[at] = h;
 	ng->listed_count++;

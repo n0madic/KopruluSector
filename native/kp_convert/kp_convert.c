@@ -62,7 +62,6 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #endif
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,6 +84,7 @@
 #include "kp_res.h"
 #include "kp_scenario.h"
 #include "kp_sha256.h"
+#include "kp_text.h"
 #include "kp_work.h"
 
 #define DIRS_MAX 8
@@ -388,11 +388,7 @@ static int cmd_icon(int argc, char **argv)
 }
 
 /* Whether two names are the same in any case ("ruru" is "ruRU") */
-static int same_name(const char *a, const char *b)
-{
-	for (; *a && tolower((unsigned char)*a) == tolower((unsigned char)*b); a++, b++) {}
-	return tolower((unsigned char)*a) == tolower((unsigned char)*b);
-}
+static int same_name(const char *a, const char *b) { return kp_ascii_casecmp(a, b) == 0; }
 
 /* An option's list, comma apart ("ruRU,deDE"; "none" none), into ids and out, each name once (a name given twice would
  * be written twice): their count, or -1 with a line. */
@@ -600,7 +596,7 @@ static const char *base_directory(const KpCampaign *c, const char *base)
 		size_t i;
 		if (!rest) continue;
 		for (i = 0, rest++; rest[i] && base[i]; i++) {
-			int a = rest[i] == '\\' ? '/' : (rest[i] >= 'A' && rest[i] <= 'Z' ? rest[i] + 'a' - 'A' : rest[i]);
+			char a = rest[i] == '\\' ? '/' : kp_ascii_lower(rest[i]);
 			if (a != base[i]) break;
 		}
 		if (!rest[i] && !base[i]) return d;

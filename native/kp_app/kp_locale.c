@@ -128,14 +128,12 @@ static int span_is(Span s, const char *z) { return s.s && strlen(z) == s.n && me
 
 static int span_eq(Span s, const uint8_t *p, size_t n) { return s.n == n && (n == 0 || memcmp(s.s, p, n) == 0); }
 
-static char ascii_lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; }
-
 /* n bytes alike but for the case of their ASCII letters */
 static int same_nocase(const char *a, const char *b, size_t n)
 {
 	size_t k;
 	for (k = 0; k < n; k++)
-		if (ascii_lower(a[k]) != ascii_lower(b[k])) return 0;
+		if (kp_ascii_lower(a[k]) != kp_ascii_lower(b[k])) return 0;
 	return 1;
 }
 
@@ -951,7 +949,7 @@ static int their_dialog(Build *b, const Dialog *dl, KpUiDialogs *out, Dialog *th
 	int n = 0;
 	uint32_t own = dl->widgets - appended(b->d, dl), r;
 	snprintf(name, sizeof name, "%.*s", (int)dl->name_len, (const char *)dl->name);
-	for (k = 0; name[k] && k + 1 < sizeof key; k++) key[k] = name[k] == '\\' ? '/' : ascii_lower(name[k]);
+	for (k = 0; name[k] && k + 1 < sizeof key; k++) key[k] = name[k] == '\\' ? '/' : kp_ascii_lower(name[k]);
 	key[k] = 0;
 	if (!(bin = kp_res_scr_dialog(b->scr, key, dialog_text, b, &size))) return 0; /* none: ours */
 	memset(&src, 0, sizeof src);
@@ -1256,7 +1254,7 @@ static void check_subtitles(Build *b)
 		size_t size = 0, i;
 		uint8_t *srt;
 		KpError err;
-		for (i = 0; cat->movies[k].name[i] && i + 1 < sizeof lower; i++) lower[i] = ascii_lower(cat->movies[k].name[i]);
+		for (i = 0; cat->movies[k].name[i] && i + 1 < sizeof lower; i++) lower[i] = kp_ascii_lower(cat->movies[k].name[i]);
 		lower[i] = 0;
 		snprintf(path, sizeof path, KP_LOCALE_SUBTITLES, b->locale, lower);
 		why[0] = 0;

@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "kp_ids.h"
+#include "kp_text.h"
 
 /* --- the values --- */
 
@@ -207,14 +208,12 @@ static const char *const KINDS[] = { "dialog", "default-button", "button", "opti
 #define KIND_OPTION 3   /* their checked byte: words36[0]'s low byte (kp_ui_draw.c) */
 #define KIND_CHECKBOX 4
 
-static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; }
-
 /* Whether a (n bytes) and b name the same, in any case. */
 static int same(const char *a, size_t n, const char *b)
 {
 	size_t k;
 	for (k = 0; k < n; k++) {
-		if (b[k] == '\0' || lower(a[k]) != lower(b[k])) return 0;
+		if (b[k] == '\0' || kp_ascii_lower(a[k]) != kp_ascii_lower(b[k])) return 0;
 	}
 	return b[n] == '\0';
 }

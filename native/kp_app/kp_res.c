@@ -11,6 +11,7 @@
 #include "kp_mpq.h"
 #include "kp_res_scr.h"
 #include "kp_sha256.h"
+#include "kp_text.h"
 
 #define KP_RES_NAME 512
 #define KP_RES_ARCHIVES 8 /* an install's archives (the profile's) */
@@ -154,29 +155,12 @@ static void set_err(char *err, size_t err_size, const char *text)
 	if (err_size) snprintf(err, err_size, "%s", text);
 }
 
-/* name in lower case with '/' for '\\' (scdata/casc/storage.py normalize) */
-static void normalize(const char *name, char *out, size_t size)
-{
-	size_t i;
-	for (i = 0; name[i] && i + 1 < size; i++) out[i] = name[i] == '\\' ? '/' : (char)tolower((unsigned char)name[i]);
-	out[i] = 0;
-}
-
 /* a normalized name as an MPQ path ('\\' separators; StormLib's hash ignores case) */
 static void mpq_name(const char *key, char *out, size_t size)
 {
 	size_t i;
 	for (i = 0; key[i] && i + 1 < size; i++) out[i] = key[i] == '/' ? '\\' : key[i];
 	out[i] = 0;
-}
-
-static int ends_with(const char *s, const char *suffix)
-{
-	size_t n = strlen(s), m = strlen(suffix), i;
-	if (m > n) return 0;
-	for (i = 0; i < m; i++)
-		if (tolower((unsigned char)s[n - m + i]) != tolower((unsigned char)suffix[i])) return 0;
-	return 1;
 }
 
 static char *dup_string(const char *s)
@@ -435,12 +419,12 @@ static int add_group(KpRes *r, const char *spec)
 	if (sscanf(spec, "%127s %511s", file, prefix) < 1) return -1;
 	for (k = 0; k < r->group_count; k++)
 		if (strcmp(r->groups[k].file, file) == 0) {
-			if (!r->groups[k].prefix[0]) normalize(prefix, r->groups[k].prefix, sizeof r->groups[k].prefix);
+			if (!r->groups[k].prefix[0]) kp_ascii_path_key(prefix, r->groups[k].prefix, sizeof r->groups[k].prefix);
 			return k;
 		}
 	if (r->group_count >= KP_RES_GROUPS) return -1;
 	snprintf(r->groups[k].file, sizeof r->groups[k].file, "%s", file);
-	normalize(prefix, r->groups[k].prefix, sizeof r->groups[k].prefix);
+	kp_ascii_path_key(prefix, r->groups[k].prefix, sizeof r->groups[k].prefix);
 	r->groups[k].open = 0;
 	r->group_count++;
 	return k;
@@ -488,7 +472,7 @@ static int listed_file(KpRes *r, int archive, const char *line)
 		free(head);
 		return -1;
 	}
-	normalize(name, key, sizeof key);
+	kp_ascii_path_key(name, key, sizeof key);
 	if ((status == KP_RES_EXACT || status == KP_RES_DERIVED) && (in = kp_defs_input(r->profile, key)) != NULL) {
 		uint8_t want[KP_SHA256_SIZE];
 		if (kp_hex_decode(in->sha256, want, KP_SHA256_SIZE) != 0 || memcmp(want, ogg ? wav_sha : sha, KP_SHA256_SIZE) != 0
@@ -531,7 +515,7 @@ static int ranged_file(KpRes *r, const char *line)
 		|| kp_hex_decode(hex, sha, KP_SHA256_SIZE) != 0 || n > UINT32_MAX
 		|| ((status = listed_status(word)) != KP_RES_REMASTERED && status != KP_RES_CONVERTED) || (g = add_group(r, file)) < 0)
 		return -1;
-	normalize(line + used, key, sizeof key);
+	kp_ascii_path_key(line + used, key, sizeof key);
 	if (!(e = map_find(&r->raw, key))) {
 		if (!(e = map_put(&r->raw, key))) return -1;
 		e->archive = -1;
@@ -663,7 +647,7 @@ int kp_res_group_wanted(const KpRes *r, const char *name, char *out, size_t size
 {
 	char key[KP_RES_NAME];
 	int k;
-	normalize(name, key, sizeof key);
+	kp_ascii_path_key(name, key, sizeof key);
 	for (k = 0; k < r->group_count; k++) {
 		size_t n = strlen(r->groups[k].prefix);
 		if (r->groups[k].open || n == 0 || strncmp(key, r->groups[k].prefix, n) != 0) continue;
@@ -859,7 +843,7 @@ uint8_t *kp_res_casc_rebuild(const char *key, const char *casc_name, const uint8
 {
 	size_t k;
 	uint8_t *out;
-	if (ends_with(casc_name, VX4EX)) {
+	if (kp_ascii_ends_with(casc_name, VX4EX)) {
 		size_t count = want / 2;
 		if (want % 2 || size < count * 4) return NULL;
 		for (k = 0; k < count; k++)
@@ -873,11 +857,11 @@ uint8_t *kp_res_casc_rebuild(const char *key, const char *casc_name, const uint8
 		return out;
 	}
 	for (k = 0; k < sizeof CASC_GROWN / sizeof CASC_GROWN[0]; k++)
-		if (ends_with(key, CASC_GROWN[k])) break;
+		if (kp_ascii_ends_with(key, CASC_GROWN[k])) break;
 	if (k == sizeof CASC_GROWN / sizeof CASC_GROWN[0] || size < want || !(out = (uint8_t *)malloc((size_t)want + 1))) return NULL;
 	memcpy(out, data, want);
 	out[want] = 0;
-	if (ends_with(key, ".cv5")) {
+	if (kp_ascii_ends_with(key, ".cv5")) {
 		const char *stem = strrchr(key, '/');
 		stem = stem ? stem + 1 : key;
 		for (k = 0; k < sizeof CV5_FILLED / sizeof CV5_FILLED[0]; k++) {
@@ -897,7 +881,7 @@ static int casc_candidates(const char *key, char names[][KP_RES_NAME], int cap)
 	for (k = 0; k < CASC_MOVED_COUNT && n < cap; k++)
 		if (strcmp(CASC_MOVED[k].name, key) == 0) snprintf(names[n++], KP_RES_NAME, "%s", CASC_MOVED[k].casc);
 	for (k = 0; k < CASC_PREFIX_COUNT && n < cap; k++) snprintf(names[n++], KP_RES_NAME, "%s%s", CASC_PREFIXES[k], key);
-	if (ends_with(key, ".vx4"))
+	if (kp_ascii_ends_with(key, ".vx4"))
 		for (k = 0; k < CASC_PREFIX_COUNT && n < cap; k++) snprintf(names[n++], KP_RES_NAME, "%s%sex", CASC_PREFIXES[k], key);
 	return n;
 }
@@ -943,7 +927,7 @@ static uint8_t *read_casc(KpRes *r, const char *key, int exact, size_t *size, Kp
 			return rebuilt;
 		}
 		free(rebuilt);
-		if (!exact && fallback < 0 && !ends_with(names[k], VX4EX)) {
+		if (!exact && fallback < 0 && !kp_ascii_ends_with(names[k], VX4EX)) {
 			fallback = k;
 			kept = b;
 			kept_size = got;
@@ -1043,7 +1027,7 @@ uint8_t *kp_res_read(KpRes *r, const char *name, size_t *size, KpResStatus *stat
 	*size = 0;
 	if (err_size) err[0] = 0;
 	source[0] = 0;
-	normalize(name, key, sizeof key);
+	kp_ascii_path_key(name, key, sizeof key);
 	if (listed_absent(r, key)) {
 		st = KP_RES_ABSENT;
 	} else if ((b = read_repack(r, key, size, source)) != NULL) {
@@ -1068,7 +1052,7 @@ static int exists(KpRes *r, const char *name)
 {
 	char key[KP_RES_NAME], mname[KP_RES_NAME], names[CASC_MOVED_COUNT + 2 * CASC_PREFIX_COUNT][KP_RES_NAME];
 	int k, n;
-	normalize(name, key, sizeof key);
+	kp_ascii_path_key(name, key, sizeof key);
 	if (listed_absent(r, key))
 		return 0;
 	if (map_find(&r->listed, key) || (r->casc && kp_defs_input(r->profile, key))) return 1;
@@ -1118,7 +1102,7 @@ static KpResStream *open_file(KpRes *r, const char *name, int own, uint64_t *siz
 		return NULL;
 	}
 	s->borrowed = !own;
-	normalize(name, key, sizeof key);
+	kp_ascii_path_key(name, key, sizeof key);
 	mpq_name(key, mname, sizeof mname);
 	in = kp_defs_input(r->profile, key);
 	if (listed_absent(r, key))
@@ -1155,7 +1139,7 @@ static KpResStream *open_file(KpRes *r, const char *name, int own, uint64_t *siz
 		char names[CASC_MOVED_COUNT + 2 * CASC_PREFIX_COUNT][KP_RES_NAME], why[KP_RES_MESSAGE], source[KP_RES_NAME];
 		int n = casc_candidates(key, names, (int)(sizeof names / sizeof names[0]));
 		for (k = 0; k < n; k++) {
-			if (ends_with(names[k], VX4EX) || !kp_casc_has(r->casc, names[k])) continue;
+			if (kp_ascii_ends_with(names[k], VX4EX) || !kp_casc_has(r->casc, names[k])) continue;
 			if (!s->casc && !(s->casc = own ? kp_casc_open(r->install_dir, err, err_size) : r->casc)) goto fail;
 			if (!(s->casc_file = kp_casc_file_open(s->casc, names[k], size, why, sizeof why))) {
 				if (why[0]) say(r, "res: %s%s", why, NULL); /* named but not installed locally: the next copy */
@@ -1208,7 +1192,7 @@ uint8_t *kp_res_head(KpRes *r, const char *name, size_t want, size_t *got, uint6
 	char key[KP_RES_NAME];
 	Entry *e;
 	*got = 0;
-	normalize(name, key, sizeof key);
+	kp_ascii_path_key(name, key, sizeof key);
 	if ((e = map_find(&r->listed, key)) != NULL && e->head) {
 		if ((b = ogg_head(e, want, got, total, err, err_size)) != NULL) {
 			seen(r, key, KP_RES_REPACKED, r->repack[e->archive].file);
@@ -1259,7 +1243,7 @@ uint8_t *kp_res_raw_read(KpRes *r, const char *raw, size_t *size, char *err, siz
 	uint8_t *b;
 	*size = 0;
 	if (err_size) err[0] = 0;
-	normalize(raw, key, sizeof key);
+	kp_ascii_path_key(raw, key, sizeof key);
 	if ((e = map_find(&r->raw, key)) != NULL && (b = read_raw_repack(r, key, e, size)) != NULL) {
 		seen(r, key, (KpResStatus)e->status, r->repack[e->archive].file);
 		return b;
@@ -1303,7 +1287,7 @@ uint8_t *kp_res_raw_head(KpRes *r, const char *raw, size_t want, size_t *got, ui
 	*got = 0;
 	*total = 0;
 	if (err_size) err[0] = 0;
-	normalize(raw, key, sizeof key);
+	kp_ascii_path_key(raw, key, sizeof key);
 	if ((e = map_find(&r->raw, key)) != NULL && e->archive >= 0) {
 		KpMpqFile *f;
 		if (e->head) {
@@ -1337,7 +1321,7 @@ int kp_res_raw_key(KpRes *r, const char *raw, uint8_t key[16])
 int kp_res_raw_held(KpRes *r, const char *raw)
 {
 	char key[KP_RES_NAME];
-	normalize(raw, key, sizeof key);
+	kp_ascii_path_key(raw, key, sizeof key);
 	return map_find(&r->raw, key) != NULL || (r->casc && kp_casc_held(r->casc, raw));
 }
 
@@ -1345,7 +1329,7 @@ int kp_res_raw_range(const KpRes *r, const char *raw, char *file, size_t file_si
 {
 	char key[KP_RES_NAME];
 	const Entry *e;
-	normalize(raw, key, sizeof key);
+	kp_ascii_path_key(raw, key, sizeof key);
 	if (!(e = map_find(&r->raw, key)) || !e->ranged || e->archive >= 0) return 0; /* none, or its group is open */
 	snprintf(file, file_size, "%s", r->groups[e->group].file);
 	*offset = e->offset;
@@ -1360,7 +1344,7 @@ int kp_res_raw_place(KpRes *r, const char *raw, KpResPlace *p)
 	char key[KP_RES_NAME];
 	const Entry *e;
 	memset(p, 0, sizeof *p);
-	normalize(raw, key, sizeof key);
+	kp_ascii_path_key(raw, key, sizeof key);
 	/* a listed entry whose group is not open (the web's: kp_res_raw_range) is the install's, as kp_res_raw_read reads
 	 * it */
 	if ((e = map_find(&r->raw, key)) != NULL && e->archive >= 0) {

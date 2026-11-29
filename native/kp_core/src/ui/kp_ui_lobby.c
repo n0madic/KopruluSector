@@ -129,17 +129,6 @@ static int32_t row_control(KpUi *ui, int row, int k)
 	return control(ui, (int16_t)(ID_ROW_FIRST + 4 * row + k));
 }
 
-static int ascii_casecmp(const char *a, const char *b)
-{
-	/* _stricmp in the C locale */
-	for (;; a++, b++) {
-		int x = (unsigned char)*a, y = (unsigned char)*b;
-		if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
-		if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
-		if (x != y || x == 0) return x - y;
-	}
-}
-
 /* --- the lobby's predicates (the network glue's, over the view) --- */
 
 static int slot_force(KpUi *ui, int s)
@@ -452,7 +441,7 @@ static void diff_row(KpUi *ui, KpUiChatRow *r, int kind, int s, int *pending, in
 	switch (kind) {
 	case KP_UI_ROW_REMOTE:
 	case KP_UI_ROW_LOCAL:
-		if (ascii_casecmp(slot->name, r->name) != 0) *changed = 1;
+		if (kp_ascii_casecmp(slot->name, r->name) != 0) *changed = 1;
 		/* fall through */
 	case KP_UI_ROW_COMPUTER:
 	case KP_UI_ROW_OPEN:
@@ -461,7 +450,7 @@ static void diff_row(KpUi *ui, KpUiChatRow *r, int kind, int s, int *pending, in
 			*changed = 1;
 			r->pending_race = 0;
 		}
-		if (ascii_casecmp(slot->name, r->name) != 0) {
+		if (kp_ascii_casecmp(slot->name, r->name) != 0) {
 			*changed = 1;
 			r->pending_swap = 0;
 			if (lb(ui)->top_vs_bottom) c->tvb_refresh = 1;

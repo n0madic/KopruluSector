@@ -295,8 +295,6 @@ void kp_save_pres_set(KpSavePresentation *p, const char *name, int64_t value);
  * the reason. */
 int kp_write_file_atomic(const char *path, const uint8_t *data, size_t size, KpError *err);
 
-/* Two names in kp_list_files' order: the ASCII letters folded, the bytes compared (<0, 0, >0). */
-int kp_compare_nocase(const char *a, const char *b);
 /* The files of dir whose name ends in ext (compared without case), folders and hidden files left out (on Windows by
  * their attribute, as ScanMapDirectory 0x45c9a0; elsewhere those starting with '.'), sorted without case (BuildMapList
  * 0x45ba40's order); NULL with count 0 when the folder cannot be read or memory runs out. */

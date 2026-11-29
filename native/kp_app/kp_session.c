@@ -1463,26 +1463,15 @@ int kp_write_file_atomic(const char *path, const uint8_t *data, size_t size, KpE
 	return -1;
 }
 
-static int lower_byte(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-
-int kp_compare_nocase(const char *a, const char *b)
-{
-	while (*a && lower_byte((unsigned char)*a) == lower_byte((unsigned char)*b)) {
-		a++;
-		b++;
-	}
-	return lower_byte((unsigned char)*a) - lower_byte((unsigned char)*b);
-}
-
 static int compare_names(const void *a, const void *b)
 {
-	return kp_compare_nocase(*(const char *const *)a, *(const char *const *)b);
+	return kp_ascii_casecmp(*(const char *const *)a, *(const char *const *)b);
 }
 
 static int has_extension(const char *name, const char *ext)
 {
 	size_t n = strlen(name), e = strlen(ext);
-	return n > e && kp_compare_nocase(name + n - e, ext) == 0;
+	return n > e && kp_ascii_casecmp(name + n - e, ext) == 0; /* a stem before it */
 }
 
 void kp_list_files_free(char **names, int count)
@@ -2174,14 +2163,7 @@ void kp_save_file_name(const char *owner, const char *name, char *out, size_t si
 
 void kp_save_old_file_name(const char *name, char *out, size_t size) { save_file(NULL, name, out, size); }
 
-static int same_name(const char *a, const char *b)
-{
-	for (; *a && *b; a++, b++) {
-		char x = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a, y = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
-		if (x != y) return 0;
-	}
-	return *a == *b;
-}
+static int same_name(const char *a, const char *b) { return kp_ascii_casecmp(a, b) == 0; }
 
 const char *kp_profile_save_owner(const KpProfile *p) { return character_at(p, p->name) >= 0 ? p->name : ""; }
 

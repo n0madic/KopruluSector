@@ -10,7 +10,6 @@
 #include "kp_text.h"
 #include "kp_ui.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -59,14 +58,7 @@ static const uint8_t TILE_TO[BACKGROUNDS][TILE_COLOURS] = { { 160, 151 }, { 146,
 static void open_dialog(KpUi *ui);
 
 /* SStrCmpI: equal with ASCII's case folded (SaveReplayAs's LastReplay test; the list's skip is case-sensitive). */
-static int same_name(const char *a, const char *b)
-{
-	while (*a != 0 && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
-		a++;
-		b++;
-	}
-	return tolower((unsigned char)*a) == tolower((unsigned char)*b);
-}
+static int same_name(const char *a, const char *b) { return kp_ascii_casecmp(a, b) == 0; }
 
 static uint8_t remap(int background, uint8_t colour)
 {

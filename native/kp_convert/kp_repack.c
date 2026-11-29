@@ -1,6 +1,5 @@
 #include "kp_repack.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +18,7 @@
 #include "kp_mpq.h"
 #include "kp_ogg.h"
 #include "kp_sha256.h"
+#include "kp_text.h"
 #include "kp_wav.h"
 #include "kp_work.h"
 
@@ -77,13 +77,6 @@ typedef struct {
 	Job *jobs;
 } Encoding;
 
-static void normalize(const char *name, char *out, size_t size)
-{
-	size_t i;
-	for (i = 0; name[i] && i + 1 < size; i++) out[i] = name[i] == '\\' ? '/' : (char)tolower((unsigned char)name[i]);
-	out[i] = 0;
-}
-
 static void mpq_name(const char *key, char *out, size_t size)
 {
 	size_t i;
@@ -103,11 +96,7 @@ static int ends_with(const char *s, const char *suffix)
 /* Whether a locale's n letters are the base's (KP_LOCALE_BASE, any case) */
 static int base_locale(const char *locale, size_t n)
 {
-	size_t i;
-	if (n != strlen(KP_LOCALE_BASE)) return 0;
-	for (i = 0; i < n; i++)
-		if (tolower((unsigned char)locale[i]) != tolower((unsigned char)KP_LOCALE_BASE[i])) return 0;
-	return 1;
+	return n == strlen(KP_LOCALE_BASE) && kp_ascii_ncasecmp(locale, KP_LOCALE_BASE, n) == 0;
 }
 
 /* Whether a group's files are read by ranges: the cinematics', the HD sets', the HD interface's variants' and the
@@ -217,7 +206,7 @@ static int add_read(Read **reads, int *count, int *cap, const char *name, int mo
 		*cap = grown_cap;
 	}
 	r = &(*reads)[(*count)++];
-	normalize(name, r->key, sizeof r->key);
+	kp_ascii_path_key(name, r->key, sizeof r->key);
 	mpq_name(r->key, r->name, sizeof r->name);
 	snprintf(r->stored, sizeof r->stored, "%s", r->key);
 	r->movie = movie;
@@ -237,7 +226,7 @@ static int listed(const Read *reads, int count, const char *key)
 static int add_raw(Read **reads, int *count, int *cap, int from, const char *name)
 {
 	char key[KP_REPACK_NAME];
-	normalize(name, key, sizeof key);
+	kp_ascii_path_key(name, key, sizeof key);
 	if (listed(*reads + from, *count - from, key)) return 0;
 	return add_read(reads, count, cap, key, -1, 1);
 }
@@ -343,7 +332,7 @@ static int movie_names(KpRes *res, const KpCineCatalog *catalog, Read **reads, i
 	int k, set;
 	for (k = 0; k < catalog->count; k++) {
 		char name[KP_REPACK_NAME], lower[KP_CINE_NAME];
-		normalize(catalog->movies[k].name, lower, sizeof lower);
+		kp_ascii_path_key(catalog->movies[k].name, lower, sizeof lower);
 		for (set = 0; set < 2; set++) {
 			snprintf(name, sizeof name, KP_CINE_WEBM_FORMAT, KP_CINE_WEBM_FOLDER[set], lower);
 			if (add_read(reads, count, cap, name, -1, 1) != 0) return -1;
@@ -388,14 +377,14 @@ static Read *plan(KpRes *res, const KpRepackConfig *c, const KpData *d, const Kp
 		char name[KP_REPACK_NAME], lower[KP_CINE_NAME];
 		snprintf(name, sizeof name, "smk\\%s.smk", movies->movies[k].name);
 		if (add_read(&reads, count, &cap, name, k, 0) != 0) goto memory;
-		normalize(movies->movies[k].name, lower, sizeof lower);
+		kp_ascii_path_key(movies->movies[k].name, lower, sizeof lower);
 		snprintf(name, sizeof name, KP_CINE_WEBM_FORMAT, KP_CINE_WEBM_FOLDER[0], lower);
-		normalize(name, reads[*count - 1].stored, sizeof reads[*count - 1].stored);
+		kp_ascii_path_key(name, reads[*count - 1].stored, sizeof reads[*count - 1].stored);
 	}
 	manifest = *count;
 	for (k = 0; k < c->extra_count; k++) {
 		char key[KP_REPACK_NAME];
-		normalize(c->extra[k], key, sizeof key);
+		kp_ascii_path_key(c->extra[k], key, sizeof key);
 		for (a = 0; a < p->absent_count; a++)
 			if (strcmp(p->absent[a], key) == 0) break;
 		if (a < p->absent_count || listed(reads, manifest, key) || listed(reads + manifest, *count - manifest, key)) continue;
@@ -709,7 +698,7 @@ static int hd_name(const Hd *h, const char *set, int k, int head, char *out, siz
 	else if (k < h->pack_count + KP_TILESETS) snprintf(name, sizeof name, KP_HD_REPACK_TILESET, set, KP_TILESET_NAMES[k - h->pack_count]);
 	else if (k == h->pack_count + KP_TILESETS) snprintf(name, sizeof name, KP_HD_REPACK_WATER, set);
 	else return -1;
-	normalize(name, out, size);
+	kp_ascii_path_key(name, out, size);
 	return 0;
 }
 
@@ -862,7 +851,7 @@ static void ui_key(int k, const int *variants, char *out, size_t size)
 	char name[KP_REPACK_NAME];
 	if (k < 0) snprintf(name, sizeof name, KP_HD_UI_SCR_REPACK_CONSOLE);
 	else snprintf(name, sizeof name, k % 2 ? KP_HD_UI_SCR_REPACK_HEAD : KP_HD_UI_SCR_REPACK, kp_hd_scr_variant_name(variants[k / 2]));
-	normalize(name, out, size);
+	kp_ascii_path_key(name, out, size);
 }
 
 /* A Remastered install's HD interface: the consoles' art (kp_hd_ui_scr_console) into the root, and each variant's

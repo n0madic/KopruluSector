@@ -16,7 +16,7 @@ int kp_transfer_extension_ok(const char *name)
 	const char *dot = strrchr(name, '.');
 	if (!dot) return 0;
 	dot++;
-	return kp_net_casecmp(dot, "scx") == 0 || kp_net_casecmp(dot, "scm") == 0 || kp_net_casecmp(dot, "rep") == 0;
+	return kp_ascii_casecmp(dot, "scx") == 0 || kp_ascii_casecmp(dot, "scm") == 0 || kp_ascii_casecmp(dot, "rep") == 0;
 }
 
 /* IsInvalidFileName 0x408300's reserved names (0x5025b8), in its order */
@@ -45,11 +45,11 @@ int kp_transfer_name_valid(const char *name, size_t limit)
 	 * with a superscript digit (windows-1252 0xb9, 0xb2, 0xb3) too */
 	while (len > 0 && name[len - 1] == ' ') len--;
 	if (len == DEVICE_DIGIT + 1 && strchr(SUPERSCRIPTS, name[DEVICE_DIGIT])
-		&& (kp_net_ncasecmp(name, "com", DEVICE_DIGIT) == 0 || kp_net_ncasecmp(name, "lpt", DEVICE_DIGIT) == 0)) {
+		&& (kp_ascii_ncasecmp(name, "com", DEVICE_DIGIT) == 0 || kp_ascii_ncasecmp(name, "lpt", DEVICE_DIGIT) == 0)) {
 		return 0;
 	}
 	for (k = 0; k < sizeof RESERVED / sizeof RESERVED[0]; k++) {
-		if (len == strlen(RESERVED[k]) && kp_net_ncasecmp(name, RESERVED[k], len) == 0) return 0;
+		if (len == strlen(RESERVED[k]) && kp_ascii_ncasecmp(name, RESERVED[k], len) == 0) return 0;
 	}
 	return 1;
 }

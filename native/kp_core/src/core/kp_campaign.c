@@ -1,7 +1,7 @@
 /* The campaign progression of the original (kp_campaign.h). */
 #include "kp_campaign.h"
+#include "kp_text.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -154,13 +154,8 @@ static int find_index(const KpCampaign *c, const char *name, size_t length, int 
 	for (; index < KP_CAMPAIGN_MISSIONS; index++) {
 		const char *dir = index < c->directory_count && c->directories[index] ? c->directories[index] : "";
 		const char *slash = strrchr(dir, '\\');
-		size_t k;
 		if (!slash) continue;
-		slash++;
-		for (k = 0; k < length; k++) {
-			if (!slash[k] || tolower((unsigned char)slash[k]) != tolower((unsigned char)name[k])) break;
-		}
-		if (k == length) return index;
+		if (kp_ascii_ncasecmp(slash + 1, name, length) == 0) return index; /* its folder's name begins with name */
 	}
 	return -1;
 }
@@ -168,13 +163,9 @@ static int find_index(const KpCampaign *c, const char *name, size_t length, int 
 KpCampaignRef kp_campaign_resolve(const KpCampaign *c, const KpCampaignRun *run, const char *name)
 {
 	const char *dot = strrchr(name, '.');
-	int group = 0, index = 0;
-	size_t k;
+	int group, index = 0;
 	if (!dot) return run->row;
-	if (strlen(dot) != strlen(ORIGINAL_EXTENSION)) group = 1;
-	for (k = 0; group == 0 && dot[k]; k++) {
-		if (tolower((unsigned char)dot[k]) != ORIGINAL_EXTENSION[k]) group = 1;
-	}
+	group = kp_ascii_casecmp(dot, ORIGINAL_EXTENSION) != 0;
 	for (;;) {
 		KpCampaignRef ref;
 		index = find_index(c, name, (size_t)(dot - name), index);
@@ -322,7 +313,7 @@ int kp_campaign_mission_name(const KpCampaign *c, int64_t index, char *out, size
 	if (!dir || !dir[0] || size == 0) return 0;
 	at = strchr(dir, '\\'); /* the first component goes ("campaign\") */
 	at = at ? at + 1 : dir;
-	for (; *at && k + 1 < size; at++) out[k++] = *at == '\\' ? '/' : (char)tolower((unsigned char)*at);
+	for (; *at && k + 1 < size; at++) out[k++] = *at == '\\' ? '/' : kp_ascii_lower(*at);
 	out[k] = '\0';
 	return 1;
 }

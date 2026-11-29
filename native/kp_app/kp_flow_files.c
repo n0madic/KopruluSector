@@ -162,15 +162,7 @@ static int read_net_save(const KpFlow *f, const uint8_t *bytes, size_t size, con
 }
 
 /* Whether s begins with prefix, the ASCII letters folded. */
-static int prefix_nocase(const char *s, const char *prefix)
-{
-	size_t n = strlen(prefix);
-	char head[ENTRY_PATH];
-	if (strlen(s) < n || n >= sizeof head) return 0;
-	memcpy(head, s, n);
-	head[n] = 0;
-	return kp_compare_nocase(head, prefix) == 0;
-}
+static int prefix_nocase(const char *s, const char *prefix) { return kp_ascii_ncasecmp(s, prefix, strlen(prefix)) == 0; }
 
 /* The CHK groups a custom game of a template's record reads: Use Map Settings', else the melee ones. */
 KpChkLoad kp_flow_custom_load_of(const uint8_t *template_record)
@@ -279,7 +271,7 @@ static int map_roots(const KpFlow *f, char roots[CUSTOM_BASES][ENTRY_PATH])
 		int nf = 0, j;
 		folders = kp_list_folders(f->flags->res_dirs[k], &nf);
 		for (j = 0; j < nf; j++) {
-			if (kp_compare_nocase(folders[j], MAP_DIR) == 0) {
+			if (kp_ascii_casecmp(folders[j], MAP_DIR) == 0) {
 				snprintf(roots[n++], ENTRY_PATH, "%s/%s", f->flags->res_dirs[k], folders[j]);
 				break;
 			}
@@ -383,7 +375,7 @@ typedef struct {
 static int transfer_match(void *ctx, const char *path, const char *name)
 {
 	const TransferMatch *t = (const TransferMatch *)ctx;
-	return kp_compare_nocase(name, t->name) == 0 && file_matches(path, t->size, t->crc);
+	return kp_ascii_casecmp(name, t->name) == 0 && file_matches(path, t->size, t->crc);
 }
 
 /* FindLocalCopy 0x441080: each folder of map_roots in turn (the user's maps, its download folder included, before the
@@ -578,9 +570,7 @@ static int compare_folders(const void *pa, const void *pb)
 {
 	const char *a = *(const char *const *)pa, *b = *(const char *const *)pb;
 	for (;; a++, b++) {
-		int x = *a ? (unsigned char)*a : ']', y = *b ? (unsigned char)*b : ']';
-		if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
-		if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
+		int x = *a ? (unsigned char)kp_ascii_lower(*a) : ']', y = *b ? (unsigned char)kp_ascii_lower(*b) : ']';
 		if (x != y) return x - y;
 		if (!*a || !*b) return 0; /* both at their ']' */
 	}
@@ -639,7 +629,7 @@ static int compare_listed_folders(const void *a, const void *b)
 
 static int compare_listed_files(const void *a, const void *b)
 {
-	return kp_compare_nocase(((const Listed *)a)->name, ((const Listed *)b)->name);
+	return kp_ascii_casecmp(((const Listed *)a)->name, ((const Listed *)b)->name);
 }
 
 /* name added to list (at most KP_UI_MAP_ENTRIES) unless a name of it is there in any case: its count */
@@ -647,7 +637,7 @@ static int add_listed(Listed *list, int n, const char *name, int base)
 {
 	int k;
 	for (k = 0; k < n; k++) {
-		if (kp_compare_nocase(list[k].name, name) == 0) return n;
+		if (kp_ascii_casecmp(list[k].name, name) == 0) return n;
 	}
 	if (n == KP_UI_MAP_ENTRIES) return n;
 	list[n].name = name;
@@ -756,7 +746,7 @@ static int list_entries(void *host, KpUi *ui)
 		snprintf(e->file, sizeof e->file, "%s", files[k].name);
 		f->entry_base[m->entry_count] = files[k].base;
 		e->kind = has_replay_ext(e->file) ? KP_UI_ENTRY_REPLAY
-			: saves && has_ext(e->file, save_ext(m)) ? KP_UI_ENTRY_SAVE : KP_UI_ENTRY_MAP;
+			: saves && kp_ascii_ends_with(e->file, save_ext(m)) ? KP_UI_ENTRY_SAVE : KP_UI_ENTRY_MAP;
 		e->first_human = -1;
 		if (e->kind == KP_UI_ENTRY_REPLAY) {
 			if (snprintf(path, sizeof path, "%s/%s", bases[files[k].base], e->file) < (int)sizeof path) {
@@ -982,7 +972,7 @@ static int save_id_match(void *ctx, const char *path, const char *name)
 	uint8_t *bytes;
 	size_t size = 0;
 	int rc;
-	if (!has_ext(name, s->ext) || !(bytes = kp_flow_read_save_file(path, &size))) return 0;
+	if (!kp_ascii_ends_with(name, s->ext) || !(bytes = kp_flow_read_save_file(path, &size))) return 0;
 	legacy_file(path, file, sizeof file);
 	rc = read_net_save(s->f, bytes, size, file, &h, s->name, NULL);
 	free(bytes);
@@ -996,7 +986,7 @@ static int save_name_match(void *ctx, const char *path, const char *name)
 	char file[KP_UI_MAP_FILE];
 	(void)name;
 	legacy_file(path, file, sizeof file);
-	return kp_compare_nocase(file, (const char *)ctx) == 0;
+	return kp_ascii_casecmp(file, (const char *)ctx) == 0;
 }
 
 int kp_flow_find_save(KpFlow *f, uint32_t id, KpNetGameSave *out)
@@ -1183,7 +1173,7 @@ static int import_stem(const char *source, const char *const *exts, int ext_coun
 	name = kp_flow_last_part(decoded);
 	len = strlen(name);
 	for (k = 0; k < ext_count && ext < 0; k++) {
-		if (has_ext(name, exts[k])) {
+		if (kp_ascii_ends_with(name, exts[k])) {
 			ext = k;
 			len -= strlen(exts[k]);
 		}

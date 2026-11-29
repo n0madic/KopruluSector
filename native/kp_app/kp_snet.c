@@ -1,5 +1,6 @@
 /* Storm's network layer SNet over the UDP provider (kp_snet.h; phase N, stage N2, atlas S01 and S02). */
 #include "kp_snet.h"
+#include "kp_text.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -151,9 +152,7 @@ static uint32_t pay_string(char *dst, const uint8_t *p, uint32_t size, uint32_t 
 static int pay_casecmp(const char *a, const uint8_t *p, uint32_t size, uint32_t off)
 {
 	for (;; a++, off++) {
-		int x = (unsigned char)*a, y = off < size ? p[off] : 0;
-		if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
-		if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
+		int x = (unsigned char)kp_ascii_lower(*a), y = off < size ? (unsigned char)kp_ascii_lower((char)p[off]) : 0;
 		if (x != y || !x) return x - y;
 	}
 }

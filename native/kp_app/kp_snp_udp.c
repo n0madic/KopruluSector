@@ -1,5 +1,6 @@
 /* standard.snp's UDP provider (kp_snp_udp.h; phase N, stage N2, atlas U01). */
 #include "kp_snp_udp.h"
+#include "kp_text.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -280,7 +281,7 @@ int kp_snp_udp_game_info(KpSnpUdp *p, uint32_t id, const char *name, KpSnpGame *
 	memset(out, 0, sizeof *out);
 	if (!name || (id == 0 && !*name)) return 0;
 	for (g = p->games; g; g = g->next) {
-		if ((id == 0 || g->id == id) && (!*name || kp_net_casecmp(name, g->name) == 0)) {
+		if ((id == 0 || g->id == id) && (!*name || kp_ascii_casecmp(name, g->name) == 0)) {
 			*out = *g;
 			out->next = NULL;
 			return 1;

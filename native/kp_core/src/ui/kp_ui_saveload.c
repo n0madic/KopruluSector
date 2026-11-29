@@ -210,14 +210,8 @@ int32_t kp_ui_glue_box(KpUi *ui, const char *text, const char *bin, const KpUiFi
 static int save_index_of(const KpUi *ui, const char *name)
 {
 	int k;
-	for (k = 0; k < ui->menus.save_count; k++) {
-		const char *a = ui->menus.saves[k], *b = name;
-		while (*a && *b && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
-			a++;
-			b++;
-		}
-		if (*a == 0 && *b == 0) return k; /* _mbsicmp */
-	}
+	for (k = 0; k < ui->menus.save_count; k++)
+		if (kp_ascii_casecmp(ui->menus.saves[k], name) == 0) return k; /* _mbsicmp */
 	return -1;
 }
 
@@ -441,12 +435,8 @@ int kp_ui_invalid_file_name(KpUi *ui, const char *name, size_t limit, int allow_
 	dot = strchr(name, '.'); /* the first dot (0x4d0610 is strchr), so "nul.a.b" is a device name too */
 	len = dot != NULL ? (size_t)(dot - name) : strlen(name);
 	for (k = 0; k < sizeof RESERVED / sizeof RESERVED[0]; k++) {
-		size_t r = strlen(RESERVED[k]), m = len > r ? len : r, i;
-		for (i = 0; i < m; i++) { /* _strnicmp */
-			int a = tolower((unsigned char)name[i]), b = tolower((unsigned char)RESERVED[k][i]);
-			if (a != b || a == 0) break;
-		}
-		if (i == m || (name[i] == 0 && RESERVED[k][i] == 0)) return 1;
+		size_t r = strlen(RESERVED[k]);
+		if (kp_ascii_ncasecmp(name, RESERVED[k], len > r ? len : r) == 0) return 1;
 	}
 	return 0;
 }

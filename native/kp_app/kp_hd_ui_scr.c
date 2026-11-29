@@ -16,6 +16,7 @@
 #include "kp_hd_scr.h"
 #include "kp_kpf.h"
 #include "kp_scr.h"
+#include "kp_text.h"
 #include "kp_ui.h"
 #include "kp_ui_data.h"
 
@@ -63,8 +64,6 @@ static int fail(KpError *err, const char *what, const char *why)
 	snprintf(err->msg, sizeof err->msg, "hd ui: %s: %s", what, why);
 	return -1;
 }
-
-static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; }
 
 /* Python's floor division (the places of images larger than their SD frame are negative). */
 static int32_t floor_div(int32_t a, int32_t b) { return a / b - (a % b != 0 && (a < 0) != (b < 0)); }
@@ -192,7 +191,7 @@ static int slashed(const char *path, size_t len, char *out, size_t size)
 {
 	size_t i;
 	if (len >= size) return -1;
-	for (i = 0; i < len; i++) out[i] = path[i] == '\\' ? '/' : lower(path[i]);
+	for (i = 0; i < len; i++) out[i] = path[i] == '\\' ? '/' : kp_ascii_lower(path[i]);
 	out[len] = 0;
 	return 0;
 }
@@ -449,7 +448,7 @@ static int add_asset(Build *b, const char *path, size_t len, int32_t first, int 
 	if (grow(&b->aset, &b->asset_cap, (size_t)(b->asset_count + 1) * ASSET_RECORD) != 0) return fail(b->err, path, "out of memory");
 	r = b->aset + (size_t)b->asset_count * ASSET_RECORD;
 	memset(r, 0, ASSET_RECORD);
-	for (i = 0; i < len; i++) r[i] = (uint8_t)lower(path[i]);
+	for (i = 0; i < len; i++) r[i] = (uint8_t)kp_ascii_lower(path[i]);
 	kp_le_put32(r + KP_HD_UI_PATH, (uint32_t)first);
 	kp_le_put16(r + KP_HD_UI_PATH + 4, (uint32_t)(b->frame_count - first));
 	kp_le_put16(r + KP_HD_UI_PATH + 6, (uint32_t)flags);
@@ -542,7 +541,7 @@ static int grp_asset(Build *b, const char *path, size_t len, const char *file)
 		free(sd);
 		return 0;
 	}
-	for (k = 0; k < len; k++) lowered[k] = lower(path[k]); /* the table's paths: the SD path lowercased (ASET's) */
+	for (k = 0; k < len; k++) lowered[k] = kp_ascii_lower(path[k]); /* the table's paths: the SD path lowercased (ASET's) */
 	lowered[len] = 0;
 	if ((f = file_index(b, file)) < 0) {
 		free(sd);

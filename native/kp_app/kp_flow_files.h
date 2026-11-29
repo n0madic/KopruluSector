@@ -9,6 +9,7 @@
 
 #include "kp_flow.h"
 #include "kp_netsave.h"
+#include "kp_text.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -41,15 +42,8 @@ static inline void pref_path(const KpFlow *f, const char *file, char *out, size_
 	snprintf(out, size, "%s%s", f->pref, file);
 }
 
-/* Whether the name ends in ext, the ASCII letters folded. */
-static inline int has_ext(const char *name, const char *ext)
-{
-	size_t n = strlen(name), e = strlen(ext);
-	return n >= e && kp_compare_nocase(name + n - e, ext) == 0;
-}
-
 /* Whether the name ends in .rep, in any case. */
-static inline int has_replay_ext(const char *name) { return has_ext(name, REPLAY_EXT); }
+static inline int has_replay_ext(const char *name) { return kp_ascii_ends_with(name, REPLAY_EXT); }
 
 /* The saved network games' extension (0x4995a0): .mlx with Brood War, else .mlt */
 static inline const char *save_ext(const KpUiMenus *m) { return m->expansion ? KP_NETSAVE_EXT_BW : KP_NETSAVE_EXT; }

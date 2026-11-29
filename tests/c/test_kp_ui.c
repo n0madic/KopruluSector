@@ -3417,6 +3417,31 @@ static void text_reads_utf8_and_windows_1252_bytes(KpT *T)
 		"a name of characters windows-1252 lacks is not left empty");
 }
 
+/* kp_ascii_*: only ASCII's letters fold (the C locale's _stricmp, with no C library locale between), so a UTF-8 or
+ * windows-1252 byte compares as itself and orders above every ASCII one. */
+static void ascii_compares_fold_only_ascii_letters(KpT *T)
+{
+	char key[32];
+	kp_t_ok(T, kp_ascii_lower('A') == 'a' && kp_ascii_lower('Z') == 'z' && kp_ascii_lower('@') == '@'
+		&& kp_ascii_lower('[') == '[' && kp_ascii_lower('\xc9') == '\xc9', "'A'..'Z' alone fold");
+	kp_t_eq(T, kp_ascii_casecmp("Zebra", "zEBRA"), 0, NULL);
+	kp_t_ok(T, kp_ascii_casecmp("_", "a") < 0 && kp_ascii_casecmp("a", "_") > 0, "'_' (0x5f) before the folded 'a'");
+	kp_t_ok(T, kp_ascii_casecmp("ab", "abc") < 0 && kp_ascii_casecmp("abc", "AB") > 0, "the shorter first");
+	kp_t_ok(T, kp_ascii_casecmp("\xc3\x89", "\xc3\xa9") != 0, "a UTF-8 letter does not fold");
+	kp_t_ok(T, kp_ascii_casecmp("\xc9", "z") > 0, "a windows-1252 byte above every ASCII one");
+	kp_t_eq(T, kp_ascii_ncasecmp("COM1.txt", "com", 3), 0, "_strnicmp: the first n bytes");
+	kp_t_eq(T, kp_ascii_ncasecmp("ab", "AB\0x", 4), 0, "both ended within n");
+	kp_t_ok(T, kp_ascii_ncasecmp("a", "ab", 2) < 0, "one ended within n");
+	kp_t_eq(T, kp_ascii_ncasecmp("a", "b", 0), 0, "no bytes compared");
+	kp_t_ok(T, kp_ascii_ends_with("Map.SCX", ".scx") && kp_ascii_ends_with(".rep", ".REP"), NULL);
+	kp_t_ok(T, !kp_ascii_ends_with("rep", ".rep") && !kp_ascii_ends_with("map.scm", ".scx"), NULL);
+	kp_t_ok(T, kp_ascii_ends_with("map", "") && kp_ascii_ends_with("", ""), "every string ends in the empty one");
+	kp_ascii_path_key("Rez\\GluScore.BIN", key, sizeof key);
+	kp_t_ok(T, strcmp(key, "rez/gluscore.bin") == 0, "%s", key);
+	kp_ascii_path_key("ABCDEFGHIJKLMNOPQRS", key, 5);
+	kp_t_ok(T, strcmp(key, "abcd") == 0, "cut at size - 1: %s", key);
+}
+
 /* A character with no glyph has no width and its text goes on, in the drawing as in the measuring; a stray byte whose
  * slot is empty still stops the text where the original's engine did (ADR 0016). */
 static void text_skips_a_character_with_no_glyph(KpT *T)
@@ -4526,6 +4551,7 @@ static const KpTest TESTS[] = {
 	{ "first_view_on_the_start_location", first_view_on_the_start_location, 0 },
 	{ "file_names_the_game_refuses", file_names_the_game_refuses, 0 },
 	{ "text_reads_utf8_and_windows_1252_bytes", text_reads_utf8_and_windows_1252_bytes, 0 },
+	{ "ascii_compares_fold_only_ascii_letters", ascii_compares_fold_only_ascii_letters, 0 },
 	{ "text_finds_glyphs_by_code_point", text_finds_glyphs_by_code_point, 0 },
 	{ "text_skips_a_character_with_no_glyph", text_skips_a_character_with_no_glyph, 0 },
 	{ "score_roster_holds_a_name_of_wide_characters", score_roster_holds_a_name_of_wide_characters, 0 },

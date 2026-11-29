@@ -35,6 +35,7 @@
 #include "kp_oracle.h"
 #include "kp_rep.h"
 #include "kp_script_flow.h"
+#include "kp_text.h"
 
 #define FRAME_S 0.016            /* a frame of the host's clock */
 #define SCREEN_W 1280            /* the drawable (its safe area the whole of it) */
@@ -1401,7 +1402,7 @@ static void save_replay_lists_in_the_file_systems_order(KpT *T)
 	char dir[400], path[400];
 	int list;
 	size_t k, n = sizeof LISTED / sizeof LISTED[0];
-	kp_t_ok(T, kp_compare_ntfs("_", "a") > 0 && kp_compare_nocase("_", "a") < 0, "NTFS's upper case, not lower");
+	kp_t_ok(T, kp_compare_ntfs("_", "a") > 0 && kp_ascii_casecmp("_", "a") < 0, "NTFS's upper case, not lower");
 	kp_t_ok(T, kp_compare_ntfs("\xf0\x90\x90\x80", "\xee\x80\x80") < 0, "surrogates before U+E000");
 	kp_t_ok(T, kp_compare_ntfs("\xc3\xa9", "\xc3\x89") == 0 && kp_compare_ntfs("\xc3\x9f", "\xc3\x9e") > 0,
 		"Latin-1 folded, but the sharp s");

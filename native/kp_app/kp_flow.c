@@ -1235,7 +1235,7 @@ static int newer_save_first(const void *a, const void *b)
 {
 	const NetSaveName *x = (const NetSaveName *)a, *y = (const NetSaveName *)b;
 	if (x->time != y->time) return x->time > y->time ? -1 : 1;
-	return kp_compare_nocase(x->name, y->name);
+	return kp_ascii_casecmp(x->name, y->name);
 }
 
 /* The in-game save dialogs' names (EnumerateSavedGames 0x4991b0, newest first): a network game's are its saves in
@@ -1610,7 +1610,7 @@ int kp_flow_play_map(KpFlow *f, const char *path, const char *template_name, cha
 	int64_t races[KP_CUSTOM_RACES];
 	int k, melee;
 	for (k = 0; k < f->data->templates.count && t == NULL; k++) {
-		if (kp_compare_nocase(f->data->templates.list[k].name, name) == 0) t = &f->data->templates.list[k];
+		if (kp_ascii_casecmp(f->data->templates.list[k].name, name) == 0) t = &f->data->templates.list[k];
 	}
 	if (t == NULL) {
 		snprintf(err, err_size, "no game type %s in templates.lst", name);

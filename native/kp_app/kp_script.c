@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "kp_text.h"
+
 #if defined(__GNUC__) || defined(__clang__)
 #define KP_SCRIPT_PRINTF(a, b) __attribute__((format(printf, a, b)))
 #else
@@ -64,14 +66,9 @@ KP_SCRIPT_PRINTF(2, 3) static int fail(Parse *P, const char *fmt, ...)
 
 static int is(const char *w, const char *s) { return w != NULL && strcmp(w, s) == 0; }
 static int digit(char c) { return c >= '0' && c <= '9'; }
-static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; }
 
 /* Whether two file names are one file where the file system ignores case (macOS's, Windows's). */
-static int same_file(const char *a, const char *b)
-{
-	for (; *a && lower(*a) == lower(*b); a++, b++) {}
-	return lower(*a) == lower(*b);
-}
+static int same_file(const char *a, const char *b) { return kp_ascii_casecmp(a, b) == 0; }
 
 static int name_char(char c)
 {
