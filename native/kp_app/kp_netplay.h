@@ -56,17 +56,9 @@ typedef struct {
 	KpNetSockConfig sock;         /* the sockets: port 6111 on the LAN, or a map of Koprulu's games on one machine */
 	const KpTemplates *templates; /* the game types (templates.lst) */
 	KpTransferIo transfer;        /* the map transfer's files (kp_flow_transfer_io) */
-	/* the Create Game screen's map of an entry index (KpNetUi.entry_map's, over ctx) */
-	int (*entry_map)(void *ctx, KpUi *ui, int index, KpMapHeader *h, char *path, size_t size);
-	/* its saved game's header (KpNetUi.entry_save's) and this seat's copy of a saved game (KpNetUi.find_save's), over
-	 * ctx; NULL none */
-	int (*entry_save)(void *ctx, KpUi *ui, int index, KpNetGameHeader *h);
-	/* its replay entry's (KpNetUi.entry_replay's, over ctx); NULL none */
-	int (*entry_replay)(void *ctx, KpUi *ui, int index, KpNetReplayEntry *out);
-	int (*find_save)(void *ctx, uint32_t id, KpNetGameSave *out);
-	/* the chat room's preview world (KpNetUi.preview's and preview_release's, over ctx); NULL none */
-	int (*preview)(void *ctx, const char *path, const uint8_t *template_record, KpUiPreview *out);
-	void (*preview_release)(void *ctx);
+	/* the screens' answers from the files over their own ud (the Create Game screen's entries, the saved games, the
+	 * chat room's preview world): the screens' adapter takes them as they are (KpNetUi.hooks) */
+	KpNetUiHooks netui;
 	void (*log)(void *ctx, const char *line); /* a line for the log, NULL none */
 	/* the host by its address at the start ("" none: kp_net.h's form) and the player's new one, to keep (NULL none) */
 	char host[KP_NET_HOST];

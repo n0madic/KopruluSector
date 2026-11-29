@@ -2204,6 +2204,21 @@ static void koprulu_network_saves_list_and_resume(KpT *T)
 	kp_t_eq_str(T, H->f.net.load, path, "the file the game loads");
 	kp_t_ok(T, !kp_flow_find_save(&H->f, 0x4444u, &out), "no save of another ID");
 	kp_t_eq_str(T, H->f.net.load, "", "and no file to load");
+	if (H->f.net.play) { /* the screens' answers (KpNetUiHooks) are the flow's, handed over by kp_netplay as they are */
+		const KpNetUiHooks *o = &H->f.net.play->nu.hooks;
+		KpNetGameHeader g;
+		kp_t_ok(T, o->ud == &H->f, "the screens' hooks over the flow");
+		kp_t_ok(T, o->entry_map && o->entry_save && o->entry_replay && o->find_save && o->preview && o->preview_release,
+			"every answer the flow has");
+		e = listed_entry(ui, "Resume.mlt");
+		memset(&g, 0, sizeof g);
+		kp_t_ok(T, e && o->entry_save && o->entry_save(o->ud, (int)(e - m->entries), &g) && g.save_id == 0x5151u,
+			"Create Game's save entry through the screens' hook");
+		memset(&out, 0, sizeof out);
+		kp_t_ok(T, o->find_save && o->find_save(o->ud, 0x5151u, &out) && out.rng_state == 0x99u,
+			"the lobby's resume through the screens' hook");
+		kp_t_eq_str(T, H->f.net.load, path, "the file the game loads");
+	}
 	m->expansion = 1;
 	kp_t_ok(T, !kp_flow_find_save(&H->f, 0x5151u, &out), "the original game's save is not Brood War's");
 	m->expansion = 0;
@@ -2610,7 +2625,7 @@ static void a_fatal_network_error_returns_to_the_main_menu(KpT *T)
 	}
 }
 
-/* The chat room's preview world through the flow (KpUiNet.lobby_preview -> KpNetUi.preview -> the flow's
+/* The chat room's preview world through the flow (KpUiNet.lobby_preview -> KpNetUiHooks.preview -> the flow's
  * kp_map_preview_load of the lobby's map, the user's copy): the map's size and its neutral units, released by the room's
  * close (lobby_preview_release); a map that does not load is ReportNetError 0x61, fatal: the report latched, its popup
  * over the room, the glue's exit to the main menu. */

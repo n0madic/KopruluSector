@@ -256,7 +256,7 @@ typedef struct {
 /* The network's game (stage N4) and the multiplayer screens' network. */
 typedef struct {
 	struct KpNetPlay *play; /* the multiplayer screens' network (kp_netplay.h; ui->net), NULL none: the web, no glue */
-	KpMapPreview preview;   /* the chat room's preview world (KpNetUi.preview) */
+	KpMapPreview preview;   /* the chat room's preview world (KpNetUiHooks.preview) */
 	/* the game in play is the chat room's (its turns net.play's KpNetGame), its first turn ran (RunGame 0x445310's
 	 * step 8: the frames run after it), Storm's game left (EndGame 0x443db0) */
 	int game, running, left;
@@ -470,12 +470,12 @@ void kp_flow_video_to_ui(KpFlow *f, KpUi *ui);
  * installs them over a flow of only those (kp_oracle menus_replay). */
 void kp_flow_interface_host(KpFlow *f, KpUi *ui);
 /* The map of the map list's entry index (LoadMapHeader 0x46b5c0 of its file): its header and the file's path, 1, or 0
- * when it is not a readable map (KpNetUi.entry_map: Create Game's network game). */
+ * when it is not a readable map (KpNetUiHooks.entry_map: Create Game's network game). */
 int kp_flow_entry_map(KpFlow *f, int index, KpMapHeader *h, char *path, size_t size);
 /* The saved network game of the map list's entry index (ValidateSaveFile 0x499750 of its file): its game header, 1, or
- * 0 when it is not a readable save (KpNetUi.entry_save: Create Game's game resuming it). */
+ * 0 when it is not a readable save (KpNetUiHooks.entry_save: Create Game's game resuming it). */
 int kp_flow_entry_save(KpFlow *f, int index, KpNetGameHeader *h);
-/* The replay a Create Game screen's entry names, as a hosted replay's game takes it (KpNetUi.entry_replay): 1, or 0
+/* The replay a Create Game screen's entry names, as a hosted replay's game takes it (KpNetUiHooks.entry_replay): 1, or 0
  * when Load Replay would refuse it (check_replay) or its scenario's header does not read. */
 int kp_flow_entry_replay(KpFlow *f, int index, KpNetReplayEntry *out);
 /* A viewer of the network game the host at `address` serves ("name[:port]"; kp_watch.h): its replay played as it grows,

@@ -558,42 +558,6 @@ static int p_set_address(void *host, const char *text)
 	return -1;
 }
 
-static int n_entry_map(void *owner, KpUi *ui, int index, KpMapHeader *h, char *path, size_t size)
-{
-	KpNetPlay *p = (KpNetPlay *)owner;
-	return p->config.entry_map != NULL && p->config.entry_map(p->config.ctx, ui, index, h, path, size);
-}
-
-static int n_entry_save(void *owner, KpUi *ui, int index, KpNetGameHeader *h)
-{
-	KpNetPlay *p = (KpNetPlay *)owner;
-	return p->config.entry_save != NULL && p->config.entry_save(p->config.ctx, ui, index, h);
-}
-
-static int n_entry_replay(void *owner, KpUi *ui, int index, KpNetReplayEntry *out)
-{
-	KpNetPlay *p = (KpNetPlay *)owner;
-	return p->config.entry_replay != NULL && p->config.entry_replay(p->config.ctx, ui, index, out);
-}
-
-static int n_find_save(void *owner, uint32_t id, KpNetGameSave *out)
-{
-	KpNetPlay *p = (KpNetPlay *)owner;
-	return p->config.find_save != NULL && p->config.find_save(p->config.ctx, id, out);
-}
-
-static int n_preview(void *owner, const char *path, const uint8_t *template_record, KpUiPreview *out)
-{
-	KpNetPlay *p = (KpNetPlay *)owner;
-	return p->config.preview != NULL && p->config.preview(p->config.ctx, path, template_record, out);
-}
-
-static void n_preview_release(void *owner)
-{
-	KpNetPlay *p = (KpNetPlay *)owner;
-	if (p->config.preview_release != NULL) p->config.preview_release(p->config.ctx);
-}
-
 /* --- the product's calls --- */
 
 void kp_netplay_init(KpNetPlay *p, KpUi *ui, const KpNetPlayConfig *config)
@@ -603,13 +567,8 @@ void kp_netplay_init(KpNetPlay *p, KpUi *ui, const KpNetPlayConfig *config)
 	p->wake = KP_SNET_INFINITE;
 	snprintf(p->host, sizeof p->host, "%s", config->host);
 	p->nu.ui = ui;
+	p->nu.hooks = config->netui;
 	p->nu.owner = p;
-	p->nu.entry_map = n_entry_map;
-	p->nu.entry_save = n_entry_save;
-	p->nu.entry_replay = n_entry_replay;
-	p->nu.find_save = n_find_save;
-	p->nu.preview = n_preview;
-	p->nu.preview_release = n_preview_release;
 	kp_netui_hooks(&p->nu, &p->net);
 	p->net.providers = p_providers;
 	p->net.select_provider = p_select;

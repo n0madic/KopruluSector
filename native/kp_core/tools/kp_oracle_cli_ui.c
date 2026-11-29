@@ -777,27 +777,25 @@ static int net_select_provider(void *host, uint32_t id)
 	return 1;
 }
 
-static int net_entry_map(void *owner, KpUi *ui, int index, KpMapHeader *mh, char *path, size_t size)
+static int net_entry_map(void *ud, int index, KpMapHeader *mh, char *path, size_t size)
 {
-	NetHost *h = (NetHost *)owner;
-	(void)ui;
+	NetHost *h = (NetHost *)ud;
 	return h->flow != NULL && kp_flow_entry_map(h->flow, index, mh, path, size);
 }
 
-static int net_entry_save(void *owner, KpUi *ui, int index, KpNetGameHeader *h)
+static int net_entry_save(void *ud, int index, KpNetGameHeader *h)
 {
-	NetHost *n = (NetHost *)owner;
-	(void)ui;
+	NetHost *n = (NetHost *)ud;
 	return n->flow != NULL && kp_flow_entry_save(n->flow, index, h);
 }
 
-static int net_find_save(void *owner, uint32_t id, KpNetGameSave *out)
+static int net_find_save(void *ud, uint32_t id, KpNetGameSave *out)
 {
-	NetHost *n = (NetHost *)owner;
+	NetHost *n = (NetHost *)ud;
 	return n->flow != NULL && kp_flow_find_save(n->flow, id, out);
 }
 
-static uint32_t net_time(void *owner) { return ((NetHost *)owner)->seed; }
+static uint32_t net_time(void *ud) { return ((NetHost *)ud)->seed; }
 
 /* Without a recording, the game the run created: Storm took it */
 static uint32_t net_created(void *host, KpUi *ui, int index, uint8_t speed)
@@ -872,10 +870,11 @@ static int net_host_init(NetHost *h, const KpTraceFile *f, KpUi *ui)
 	}
 	h->nu.ui = ui;
 	h->nu.owner = h;
-	h->nu.entry_map = net_entry_map;
-	h->nu.entry_save = net_entry_save;
-	h->nu.find_save = net_find_save;
-	h->nu.time = net_time;
+	h->nu.hooks.entry_map = net_entry_map;
+	h->nu.hooks.entry_save = net_entry_save;
+	h->nu.hooks.find_save = net_find_save;
+	h->nu.hooks.time = net_time;
+	h->nu.hooks.ud = h;
 	kp_netui_hooks(&h->nu, &h->net);
 	h->net.providers = net_providers;
 	h->net.select_provider = net_select_provider;

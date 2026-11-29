@@ -24,8 +24,8 @@ static uint32_t g_now(void *ud) { return nu(ud)->ui->now; }
 
 static uint32_t g_time(void *ud)
 {
-	KpNetUi *n = nu(ud);
-	return n->time ? n->time(n->owner) : (uint32_t)time(NULL);
+	const KpNetUiHooks *o = &nu(ud)->hooks;
+	return o->time ? o->time(o->ud) : (uint32_t)time(NULL);
 }
 
 static const char *g_text(void *ud, int index)
@@ -69,8 +69,8 @@ static void g_key_draws(void *ud, int decodes) { kp_ui_menus_key_draws(nu(ud)->u
 
 static int g_find_save(void *ud, uint32_t id, KpNetGameSave *out)
 {
-	KpNetUi *n = nu(ud);
-	return n->find_save != NULL && n->find_save(n->owner, id, out);
+	const KpNetUiHooks *o = &nu(ud)->hooks;
+	return o->find_save != NULL && o->find_save(o->ud, id, out);
 }
 
 /* ReportNetError 0x474a00's screens (the game left Storm's game and set its latch): the popup now or deferred, and a
@@ -165,8 +165,8 @@ static uint32_t create(KpNetGame *ng, const KpNetGameHeader *h)
 
 static uint32_t u_create_game(void *host, KpUi *ui, int index, uint8_t speed)
 {
-	KpNetUi *n = nu(host);
-	KpNetGame *ng = n->game;
+	KpNetGame *ng = nu(host)->game;
+	const KpNetUiHooks *o = &nu(host)->hooks;
 	const KpUiCreate *c = &ui->menus.create;
 	const KpUiMapEntry *e;
 	KpMapHeader mh;
@@ -180,7 +180,7 @@ static uint32_t u_create_game(void *host, KpUi *ui, int index, uint8_t speed)
 		 * LoadMapHeader 0x46b5c0), the replay file the one the transfer sends; its 0x48 record the start's */
 		KpNetReplayEntry r;
 		uint32_t err;
-		if (!n->entry_replay || !n->entry_replay(n->owner, ui, index, &r)) return CREATE_FAILED;
+		if (!o->entry_replay || !o->entry_replay(o->ud, index, &r)) return CREATE_FAILED;
 		kp_netgame_map(&m, &r.map, r.path, &ng->hooks);
 		kp_netgame_set_map(ng, &m);
 		kp_netgame_header_read(r.game, &h);
@@ -193,11 +193,11 @@ static uint32_t u_create_game(void *host, KpUi *ui, int index, uint8_t speed)
 	if (ui->menus.entries[index].kind == KP_UI_ENTRY_SAVE) {
 		/* CreateGameFromEntry 0x45bfc0's saved game: its header the game's, the player's name its name (the map, the
 		 * slots and the screen's choices are the save's: the lobby reads them from it) */
-		if (!n->entry_save || !n->entry_save(n->owner, ui, index, &h)) return CREATE_FAILED;
+		if (!o->entry_save || !o->entry_save(o->ud, index, &h)) return CREATE_FAILED;
 		snprintf(h.name, sizeof h.name, "%s", ng->config.player_name);
 		return create(ng, &h);
 	}
-	if (!n->entry_map || !n->entry_map(n->owner, ui, index, &mh, path, sizeof path)) return CREATE_FAILED;
+	if (!o->entry_map || !o->entry_map(o->ud, index, &mh, path, sizeof path)) return CREATE_FAILED;
 	e = &ui->menus.entries[index];
 	kp_netgame_map(&m, &mh, path, &ng->hooks);
 	kp_netgame_set_map(ng, &m);
@@ -300,20 +300,21 @@ static void u_lobby_open_slot(void *host, int slot)
 	if (ng && slot >= 0 && slot < KP_NETGAME_SLOTS) ng->slots[slot].type = KP_CTRL_OPEN;
 }
 
-/* InitGameWorldForLobbyPreview 0x443850 by the owner; a map that does not load is ReportNetError 0x61, fatal */
+/* InitGameWorldForLobbyPreview 0x443850 by the hooks; a map that does not load is ReportNetError 0x61, fatal */
 static int u_lobby_preview(void *host, KpUiPreview *out)
 {
-	KpNetUi *n = nu(host);
-	if (!n->game || !n->preview) return 0;
-	if (n->preview(n->owner, kp_netgame_map_path(n->game), n->game->header.template_record, out)) return 1;
-	kp_netgame_report(n->game, KP_NETTBL_MAP_LOAD, NULL, 1);
+	KpNetGame *ng = nu(host)->game;
+	const KpNetUiHooks *o = &nu(host)->hooks;
+	if (!ng || !o->preview) return 0;
+	if (o->preview(o->ud, kp_netgame_map_path(ng), ng->header.template_record, out)) return 1;
+	kp_netgame_report(ng, KP_NETTBL_MAP_LOAD, NULL, 1);
 	return 0;
 }
 
 static void u_lobby_preview_release(void *host)
 {
-	KpNetUi *n = nu(host);
-	if (n->preview_release) n->preview_release(n->owner);
+	const KpNetUiHooks *o = &nu(host)->hooks;
+	if (o->preview_release) o->preview_release(o->ud);
 }
 
 static void u_lobby_abort(void *host)

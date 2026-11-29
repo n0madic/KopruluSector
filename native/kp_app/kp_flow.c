@@ -2883,30 +2883,28 @@ static void netplay_lan_lock(void *ctx, int on)
 	if (f->host.lan_lock) f->host.lan_lock(f->host.ctx, on);
 }
 
-static int netplay_entry_map(void *ctx, KpUi *ui, int index, KpMapHeader *h, char *path, size_t size)
+/* The screens' answers from the flow's files (KpNetUiHooks) */
+static int netplay_entry_map(void *ud, int index, KpMapHeader *h, char *path, size_t size)
 {
-	(void)ui;
-	return kp_flow_entry_map((KpFlow *)ctx, index, h, path, size);
+	return kp_flow_entry_map((KpFlow *)ud, index, h, path, size);
 }
 
-static int netplay_entry_save(void *ctx, KpUi *ui, int index, KpNetGameHeader *h)
+static int netplay_entry_save(void *ud, int index, KpNetGameHeader *h)
 {
-	(void)ui;
-	return kp_flow_entry_save((KpFlow *)ctx, index, h);
+	return kp_flow_entry_save((KpFlow *)ud, index, h);
 }
 
-static int netplay_entry_replay(void *ctx, KpUi *ui, int index, KpNetReplayEntry *out)
+static int netplay_entry_replay(void *ud, int index, KpNetReplayEntry *out)
 {
-	(void)ui;
-	return kp_flow_entry_replay((KpFlow *)ctx, index, out);
+	return kp_flow_entry_replay((KpFlow *)ud, index, out);
 }
 
-static int netplay_find_save(void *ctx, uint32_t id, KpNetGameSave *out) { return kp_flow_find_save((KpFlow *)ctx, id, out); }
+static int netplay_find_save(void *ud, uint32_t id, KpNetGameSave *out) { return kp_flow_find_save((KpFlow *)ud, id, out); }
 
 /* The chat room's preview world of the lobby's map */
-static int netplay_preview(void *ctx, const char *path, const uint8_t *template_record, KpUiPreview *out)
+static int netplay_preview(void *ud, const char *path, const uint8_t *template_record, KpUiPreview *out)
 {
-	KpFlow *f = (KpFlow *)ctx;
+	KpFlow *f = (KpFlow *)ud;
 	KpError e;
 	if (kp_map_preview_load(&f->net.preview, &f->data->files, &f->data->dat, path, template_record,
 		f->view.ui->menus.expansion, out, &e) == 0) {
@@ -2916,7 +2914,7 @@ static int netplay_preview(void *ctx, const char *path, const uint8_t *template_
 	return 0;
 }
 
-static void netplay_preview_release(void *ctx) { kp_map_preview_free(&((KpFlow *)ctx)->net.preview); }
+static void netplay_preview_release(void *ud) { kp_map_preview_free(&((KpFlow *)ud)->net.preview); }
 #endif
 
 /* The glue's network over the system's sockets (none on the web) */
@@ -2944,12 +2942,13 @@ static void netplay_open(KpFlow *f)
 	}
 	c.templates = &f->data->templates;
 	c.transfer = kp_flow_transfer_io(f);
-	c.entry_map = netplay_entry_map;
-	c.entry_save = netplay_entry_save;
-	c.entry_replay = netplay_entry_replay;
-	c.find_save = netplay_find_save;
-	c.preview = netplay_preview;
-	c.preview_release = netplay_preview_release;
+	c.netui.entry_map = netplay_entry_map;
+	c.netui.entry_save = netplay_entry_save;
+	c.netui.entry_replay = netplay_entry_replay;
+	c.netui.find_save = netplay_find_save;
+	c.netui.preview = netplay_preview;
+	c.netui.preview_release = netplay_preview_release;
+	c.netui.ud = f;
 	c.log = netplay_log;
 	/* the host by its address: --lan-host's for the run, else the profile's */
 	snprintf(c.host, sizeof c.host, "%s", f->flags->lan_host[0] ? f->flags->lan_host : f->profile->lan_host);

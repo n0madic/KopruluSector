@@ -1,7 +1,7 @@
 /*
  * The chat room's preview world of a map file (InitGameWorldForLobbyPreview 0x443850's loads: the scenario's melee
  * sections, its tileset, the DAT's units) as the lobby's minimap takes it (KpUiPreview; kp_preview.h builds the world).
- * The product's flow and the screens' oracle answer KpNetUi.preview with it.
+ * The product's flow answers the screens' KpNetUiHooks.preview with it (kp_netui.h).
  */
 #ifndef KP_MAP_PREVIEW_H
 #define KP_MAP_PREVIEW_H
