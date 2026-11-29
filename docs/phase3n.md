@@ -331,11 +331,16 @@ position); every sound event's `a` carries the call's enable and minVolume and t
 (`kp_game.h`); BeginCloak `0x41d200` plays its sound through it (`test_kp_core` unit_sounds). The volume by the
 distance from the screen, the per-sound minimum and the talking request belong to the interface (plan §7 phase 9D).
 
-The game's own deselections tell the interface what the network gets: `KP_EVENT_SELECTION_SENT` carries the local
-selection the call left (11 bits a unit, four in each of a, b and c, so that a Lua number holds each field whole),
-since one step can take several units out one by one (a Stasis Field: each removal is its own selection command);
-`KP_EVENT_SELECTION_GONE` (RemoveFromSelections `0x49c8b0`) takes a unit out of the interface's network mirror
-(`0x67261c`, `0x472100`: the last unit takes its place). `kp_critter_annoyed` is the game call of PlayUnitSelectSound
+The game's own deselections tell the interface what the network gets. Since 2026-11-29 the network selection's mirror
+(`0x67261c`) is the game's (`KpGame.net_mirror`, out of the saves and the hash: a load sets it to the local player's
+row), so both of the original's calls run inside the step, in its order: SendSelectionCommands `0x474130`
+(`kp_selection_commands`, the unit references at that step) makes each deselection's command, which
+`KP_EVENT_SELECTION_COMMAND` hands the interface to queue as is, since one step can take several units out one by one
+(a Stasis Field: each removal is its own selection command); RemoveFromSelections `0x49c8b0` takes a removed unit out
+of the mirror at once (`kp_selection_gone`, `0x472100`: the last unit takes its place), with no event, so a step
+killing thousands of units adds nothing to the ring. Before, the interface held the mirror and two events
+(`KP_EVENT_SELECTION_SENT` with the selection, `KP_EVENT_SELECTION_GONE` for every removed unit) carried both calls to
+it after the steps. `kp_critter_annoyed` is the game call of PlayUnitSelectSound
 `0x446c30` that kills a critter selected too often (KillUnit `0x42a4d0`, the lone sprite 267 at elevation 4); its
 death sound plays inside the interface's call (`kp_event_peek`).
 

@@ -499,7 +499,7 @@ void kp_unit_update_sprite_visibility(KpGame *g, int64_t n)
 			if (m != n) rest[count++] = m;
 		}
 		kp_select_locally(g, rest, count);
-		kp_event_selection_sent(g);
+		kp_selection_sent(g);
 	}
 	kp_sprite_remove_circle(w, s);
 	/* the allies' dashed circle goes too while the unit stays in their rows; nothing brings it back on sight */

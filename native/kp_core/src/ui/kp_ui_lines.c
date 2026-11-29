@@ -431,14 +431,9 @@ void kp_ui_game_event(KpUi *ui, int64_t kind, int64_t a, int64_t b, int64_t c, c
 		}
 		break;
 	case KP_EVENT_MINIMAP_PING: kp_ui_minimap_ping(ui, (uint32_t)a, (uint32_t)b, (uint8_t)c); break;
-	case KP_EVENT_SELECTION_SENT: { /* the selection as the game left it then: a step may take several units out */
-		int64_t units[KP_SLOTS];
-		int n = 0;
-		while (n < KP_SLOTS && (units[n] = kp_selection_sent_unit(a, b, c, n)) != 0) n++;
-		if (ui->game != NULL) kp_ui_selection_sent(ui, units, n);
+	case KP_EVENT_SELECTION_COMMAND:
+		if (text != NULL) kp_ui_selection_command(ui, (const uint8_t *)text, (size_t)a);
 		break;
-	}
-	case KP_EVENT_SELECTION_GONE: kp_ui_selection_gone(ui, a); break;
 	case KP_EVENT_TRIGGER_PAUSE: /* TrigActUnpauseGame 0x4b6080: the cursor to the view's centre */
 		if (a != 0) kp_ui_game_paused(ui);
 		else kp_ui_warp_cursor(ui);

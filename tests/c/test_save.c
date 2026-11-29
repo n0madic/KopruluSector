@@ -637,7 +637,7 @@ static void loads_refuse_indices_out_of_their_arrays(KpT *T)
 	for (bad = 0; bad < BAD_COUNT; bad++) {
 		KpGame *g = game->g;
 		KpSpatial *sp = &g->spatial;
-		int64_t n = g->lists[KP_LIST_ACTIVE].head, o = g->orders.free.head, load_serial = into->g->load_serial;
+		int64_t n = g->lists[KP_LIST_ACTIVE].head, o = g->orders.free.head, serial = into->g->local_selection_serial;
 		int64_t was = 0, order = g->u.order[n], tech = kp_union_get(g, n, 0xc8, 1), count = sp->count;
 		int32_t image_next = g->w->img.next[0];
 		/* two entries past the index's (a unit in range, named by no bound) */
@@ -682,7 +682,7 @@ static void loads_refuse_indices_out_of_their_arrays(KpT *T)
 		}
 		kp_t_ok(T, refused(into->g, bytes, size, "a", DATA, &err) && strstr(err.msg, EXPECT[bad]), "%s refused: %s",
 			EXPECT[bad], err.msg);
-		kp_t_eq(T, into->g->load_serial, load_serial, "%s: the refused load leaves the serials", EXPECT[bad]);
+		kp_t_eq(T, into->g->local_selection_serial, serial, "%s: the refused load leaves the serials", EXPECT[bad]);
 	}
 	kp_t_ok(T, kp_state_lines(into->g, 0, after) == 0, "out of memory");
 	kp_t_ok(T, before->size == after->size && memcmp(before->data, after->data, before->size) == 0,

@@ -1378,7 +1378,8 @@ static void walk(Codec *c, KpGame *g)
 }
 
 /* What a restored game derives (kp_load, kp_restore): the remembered-terrain set is rebuilt at its next refresh; the
- * game's pending events are dropped; the countdown's text follows the countdown; the interface takes the game anew.
+ * game's pending events are dropped; the countdown's text follows the countdown; the network selection's mirror is the
+ * selection the local player's row holds now (the commands go by it); the interface takes the game anew.
  * The scratch that is empty between steps starts empty: a step that failed (kp_game_fail) inside a turn, a town's
  * migration, a placement or a nested query left it set in the game a load or a restore writes into. */
 static void restored(KpGame *g)
@@ -1392,11 +1393,13 @@ static void restored(KpGame *g)
 	g->events.first = g->events.count = g->events.texts_waiting = 0;
 	/* the countdown's text (not saved) as the restored countdown shows it, not the game's before */
 	g->trig.countdown_text = g->trig.countdown != 0 ? g->trig.countdown : -1;
+	memset(g->net_mirror, 0, sizeof g->net_mirror);
+	if (g->local_player >= 0 && g->local_player < KP_SELECTION_PLAYERS)
+		memcpy(g->net_mirror, g->selections[g->local_player], sizeof g->net_mirror);
 	/* for the interface: another selection, another console and terrain (kp_ui_hud_frame) */
 	g->local_selection_serial++;
 	g->interface_refresh++;
 	g->minimap_terrain++;
-	g->load_serial++;
 }
 
 /* --- saves --- */
@@ -1968,7 +1971,8 @@ static void exclusions(Ranges *rs, KpGame *g)
 	EXCLUDE(g->local_selection_serial, VIEW);
 	EXCLUDE(g->interface_refresh, VIEW);
 	EXCLUDE(g->minimap_terrain, VIEW);
-	EXCLUDE(g->load_serial, VIEW);
+	/* the interface's network selection's mirror (restored() sets it to the local player's row) */
+	EXCLUDE(g->net_mirror, VIEW);
 	/* the tests' overrides */
 	EXCLUDE_ARRAY(g->req_program, HOST);
 	EXCLUDE(g->req_program_words, HOST);

@@ -2,6 +2,8 @@
 #include "kp_game_internal.h"
 #include "kp_gametype.h"
 
+#include <string.h>
+
 #define RECENT_FIRST 10
 #define SPRITE_SELECTED 0x08
 #define SPRITE_CIRCLE 0x01
@@ -255,6 +257,106 @@ void kp_select_locally(KpGame *g, const int64_t *units, int count)
 		select_into_slot(g, kp_game_unit(g, sel[k]), k);
 	}
 	g->local_selection_serial++;
+}
+
+/* The selection commands (SendSelectionCommands 0x474130) */
+#define CMD_SELECT 0x09
+#define CMD_SELECT_ADD 0x0a
+#define CMD_SELECT_REMOVE 0x0b
+
+static int listed(const int64_t *list, int n, int64_t unit)
+{
+	int k;
+	for (k = 0; k < n; k++) {
+		if (list[k] == unit) return 1;
+	}
+	return 0;
+}
+
+static int mirror_count(const KpGame *g)
+{
+	int n = 0;
+	while (n < KP_SLOTS && g->net_mirror[n] != 0) n++;
+	return n;
+}
+
+/* A unit as a command names it: its reference in two bytes, low first (index | uniqueness << 11, 0x47bd60) */
+static void put_ref(KpGame *g, uint8_t *at, int64_t n)
+{
+	uint16_t r = (uint16_t)kp_unit_ref(g, n);
+	at[0] = (uint8_t)r;
+	at[1] = (uint8_t)(r >> 8);
+}
+
+static void finish(KpSelectCommand *c, uint8_t id, int count)
+{
+	c->bytes[0] = id;
+	c->bytes[1] = (uint8_t)count;
+	c->size = 2 + 2 * (size_t)count;
+}
+
+int kp_selection_commands(KpGame *g, const int64_t *units, int n, KpSelectCommand out[2])
+{
+	KpSelectCommand add = { { 0 }, 0 }, remove = { { 0 }, 0 };
+	uint32_t mask = (uint32_t)(g->w->replay ? g->w->local_vision : g->local_vision) & 0xff;
+	int mirrored = mirror_count(g), adds = 0, removes = 0, count = 0, k;
+	if (n < 0 || n > KP_SLOTS) kp_game_fail(g, "selection: %d units sent", n);
+	for (k = 0; k < n; k++) {
+		if (!listed(g->net_mirror, mirrored, units[k]) && (g->w->spr.visibility[kp_unit_sprite(g, units[k])] & mask))
+			put_ref(g, add.bytes + 2 + 2 * adds++, units[k]);
+	}
+	for (k = 0; k < mirrored; k++) {
+		if (!listed(units, n, g->net_mirror[k])) put_ref(g, remove.bytes + 2 + 2 * removes++, g->net_mirror[k]);
+	}
+	kp_selection_mirror_set(g, units, n);
+	if (adds + removes >= n) {
+		for (k = 0; k < n; k++) put_ref(g, out[0].bytes + 2 + 2 * k, units[n - 1 - k]); /* the last unit first */
+		finish(&out[0], CMD_SELECT, n);
+		return 1;
+	}
+	if (removes) {
+		finish(&remove, CMD_SELECT_REMOVE, removes);
+		out[count++] = remove;
+	}
+	if (adds) {
+		finish(&add, CMD_SELECT_ADD, adds);
+		out[count++] = add;
+	}
+	return count;
+}
+
+void kp_selection_mirror_set(KpGame *g, const int64_t *units, int n)
+{
+	int k;
+	if (n < 0 || n > KP_SLOTS) kp_game_fail(g, "selection: %d units in the mirror", n);
+	memset(g->net_mirror, 0, sizeof g->net_mirror);
+	for (k = 0; k < n; k++) g->net_mirror[k] = units[k];
+}
+
+void kp_selection_sent(KpGame *g)
+{
+	KpSelectCommand c[2];
+	int64_t units[KP_SLOTS];
+	int n = 0, count, k;
+	while (n < KP_SLOTS && g->local_selection[n] != 0) {
+		units[n] = g->local_selection[n];
+		n++;
+	}
+	count = kp_selection_commands(g, units, n, c);
+	for (k = 0; k < count; k++) kp_event_bytes(g, KP_EVENT_SELECTION_COMMAND, c[k].bytes, c[k].size);
+}
+
+void kp_selection_gone(KpGame *g, int64_t n)
+{
+	int64_t *m = g->net_mirror;
+	int count = mirror_count(g), k;
+	for (k = 0; k < count; k++) {
+		if (m[k] == n) {
+			m[k] = m[count - 1];
+			m[count - 1] = 0;
+			return;
+		}
+	}
 }
 
 void kp_move_placement_cursor(KpGame *g, int64_t x, int64_t y)

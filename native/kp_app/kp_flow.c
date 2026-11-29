@@ -902,6 +902,15 @@ typedef struct {
 	int seat, steps, moved, released;
 } SeatFrame;
 
+/* The presentation's events a full ring dropped (kp_event_dropped_news): told now and then, not a line a frame */
+static void tell_dropped(KpFlow *f, KpGame *g, const char *whose)
+{
+	int64_t dropped = kp_event_dropped_news(g);
+	if (dropped > 0)
+		kp_flow_say(f, "events: %s ring was full: %lld of the presentation's events dropped so far (sounds, messages)",
+			whose, (long long)dropped);
+}
+
 /* A hidden seat's frame under its game's failure handler: the pass of the game loop its own machine runs, without the
  * window. The remembered terrain in its view, its events to its console (its saves, loads and result are not the
  * flow's: the profile's saves and the game's end are the shown seat's), its images' bounds (RefreshAllSpriteBounds
@@ -913,6 +922,7 @@ static void seat_frame_call(void *ud)
 	KpGame *g = f->seats.session[s->seat]->g;
 	KpEvent e;
 	view_terrain(f, g, f->seat_views[s->seat].cam_x, f->seat_views[s->seat].cam_y);
+	tell_dropped(f, g, "a hidden seat's");
 	while (kp_event_take(g, &e)) kp_hud_event(&f->seat_views[s->seat].hud, &e);
 	if (s->steps > 0) kp_images_refresh_bounds(g->w);
 	kp_hud_frame(&f->seat_views[s->seat].hud, f->world_w, f->world_h, now_ms(f), s->steps, KP_HUD_POINTER_NONE, 0, 0,
@@ -2035,6 +2045,7 @@ static void glue_after_game(KpFlow *f)
 static void game_events(KpFlow *f)
 {
 	KpEvent e;
+	tell_dropped(f, f->session->g, "the game's");
 	while (kp_event_take(f->session->g, &e)) {
 		if (f->hud_on) kp_hud_event(&f->hud, &e);
 		if (e.kind == KP_EVENT_SAVE_GAME && e.text) {

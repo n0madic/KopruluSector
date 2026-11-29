@@ -151,7 +151,7 @@ typedef struct {
 	int rebuild;                     /* 0x6ab4fc: rebuild the snapshot next frame */
 	int live;                        /* the console and the game's input procedures stand (ui->game alone is also a ready room's) */
 	int status_refresh, portrait_refresh, card_refresh; /* 0x6aab30, 0x6ab3a0, 0x6aaafc */
-	int64_t selection_serial, refresh_serial, load_serial; /* the game's counters as last seen (kp_ui_hud_frame) */
+	int64_t selection_serial, refresh_serial; /* the game's counters as last seen (kp_ui_hud_frame) */
 	uint32_t create_tick[KP_UI_HUD_DIALOGS]; /* the tick each console dialog is created at (0: ui->now), for the oracle */
 	int32_t leaderboard;             /* 0x6ab270: the leaderboard dialog (statlb.bin) */
 	int32_t textbox;                 /* 0x6be65c: the text box (<race>textbox.bin) */
@@ -471,7 +471,8 @@ typedef struct {
 
 
 /* The in-game input (kp_ui_input.c; atlas P13, P16, P25, P41): the input procedures, the drag box, the key bytes
- * and the mouse, the network selection's mirror and the commands the interface queues for the game. */
+ * and the mouse and the commands the interface queues for the game (the network selection's mirror is the game's,
+ * KpGame.net_mirror). */
 #define KP_UI_COMMAND_BYTES 4096
 #define KP_UI_COMMANDS 128
 typedef void (*KpUiProc)(KpUi *ui, KpUiEvent *e);
@@ -523,7 +524,6 @@ typedef struct {
 	uint8_t camera_moved;             /* the interface moved the view (screen_x, screen_y; 0x40b450): the caller's */
 	uint8_t reseed;                   /* a typed line reseeded the CRT generator with time(NULL) (0x40dee0): the
 	                                   * caller's (kp_interface_crt_seed with its clock) */
-	int64_t mirror[12];               /* 0x67261c: the selection the network last got */
 	uint8_t commands[KP_UI_COMMAND_BYTES]; /* the queued commands (QueueGameCommand 0x485bd0), back to back */
 	uint16_t command_size[KP_UI_COMMANDS];
 	int command_count, command_first;
@@ -1555,7 +1555,7 @@ struct KpUi {
 	int region_count;
 	KpUiCallback callbacks[KP_UI_CALLBACKS];
 	int callback_count;
-	struct KpGame *game;          /* the game the console reads (kp_ui_hud_create); written only through the simulation's functions (ADR 0023). TODO: const once the local player's state (selection, screen and placement scalars, crt, events) leaves KpGame */
+	struct KpGame *game;          /* the game the console reads (kp_ui_hud_create); written only through the simulation's functions (ADR 0023). TODO: const once the local player's state (selection, the network's mirror, screen and placement scalars, crt, events) leaves KpGame */
 	KpUiHud hud;
 	KpUiStatus status;
 	KpUiPortrait portrait;
@@ -2708,10 +2708,9 @@ size_t kp_ui_take_command(KpUi *ui, uint8_t *out, size_t capacity);
  * 0x4bce70 (the local selection, its voice when sound and the network's). */
 void kp_ui_queue_command(KpUi *ui, const uint8_t *bytes, size_t size);
 void kp_ui_select_units(KpUi *ui, const int64_t *units, int n, int sound);
-/* SendSelectionCommands 0x474130 of the game's local selection (KP_EVENT_SELECTION_SENT: the game's removal 0x4a7b80). */
-void kp_ui_selection_sent(KpUi *ui, const int64_t *units, int n);
-/* KP_EVENT_SELECTION_GONE: the unit leaves the network selection's mirror. */
-void kp_ui_selection_gone(KpUi *ui, int64_t unit);
+/* A selection command the game made inside a step (KP_EVENT_SELECTION_COMMAND: SendSelectionCommands 0x474130 of the
+ * game's removal 0x4a7b80), queued as is. */
+void kp_ui_selection_command(KpUi *ui, const uint8_t *bytes, size_t size);
 /* UnitToPackedRef 0x47bd60: the unit's index and its uniqueness << 11, the commands' unit reference. */
 uint16_t kp_ui_unit_ref(struct KpGame *g, int64_t n);
 /* The status panel (kp_ui_status.c): InitStatusPanel 0x4a1f10 with LoadWireframeData 0x4a8260 (0 or -1), and the

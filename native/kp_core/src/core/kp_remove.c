@@ -61,11 +61,12 @@ void kp_remove_from_selections(KpGame *g, int64_t n)
 		}
 	}
 	(void)kp_sprite_remove_ally_circles(g->w, kp_unit_sprite(g, n)); /* ClearDashed 0x4230f0 */
-	kp_event(g, KP_EVENT_SELECTION_GONE, n, 0, 0, NULL);
+	kp_selection_gone(g, n); /* the network selection's mirror too (0x472100) */
 }
 
-/* RemoveUnitFromSelection 0x4a7b80: the local selection without unit n; its selection command is the interface's
- * (KP_EVENT_SELECTION_SENT; the replays have it in their command log). */
+/* RemoveUnitFromSelection 0x4a7b80: the local selection without unit n; its selection command made at once
+ * (kp_selection_sent: SendSelectionCommands 0x474130, which the interface queues; the replays have it in their command
+ * log). */
 void kp_leave_local_selection(KpGame *g, int64_t n)
 {
 	int64_t rest[KP_SLOTS];
@@ -75,7 +76,7 @@ void kp_leave_local_selection(KpGame *g, int64_t n)
 		if (g->local_selection[k] != n) rest[count++] = g->local_selection[k];
 	}
 	kp_select_locally(g, rest, count);
-	kp_event_selection_sent(g);
+	kp_selection_sent(g);
 	if (count == 0) kp_cancel_cursor_modes(g); /* CancelTargetingUi 0x423120 */
 }
 

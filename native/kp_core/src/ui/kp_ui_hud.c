@@ -1068,12 +1068,6 @@ void kp_ui_hud_frame(KpUi *ui)
 {
 	KpGame *g = ui->game;
 	if (g == NULL) return;
-	if (g->load_serial != ui->hud.load_serial) {
-		/* a loaded save: the network's mirror is the selection the game's row holds now (the commands go by it) */
-		int k;
-		ui->hud.load_serial = g->load_serial;
-		for (k = 0; k < KP_UI_SLOTS; k++) ui->input.mirror[k] = g->selections[g->local_player][k];
-	}
 	if (g->local_selection_serial != ui->hud.selection_serial) {
 		ui->hud.selection_serial = g->local_selection_serial;
 		ui->hud.rebuild = 1; /* OnSelectionChanged 0x4a7b60 */

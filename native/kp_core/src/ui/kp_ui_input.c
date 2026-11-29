@@ -27,9 +27,6 @@
 #define STATUS_CLOAK_BIT 0x100
 #define STATUS_FREE_CLOAK 0x800
 #define STATUS_HALLUCINATION 0x40000000
-#define CMD_SELECT 0x09
-#define CMD_SELECT_ADD 0x0a
-#define CMD_SELECT_REMOVE 0x0b
 #define CMD_RIGHT_CLICK 0x14
 #define TYPE_NONE 228
 #define ORDER_CONSTRUCTING 33
@@ -81,7 +78,6 @@
 #define SOUND_NO_ENERGY 0x9c       /* + race */
 #define STRING_NO_ENERGY 0x360     /* + race */
 #define ERR_NO_ENERGY_SPELL 0x36c
-#define UNIQUE_SHIFT 11        /* a packed unit reference: index + 1 | the unit's uniqueness << 11 (0x47bd60) */
 #define CMD_GROUP 0x13
 #define GROUP_ASSIGN 0
 #define GROUP_SELECT 1
@@ -148,79 +144,23 @@ size_t kp_ui_take_command(KpUi *ui, uint8_t *out, size_t capacity)
 
 uint16_t kp_ui_unit_ref(struct KpGame *g, int64_t n)
 {
-	return (uint16_t)((n & 0x7ff) | (kp_unit_get_uniqueness(g, n) & 0x1f) << UNIQUE_SHIFT);
+	return (uint16_t)kp_unit_ref(g, n); /* index | uniqueness << 11 in 16 bits */
 }
 
-/* SendSelectionCommands 0x474130: the new local selection against the network's mirror, as one select command or
- * a remove and an add. */
+/* SendSelectionCommands 0x474130: the new local selection against the network's mirror (the game's), as one select
+ * command or a remove and an add. */
 static void send_selection(KpUi *ui, const int64_t *units, int n)
 {
-	KpGame *g = game(ui);
-	KpUiInput *p = in(ui);
-	uint8_t add[2 + 2 * SLOTS], remove[2 + 2 * SLOTS], all[2 + 2 * SLOTS];
-	int adds = 0, removes = 0, k, j;
-	uint32_t mask = (uint32_t)(g->w->replay ? g->w->local_vision : g->local_vision) & 0xff;
-	p->double_group = GROUP_NONE;
-	for (k = 0; k < n; k++) {
-		int found = 0;
-		for (j = 0; j < SLOTS && p->mirror[j] != 0; j++) found |= p->mirror[j] == units[k];
-		if (!found && (g->w->spr.visibility[kp_unit_sprite(g, units[k])] & mask)) {
-			uint16_t r = kp_ui_unit_ref(g, units[k]);
-			add[2 + 2 * adds] = (uint8_t)r;
-			add[3 + 2 * adds] = (uint8_t)(r >> 8);
-			adds++;
-		}
-	}
-	for (j = 0; j < SLOTS && p->mirror[j] != 0; j++) {
-		int found = 0;
-		for (k = 0; k < n; k++) found |= units[k] == p->mirror[j];
-		if (!found) {
-			uint16_t r = kp_ui_unit_ref(g, p->mirror[j]);
-			remove[2 + 2 * removes] = (uint8_t)r;
-			remove[3 + 2 * removes] = (uint8_t)(r >> 8);
-			removes++;
-		}
-	}
-	memset(p->mirror, 0, sizeof p->mirror);
-	for (k = 0; k < n; k++) p->mirror[k] = units[k];
-	if (adds + removes >= n) {
-		all[0] = CMD_SELECT;
-		all[1] = (uint8_t)n;
-		for (k = 0; k < n; k++) { /* the last unit first */
-			uint16_t r = kp_ui_unit_ref(g, units[n - 1 - k]);
-			all[2 + 2 * k] = (uint8_t)r;
-			all[3 + 2 * k] = (uint8_t)(r >> 8);
-		}
-		kp_ui_queue_command(ui, all, 2 + 2 * (size_t)n);
-		return;
-	}
-	if (removes) {
-		remove[0] = CMD_SELECT_REMOVE;
-		remove[1] = (uint8_t)removes;
-		kp_ui_queue_command(ui, remove, 2 + 2 * (size_t)removes);
-	}
-	if (adds) {
-		add[0] = CMD_SELECT_ADD;
-		add[1] = (uint8_t)adds;
-		kp_ui_queue_command(ui, add, 2 + 2 * (size_t)adds);
-	}
+	KpSelectCommand c[2];
+	int count = kp_selection_commands(game(ui), units, n, c), k;
+	in(ui)->double_group = GROUP_NONE;
+	for (k = 0; k < count; k++) kp_ui_queue_command(ui, c[k].bytes, c[k].size);
 }
 
-void kp_ui_selection_sent(KpUi *ui, const int64_t *units, int n) { send_selection(ui, units, n); }
-
-void kp_ui_selection_gone(KpUi *ui, int64_t unit)
+void kp_ui_selection_command(KpUi *ui, const uint8_t *bytes, size_t size)
 {
-	/* 0x472100: the last unit of the mirror takes the gone one's place */
-	int64_t *m = in(ui)->mirror;
-	int n = 0, k;
-	while (n < SLOTS && m[n] != 0) n++;
-	for (k = 0; k < n; k++) {
-		if (m[k] == unit) {
-			m[k] = m[n - 1];
-			m[n - 1] = 0;
-			return;
-		}
-	}
+	in(ui)->double_group = GROUP_NONE;
+	kp_ui_queue_command(ui, bytes, size);
 }
 
 /* SelectUnitsLocally 0x49cf80: the game's local selection, the selection's voice (phase 9D) and the network's. */
@@ -302,8 +242,7 @@ static void send_group(KpUi *ui, uint8_t action, uint8_t group, const int64_t *l
 		p->double_group = GROUP_NONE;
 		return;
 	}
-	memset(p->mirror, 0, sizeof p->mirror);
-	memcpy(p->mirror, list, (size_t)count * sizeof list[0]);
+	kp_selection_mirror_set(game(ui), list, count);
 	if (group == p->double_group && ui->now - p->double_tick < DOUBLE_TAP_MS) {
 		centre_on_group(ui, group);
 		p->double_group = GROUP_NONE;
@@ -854,7 +793,7 @@ static void right_click(KpUi *ui, KpUiEvent *e)
 	uint8_t cmd[10];
 	int k, ok = 0;
 	if (over_console(ui, e->x, e->y)) return;
-	if (p->mirror[0] == 0 || kp_unit_get_owner(g, p->mirror[0]) != g->local_player) return; /* 0x4720f0 */
+	if (g->net_mirror[0] == 0 || kp_unit_get_owner(g, g->net_mirror[0]) != g->local_player) return; /* 0x4720f0 */
 	if (status == 0 || g->w->replay || kp_unit_get_owner(g, status) != g->local_player) return;
 	for (k = 0; k < SLOTS; k++) ok |= ui->hud.selection[k] != 0 && takes_right_click(g, ui->hud.selection[k]);
 	if (!ok) return;

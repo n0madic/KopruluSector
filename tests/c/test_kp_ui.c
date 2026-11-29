@@ -2449,12 +2449,23 @@ static void replay_buttons_send_the_speed_command(KpT *T)
 	kp_t_eq(T, c.checked, 1, NULL);
 }
 
-/* KP_EVENT_SELECTION_SENT's fields of a selection: four 11-bit units a field. */
-static void pack(const int64_t *units, int n, int64_t *f)
+/* The game's events to the interface, as the replay's frames hand them over */
+static void events_to_ui(KpGame *g, KpUi *ui)
 {
-	int k;
-	f[0] = f[1] = f[2] = 0;
-	for (k = 0; k < n; k++) f[k / 4] += units[k] << (11 * (k % 4));
+	KpEvent e;
+	while (kp_event_take(g, &e)) kp_ui_game_event(ui, e.kind, e.a, e.b, e.c, e.text);
+}
+
+/* A deselection of the game with the local selection the given units (the game's selection put back after) */
+static void deselect_to(KpGame *g, KpUi *ui, const int64_t *units, int n)
+{
+	int64_t kept[KP_SLOTS];
+	memcpy(kept, g->local_selection, sizeof kept);
+	memset(g->local_selection, 0, sizeof g->local_selection);
+	memcpy(g->local_selection, units, (size_t)n * sizeof units[0]);
+	kp_selection_sent(g);
+	memcpy(g->local_selection, kept, sizeof kept);
+	events_to_ui(g, ui);
 }
 
 static void deselections_frame(void *ud, KpHudReplay *r, int64_t frame)
@@ -2463,7 +2474,7 @@ static void deselections_frame(void *ud, KpHudReplay *r, int64_t frame)
 	KpT *T = c->T;
 	KpGame *g = r->game.g;
 	KpUi *ui = r->ui.ui;
-	int64_t own[KP_UNITS], f[3], n;
+	int64_t own[KP_UNITS], n, mirror[KP_SLOTS];
 	int count = 0;
 	uint8_t first[KP_UI_COMMAND_BYTES];
 	size_t size;
@@ -2472,27 +2483,31 @@ static void deselections_frame(void *ud, KpHudReplay *r, int64_t frame)
 		if (g->u.hp[n] > 0 && g->u.owner[n] == 0 && (g->u.type[n] == 106 || g->u.type[n] == 7 || g->u.type[n] == 0)) own[count++] = n;
 	}
 	kp_t_eq(T, count, 3, NULL);
+	events_to_ui(g, ui);
 	kp_t_ui_take_commands(ui, NULL, &size);
-	pack(own, 3, f);
-	kp_ui_game_event(ui, KP_EVENT_SELECTION_SENT, f[0], f[1], f[2], NULL);
+	memcpy(mirror, g->net_mirror, sizeof mirror);
+	kp_selection_mirror_set(g, NULL, 0);
+	deselect_to(g, ui, own, 3);
 	kp_t_eq(T, kp_t_ui_take_commands(ui, first, &size), 1, NULL);
 	kp_t_eq(T, first[0], 0x09, "three new units: one select command");
 	kp_t_eq(T, first[1], 3, NULL);
-	pack(own, 2, f);
-	kp_ui_game_event(ui, KP_EVENT_SELECTION_SENT, f[0], f[1], f[2], NULL);
+	kp_t_eq(T, (int64_t)first[2] | (int64_t)first[3] << 8, (int64_t)(uint16_t)kp_unit_ref(g, own[2]),
+		"the last unit first, by its reference");
+	deselect_to(g, ui, own, 2);
 	kp_t_eq(T, kp_t_ui_take_commands(ui, first, &size), 1, NULL);
 	kp_t_eq(T, first[0], 0x0b, "one of three out: a remove command");
 	kp_t_eq(T, (int64_t)size, 4, NULL);
-	kp_ui_game_event(ui, KP_EVENT_SELECTION_GONE, own[1], 0, 0, NULL);
-	pack(own, 1, f);
-	kp_ui_game_event(ui, KP_EVENT_SELECTION_SENT, f[0], f[1], f[2], NULL);
-	kp_t_eq(T, kp_t_ui_take_commands(ui, first, &size), 0, "the mirror lost the dead unit already");
+	kp_selection_gone(g, own[0]);
+	kp_t_ok(T, g->net_mirror[0] == own[1] && g->net_mirror[1] == 0, "the removed unit out of the mirror at once, the last in its place");
+	deselect_to(g, ui, &own[1], 1);
+	kp_t_eq(T, kp_t_ui_take_commands(ui, first, &size), 0, "the mirror lost the removed unit already");
+	memcpy(g->net_mirror, mirror, sizeof mirror);
 	c->checked = 1;
 }
 
-/* The game's deselections reach the network as the interface's selection commands (SendSelectionCommands 0x474130):
- * KP_EVENT_SELECTION_SENT carries the selection the call left, each event its own command; KP_EVENT_SELECTION_GONE
- * takes a dead unit out of the network's mirror (0x472100), with no command of its own. */
+/* The game's deselections reach the network as the selection commands SendSelectionCommands 0x474130 makes inside the
+ * step against the game's mirror of the network's selection, each deselection its own (KP_EVENT_SELECTION_COMMAND);
+ * a removed unit leaves the mirror at once (0x472100), with no command of its own. */
 static void game_deselections_send_selection_commands(KpT *T)
 {
 	static const int64_t FRAMES[1] = { 20 };
@@ -3755,8 +3770,8 @@ static void loaded_save_refreshes_the_console(KpT *T)
 	kp_t_eq(T, u->ui->hud.status_unit, own[0], "the loaded game's selection");
 	kp_t_ok(T, kp_load(g, row, row_size, og->name, og->identity, &err) == 0, "%s", err.msg);
 	kp_ui_hud_frame(u->ui);
-	kp_t_ok(T, u->ui->input.mirror[0] != 0, "the network's mirror holds the loaded row");
-	for (k = 0; k < 12; k++) kp_t_eq(T, u->ui->input.mirror[k], g->selections[g->local_player][k], "the mirror's slot %d", k + 1);
+	kp_t_ok(T, g->net_mirror[0] != 0, "the network's mirror holds the loaded row");
+	for (k = 0; k < 12; k++) kp_t_eq(T, g->net_mirror[k], g->selections[g->local_player][k], "the mirror's slot %d", k + 1);
 }
 
 /* A wider view centres a unit at its own centre (CenterScreenOnUnit 0x422b10 by tiles: 10, 6 of the original's

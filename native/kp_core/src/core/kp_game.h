@@ -482,12 +482,24 @@ typedef struct {
 #define KP_TURN_COMMANDS 1024
 
 /* Simulation -> presentation/audio/UI events (plan D15): a ring of records (kind, frame, sequence number, three numeric
- * arguments, a text slot), drained by the presentation (kp_event_take; the product's session, kp_session.c). A full
- * ring, or more texts waiting than their slots, fails: an event the consumer never sees would silently change what the
- * player hears or sees. A game without a presentation (the oracle runs, the replay tools) starts with the ring off
- * (KpStartInput.no_events): its events are not recorded at all. */
+ * arguments, a text slot), drained by the presentation (kp_event_take; the product's session, kp_session.c). Two
+ * kinds of events share it:
+ * - the presentation's own (kp_event_lossy: the sounds and the map's WAVs, the messages, the pings, the attack notices)
+ *   fill it only up to
+ *   KP_EVENTS - KP_EVENT_RESERVE records and KP_EVENT_TEXTS - KP_EVENT_TEXT_RESERVE texts; past that they are dropped
+ *   and counted (kp_event_dropped_news), as a presentation that keeps up plays and shows only the latest of so many
+ *   anyway (its 8 sound channels, its message lines): a crafted map, replay or chat cannot fail the game through them;
+ * - the rest (the game's control of its interface: the waits' portraits and pans, pauses, the result, saves and loads,
+ *   the cursor modes, the selection commands; and the traces) are never dropped: a full ring fails, as an event the
+ *   consumer never sees would change what the game does next. Their count follows the commands and the trigger
+ *   actions, not the units (no unit's removal makes one): a full ring is a consumer that does not drain, or a map's
+ *   triggers or a record's commands making more of them in a frame than the whole ring holds.
+ * A game without a presentation (the oracle runs, the replay tools) starts with the ring off (KpStartInput.no_events):
+ * its events are not recorded at all. */
 #define KP_EVENTS (4 * 5220)
-#define KP_EVENT_TEXTS 64
+#define KP_EVENT_RESERVE (KP_EVENTS / 4)
+#define KP_EVENT_TEXTS 128
+#define KP_EVENT_TEXT_RESERVE 64
 #define KP_EVENT_TEXT_SIZE 256 /* the original formats a message into a 256-byte buffer (0x4cb860 for 0x46ac90) */
 enum {
 	/* The sounds carry their call's arguments in a (the KP_SOUND_* fields below): the interface plays them as the
@@ -530,10 +542,11 @@ enum {
 	KP_EVENT_AI = 15,
 	KP_EVENT_NETWORK_TEXT = 16,    /* a = a rez\network.tbl string id shown as a game message (0x46a860): the cheat
 	                                * messages 0x41 "Cheat Enabled" and 0x42 "Cheat Disabled" (0x40d9d0) */
-	KP_EVENT_SELECTION_SENT = 17,  /* the game took a unit out of the local selection where the original also tells the
-	                                * network (RemoveUnitFromSelection 0x4a7b80: SendSelectionCommands 0x474130 is the
-	                                * interface's): the selection left, 11 bits a unit (kp_selection_sent_unit), units
-	                                * 0..3 in a, 4..7 in b, 8..11 in c */
+	/* A selection command SendSelectionCommands 0x474130 made inside a step, where the game took a unit out of the
+	 * local selection (RemoveUnitFromSelection 0x4a7b80, kp_selection_sent): the interface queues it for the network as
+	 * is. a = its size in bytes, the text slot its bytes (not text): 0x09, 0x0a or 0x0b, the count, the unit
+	 * references. The network selection's mirror it was made against is the game's (KpGame.net_mirror). */
+	KP_EVENT_SELECTION_COMMAND = 17,
 	/* PlaySoundAtUnit 0x446940 with a unit the local player hears (its own, or its sprite seen; else, with a talking
 	 * request regardless, the enable KP_SOUND_OFF): a = the sound's arguments with the talking request, b = the unit
 	 * (the talking request's too), c = its sprite's x & 0xffff | (y & 0xffff) << 16 (signed 16-bit each) | its type
@@ -546,9 +559,6 @@ enum {
 	 * voice without a position (enable bit 0 of 0x6d3148, minVolume 0) and the talking request for the unit
 	 * (camera 1, colour 0x10) whether it played or not */
 	KP_EVENT_UNIT_ATTACKED = 19,
-	/* RemoveFromSelections 0x49c8b0 took unit a out of every selection: the interface's network mirror too
-	 * (0x472100) */
-	KP_EVENT_SELECTION_GONE = 20,
 	/* RequestGameExit 0x444e00 from a command (ExecRestartGame 0x472e20: a = 5, a single player's restart) */
 	KP_EVENT_GAME_EXIT = 21,
 	/* ExecSaveGame 0x472f50 / ExecLoadGame 0x4729e0 (a single player's): a = the time stamp / the save's ID, the text
@@ -597,6 +607,7 @@ enum {
 };
 typedef struct {
 	int64_t first, count, sequence, text_next, texts_waiting;
+	int64_t dropped, dropped_told; /* the presentation's events a full ring dropped; the count kp_event_dropped_news told */
 	int off; /* the game records no events */
 	int trace; /* the game records the trigger and AI traces (KP_EVENT_TRIGGER, KP_EVENT_AI; KpStartInput.trace_triggers) */
 	int64_t kind[KP_EVENTS], frame[KP_EVENTS], seq[KP_EVENTS], a[KP_EVENTS], b[KP_EVENTS], c[KP_EVENTS];
@@ -735,6 +746,10 @@ struct KpGame {
 
 	/* The selections (kp_selection.c) */
 	int64_t local_selection[KP_SLOTS];
+	/* The network selection's mirror 0x67261c: the selection the network last got (kp_selection_commands). The
+	 * interface's, kept here so that a step's deselections and removals update it where the original's do, in their
+	 * order; not saved: a load sets it to the local player's row (restored). */
+	int64_t net_mirror[KP_SLOTS];
 	int64_t selections[KP_SELECTION_PLAYERS][KP_SLOTS];
 	int64_t groups[KP_SELECTION_PLAYERS][KP_GROUPS][KP_SLOTS];
 	int64_t recent_stamps[KP_SELECTION_PLAYERS][KP_RECENT];
@@ -743,7 +758,6 @@ struct KpGame {
 	 * OnSelectionChanged 0x4a7b60) and the refreshes the game asks of the console (RefreshStatusUi 0x4a7ed0). */
 	int64_t local_selection_serial, interface_refresh;
 	int64_t minimap_terrain; /* the terrain changes the minimap must show (MarkMinimapTerrainDirty 0x46e8c0) */
-	int64_t load_serial;     /* the saves loaded into the game (kp_load): the interface takes the game anew */
 
 	/* The requirements (kp_requirements.c): the lazy offset arrays of each domain */
 	int64_t req_offsets[KP_REQ_DOMAINS][KP_UNIT_TYPES];
@@ -1065,11 +1079,15 @@ void kp_order_prepend_at(KpGame *g, int64_t n, int64_t order, int64_t x, int64_t
 void kp_order_prepend_target(KpGame *g, int64_t n, int64_t order, int64_t target);
 /* Order node i, checked against the pool. */
 int64_t kp_order_node(KpGame *g, int64_t i);
-/* Appends an event (text may be NULL). */
+/* Appends an event (text may be NULL); a presentation's event past its share of the ring is dropped (KpEvents). */
 void kp_event(KpGame *g, int64_t kind, int64_t a, int64_t b, int64_t c, const char *text);
-/* KP_EVENT_SELECTION_SENT with the local selection, and its unit k (0..11; 0 = none) back from the event's fields. */
-void kp_event_selection_sent(KpGame *g);
-int64_t kp_selection_sent_unit(int64_t a, int64_t b, int64_t c, int k);
+/* An event whose text slot holds size bytes (not text), a = size (KP_EVENT_SELECTION_COMMAND). */
+void kp_event_bytes(KpGame *g, int64_t kind, const uint8_t *bytes, size_t size);
+/* Whether a kind is the presentation's own, which a full ring drops (KpEvents). */
+int kp_event_lossy(int64_t kind);
+/* The presentation's events a full ring dropped since the game's start, when the count reached twice the one last told
+ * (1, 2, 4...); else 0: a log's line now and then, not one a frame. */
+int64_t kp_event_dropped_news(KpGame *g);
 /* Takes the oldest event into *out; 0 when the ring is empty. out->text (NULL for none) stays valid until the next
  * kp_event. */
 typedef struct {
@@ -1562,6 +1580,22 @@ void kp_mark_target(KpGame *g, int64_t x, int64_t y, int64_t unit);
 int kp_multi_selectable(KpGame *g, int64_t n);
 void kp_command_select(KpGame *g, int64_t p, const int64_t *refs, int count);
 int kp_selected_units(KpGame *g, int64_t p, int64_t *out);
+/* SendSelectionCommands 0x474130: a new local selection against the network selection's mirror (KpGame.net_mirror),
+ * as one select command or a remove and an add (the units the local vision does not see are not added); the mirror
+ * the new selection after. The commands into out (0 to 2), their count. */
+#define KP_SELECT_COMMAND_BYTES (2 + 2 * KP_SLOTS)
+typedef struct {
+	uint8_t bytes[KP_SELECT_COMMAND_BYTES];
+	size_t size;
+} KpSelectCommand;
+int kp_selection_commands(KpGame *g, const int64_t *units, int n, KpSelectCommand out[2]);
+/* SendControlGroupCommand 0x473df0's select: the mirror the group's units. */
+void kp_selection_mirror_set(KpGame *g, const int64_t *units, int n);
+/* The game took a unit out of the local selection (RemoveUnitFromSelection 0x4a7b80): the local selection's commands
+ * made at once, as KP_EVENT_SELECTION_COMMAND events. */
+void kp_selection_sent(KpGame *g);
+/* 0x472100 from RemoveFromSelections 0x49c8b0: unit n out of the mirror, the mirror's last unit in its place. */
+void kp_selection_gone(KpGame *g, int64_t n);
 
 /* kp_formation.c */
 void kp_group_formation(KpGame *g, int64_t x, int64_t y, int adjust, KpFormation *f);

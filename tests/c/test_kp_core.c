@@ -271,6 +271,72 @@ static void native_events(KpT *T)
 	kp_t_eq(T, all, 0, "the ring off");
 }
 
+/* A control event past a full ring fails the game (under its failure handler): 1 when it did */
+static int control_fails(KpGame *g)
+{
+	KpTry t;
+	kp_images_begin(g->w, &t);
+	if (setjmp(t.buf)) {
+		kp_images_end(g->w, &t);
+		return 1;
+	}
+	kp_event(g, KP_EVENT_CAMERA, 0, 0, KP_CAMERA_SET, NULL);
+	kp_images_end(g->w, &t);
+	return 0;
+}
+
+/* The ring's two kinds of events (KpEvents): the presentation's own fill it up to their share and are dropped and
+ * counted past it, the game's control ones take the reserve and are never dropped (a full ring fails); the texts the
+ * same; a unit's removal makes no event (the network selection's mirror is the game's). */
+static void presentation_events_drop_past_their_share(KpT *T)
+{
+	KpOracleOpts o;
+	KpGoldenRun *gr;
+	KpGame *g;
+	KpEvents *ev;
+	KpEvent e;
+	int64_t k, taken = 0, last_kind = 0, n;
+	const char *last_text = NULL;
+	if (!kp_t_has(T, DATA)) return;
+	kp_oracle_opts(&o);
+	o.host.events = 1;
+	gr = kp_t_golden_run(T, scenario(T, "rescue_fog"), &o, 0);
+	kp_runner_to(&gr->run, 10);
+	g = gr->game.g;
+	ev = &g->events;
+	while (kp_event_take(g, &e)) {
+	}
+	for (n = 1; n <= KP_UNITS; n++) {
+		if (g->u.hp[n] > 0) kp_remove_from_selections(g, n);
+	}
+	kp_t_eq(T, ev->count, 0, "the units' removals made no event");
+	for (k = 0; k < KP_EVENTS; k++) kp_event(g, KP_EVENT_SOUND, k, 0, 0, NULL);
+	kp_t_eq(T, ev->count, KP_EVENTS - KP_EVENT_RESERVE, "the sounds up to their share");
+	kp_t_eq(T, ev->dropped, KP_EVENT_RESERVE, "the rest dropped and counted");
+	kp_t_eq(T, kp_event_dropped_news(g), KP_EVENT_RESERVE, "the drops told");
+	kp_t_eq(T, kp_event_dropped_news(g), 0, "and not again before they double");
+	kp_event(g, KP_EVENT_GAME_RESULT, 3, 0, 0, NULL);
+	kp_t_eq(T, ev->count, KP_EVENTS - KP_EVENT_RESERVE + 1, "a control event takes the reserve");
+	while (kp_event_take(g, &e)) {
+		taken++;
+		last_kind = e.kind;
+	}
+	kp_t_eq(T, taken, KP_EVENTS - KP_EVENT_RESERVE + 1, NULL);
+	kp_t_eq(T, last_kind, KP_EVENT_GAME_RESULT, "the result after the sounds");
+	for (k = 0; k < KP_EVENT_TEXTS; k++) kp_event(g, KP_EVENT_CHAT, 0, 0, 0, "flood");
+	kp_t_eq(T, ev->texts_waiting, KP_EVENT_TEXTS - KP_EVENT_TEXT_RESERVE, "the chat's texts up to their share");
+	kp_event(g, KP_EVENT_SAVE_GAME, 7, 0, 0, "kept");
+	kp_t_eq(T, ev->texts_waiting, KP_EVENT_TEXTS - KP_EVENT_TEXT_RESERVE + 1, "a save's name takes the reserve");
+	while (kp_event_take(g, &e)) last_text = e.text;
+	kp_t_ok(T, last_text != NULL && strcmp(last_text, "kept") == 0, "the save's name after the chat");
+	kp_t_eq(T, ev->dropped, KP_EVENT_RESERVE + KP_EVENT_TEXT_RESERVE, "the chat past its share dropped and counted");
+	kp_t_eq(T, kp_event_dropped_news(g), 0, "not told again before twice the count told");
+	for (k = 0; k < KP_EVENTS; k++) kp_event(g, KP_EVENT_CAMERA, 0, 0, KP_CAMERA_SET, NULL);
+	kp_t_eq(T, ev->count, KP_EVENTS, "control events fill the whole ring");
+	kp_t_ok(T, control_fails(g), "and one more fails the game: %s", g->w->error);
+	kp_t_ok(T, strstr(g->w->error, "ring full") != NULL, "%s", g->w->error);
+}
+
 /* A sound event's a as its fields. */
 static void sound_args(int64_t a, int64_t *out)
 {
@@ -871,6 +937,7 @@ static const KpTest TESTS[] = {
 	{ "container_errors", container_errors, 0 },
 	{ "missions_load", missions_load, 0 },
 	{ "native_events", native_events, 0 },
+	{ "presentation_events_drop_past_their_share", presentation_events_drop_past_their_share, 0 },
 	{ "unit_sounds", unit_sounds, 0 },
 	{ "core_failures_leave_the_game_usable", core_failures_leave_the_game_usable, 0 },
 	{ "creep_tiles_count_the_map", creep_tiles_count_the_map, 0 },

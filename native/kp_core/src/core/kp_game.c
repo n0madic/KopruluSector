@@ -343,13 +343,43 @@ int64_t kp_dat_requirement(KpGame *g, const char *domain, int64_t k)
 	kp_game_fail(g, "game: no requirement domain %s", domain);
 }
 
-void kp_event(KpGame *g, int64_t kind, int64_t a, int64_t b, int64_t c, const char *text)
+int kp_event_lossy(int64_t kind)
+{
+	switch (kind) {
+	case KP_EVENT_SOUND:
+	case KP_EVENT_ERROR:
+	case KP_EVENT_UNIT_UNPLACED:
+	case KP_EVENT_SOUND_SCREEN:
+	case KP_EVENT_TRIGGER_TEXT:
+	case KP_EVENT_TRIGGER_WAV: /* no wait: a transmission's is the portrait's end */
+	case KP_EVENT_MINIMAP_PING:
+	case KP_EVENT_NETWORK_TEXT:
+	case KP_EVENT_SOUND_UNIT:
+	case KP_EVENT_UNIT_ATTACKED:
+	case KP_EVENT_PLAYER_MESSAGE:
+	case KP_EVENT_CHAT:
+	case KP_EVENT_FORCE_MESSAGE:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+/* An event with its payload (a text with its NUL, or bytes) in a text slot, or none */
+static void append(KpGame *g, int64_t kind, int64_t a, int64_t b, int64_t c, const void *payload, size_t size)
 {
 	KpEvents *e = &g->events;
 	int64_t k;
 	if (e->off) return;
+	if (kp_event_lossy(kind)
+		&& (e->count >= KP_EVENTS - KP_EVENT_RESERVE
+			|| (payload && e->texts_waiting >= KP_EVENT_TEXTS - KP_EVENT_TEXT_RESERVE))) {
+		e->dropped++;
+		return;
+	}
 	if (e->count >= KP_EVENTS) kp_game_fail(g, "events: ring full; drain more often or raise the capacity");
-	if (text && e->texts_waiting >= KP_EVENT_TEXTS) kp_game_fail(g, "events: %d texts waiting; drain more often", KP_EVENT_TEXTS);
+	if (payload && e->texts_waiting >= KP_EVENT_TEXTS) kp_game_fail(g, "events: %d texts waiting; drain more often", KP_EVENT_TEXTS);
+	if (size > KP_EVENT_TEXT_SIZE) kp_game_fail(g, "events: a payload of %lu bytes", (unsigned long)size);
 	k = (e->first + e->count) % KP_EVENTS;
 	e->sequence++;
 	e->kind[k] = kind;
@@ -359,14 +389,38 @@ void kp_event(KpGame *g, int64_t kind, int64_t a, int64_t b, int64_t c, const ch
 	e->b[k] = b;
 	e->c[k] = c;
 	e->text[k] = -1;
-	if (text) {
+	if (payload) {
 		int32_t slot = (int32_t)(e->text_next % KP_EVENT_TEXTS);
 		e->text_next++;
-		snprintf(e->texts[slot], KP_EVENT_TEXT_SIZE, "%s", text);
+		memcpy(e->texts[slot], payload, size);
 		e->text[k] = slot;
 		e->texts_waiting++;
 	}
 	e->count++;
+}
+
+void kp_event(KpGame *g, int64_t kind, int64_t a, int64_t b, int64_t c, const char *text)
+{
+	char line[KP_EVENT_TEXT_SIZE];
+	if (!text) {
+		append(g, kind, a, b, c, NULL, 0);
+		return;
+	}
+	snprintf(line, sizeof line, "%s", text);
+	append(g, kind, a, b, c, line, strlen(line) + 1);
+}
+
+void kp_event_bytes(KpGame *g, int64_t kind, const uint8_t *bytes, size_t size)
+{
+	append(g, kind, (int64_t)size, 0, 0, bytes, size);
+}
+
+int64_t kp_event_dropped_news(KpGame *g)
+{
+	KpEvents *e = &g->events;
+	if (e->dropped == 0 || e->dropped < 2 * e->dropped_told) return 0;
+	e->dropped_told = e->dropped;
+	return e->dropped;
 }
 
 int kp_event_take(KpGame *g, KpEvent *out)
@@ -388,25 +442,6 @@ int kp_event_take(KpGame *g, KpEvent *out)
 		e->texts_waiting--;
 	}
 	return 1;
-}
-
-#define SENT_BITS 11
-#define SENT_PER_FIELD 4 /* 44 bits a field: the 12 slots in an event's three arguments */
-
-void kp_event_selection_sent(KpGame *g)
-{
-	int64_t f[3] = { 0, 0, 0 };
-	int k;
-	for (k = 0; k < KP_SLOTS && g->local_selection[k] != 0; k++) {
-		f[k / SENT_PER_FIELD] |= g->local_selection[k] << (SENT_BITS * (k % SENT_PER_FIELD));
-	}
-	kp_event(g, KP_EVENT_SELECTION_SENT, f[0], f[1], f[2], NULL);
-}
-
-int64_t kp_selection_sent_unit(int64_t a, int64_t b, int64_t c, int k)
-{
-	int64_t f = k < SENT_PER_FIELD ? a : k < 2 * SENT_PER_FIELD ? b : c;
-	return (f >> (SENT_BITS * (k % SENT_PER_FIELD))) & ((1 << SENT_BITS) - 1);
 }
 
 int kp_event_peek(KpGame *g, int64_t index, KpEvent *out)
