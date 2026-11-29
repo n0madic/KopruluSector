@@ -73,24 +73,25 @@ int kp_dev_init(KpApp *a)
 
 int kp_dev_screenshot(KpApp *a, const char *path)
 {
-	uint8_t *rgba = (uint8_t *)malloc((size_t)a->flow.win_w * (size_t)a->flow.win_h * 4);
+	uint8_t *rgba = (uint8_t *)malloc((size_t)a->flow.screen.win_w * (size_t)a->flow.screen.win_h * 4);
 	SDL_Surface *s;
 	int32_t r;
 	int rc = -1;
 	if (!rgba) return -1;
-	if (kp_gfx_read_window(a->gfx, a->flow.win_x, a->flow.win_y, a->flow.win_w, a->flow.win_h, rgba) != 0) {
+	if (kp_gfx_read_window(a->gfx, a->flow.screen.win_x, a->flow.screen.win_y, a->flow.screen.win_w,
+		a->flow.screen.win_h, rgba) != 0) {
 		free(rgba);
 		kp_dev_line("screenshot %s: readback failed", path);
 		return -1;
 	}
-	s = SDL_CreateSurface(a->flow.win_w, a->flow.win_h, SDL_PIXELFORMAT_RGBA32);
+	s = SDL_CreateSurface(a->flow.screen.win_w, a->flow.screen.win_h, SDL_PIXELFORMAT_RGBA32);
 	if (s) {
-		for (r = 0; r < a->flow.win_h; r++) { /* GL rows are bottom-up */
-			memcpy((uint8_t *)s->pixels + (size_t)r * (size_t)s->pitch, rgba + (size_t)(a->flow.win_h - 1 - r) * (size_t)a->flow.win_w * 4,
-				(size_t)a->flow.win_w * 4);
+		for (r = 0; r < a->flow.screen.win_h; r++) { /* GL rows are bottom-up */
+			memcpy((uint8_t *)s->pixels + (size_t)r * (size_t)s->pitch, rgba + (size_t)(a->flow.screen.win_h - 1 - r) * (size_t)a->flow.screen.win_w * 4,
+				(size_t)a->flow.screen.win_w * 4);
 		}
 		if (SDL_SavePNG(s, path)) {
-			kp_dev_line("screenshot %s: %dx%d", path, (int)a->flow.win_w, (int)a->flow.win_h);
+			kp_dev_line("screenshot %s: %dx%d", path, (int)a->flow.screen.win_w, (int)a->flow.screen.win_h);
 			rc = 0;
 		} else {
 			kp_dev_line("screenshot %s: %s", path, SDL_GetError());
@@ -104,7 +105,7 @@ int kp_dev_screenshot(KpApp *a, const char *path)
 /* The index target top-down (w x h) of the last frame, or NULL. */
 static uint8_t *index_rows(KpApp *a)
 {
-	int32_t w = a->flow.world_w, h = a->flow.world_h, r;
+	int32_t w = a->flow.screen.world_w, h = a->flow.screen.world_h, r;
 	uint8_t *up = (uint8_t *)malloc((size_t)w * (size_t)h), *down = (uint8_t *)malloc((size_t)w * (size_t)h);
 	if (!up || !down || kp_gfx_read_index(a->gfx, 0, 0, w, h, up) != 0) {
 		free(up);
@@ -129,34 +130,37 @@ static int32_t texel_pixel(const KpApp *a, int32_t t, int32_t src, int32_t out, 
 		t = src - 1 - t;
 	}
 	if (o < 0 || o >= in) return PIXEL_PAST;
-	if (a->flow.mode != KP_SCALE_INTEGER && !kp_gfx_sharp_exact(o, out, t, src, a->flow.scale)) return PIXEL_BLENDED;
+	if (a->flow.screen.mode != KP_SCALE_INTEGER && !kp_gfx_sharp_exact(o, out, t, src, a->flow.screen.scale)) {
+		return PIXEL_BLENDED;
+	}
 	return o;
 }
 
 int kp_dev_check_palette(KpApp *a, const uint8_t *rows, int64_t *checked_out, int64_t *bad_out)
 {
-	int32_t w = a->flow.world_w, h = a->flow.world_h, x, y;
-	int32_t img_w = a->flow.win_w, img_h = a->flow.win_h;
+	int32_t w = a->flow.screen.world_w, h = a->flow.screen.world_h, x, y;
+	int32_t img_w = a->flow.screen.win_w, img_h = a->flow.screen.win_h;
 	const uint8_t *palette = kp_gfx_palette_rgba(a->gfx);
-	uint8_t *rgba = (uint8_t *)malloc((size_t)a->flow.win_w * (size_t)a->flow.win_h * 4), *own = NULL;
+	uint8_t *rgba = (uint8_t *)malloc((size_t)a->flow.screen.win_w * (size_t)a->flow.screen.win_h * 4), *own = NULL;
 	int32_t *cols = (int32_t *)malloc((size_t)w * sizeof *cols);
 	int64_t bad = 0, checked = 0, blended = 0;
-	if (a->flow.mode == KP_SCALE_INTEGER) { /* the integer scale's viewport sits at the bottom-left */
-		img_w = (int32_t)(w * a->flow.scale + 0.5);
-		img_h = (int32_t)(h * a->flow.scale + 0.5);
+	if (a->flow.screen.mode == KP_SCALE_INTEGER) { /* the integer scale's viewport sits at the bottom-left */
+		img_w = (int32_t)(w * a->flow.screen.scale + 0.5);
+		img_h = (int32_t)(h * a->flow.screen.scale + 0.5);
 	}
 	if (!rows) rows = own = index_rows(a);
 	if (!rgba || !cols || !rows
-		|| kp_gfx_read_window(a->gfx, a->flow.win_x, a->flow.win_y, a->flow.win_w, a->flow.win_h, rgba) != 0) {
+		|| kp_gfx_read_window(a->gfx, a->flow.screen.win_x, a->flow.screen.win_y, a->flow.screen.win_w,
+			a->flow.screen.win_h, rgba) != 0) {
 		kp_dev_line("palette check: readback failed");
 		free(rgba);
 		free(cols);
 		free(own);
 		return -1;
 	}
-	for (x = 0; x < w; x++) cols[x] = texel_pixel(a, x, w, img_w, a->flow.win_w, 0);
+	for (x = 0; x < w; x++) cols[x] = texel_pixel(a, x, w, img_w, a->flow.screen.win_w, 0);
 	for (y = 0; y < h; y++) {
-		int32_t row = texel_pixel(a, y, h, img_h, a->flow.win_h, 1);
+		int32_t row = texel_pixel(a, y, h, img_h, a->flow.screen.win_h, 1);
 		if (row == PIXEL_PAST) continue;
 		for (x = 0; x < w; x++) {
 			int32_t ox = cols[x];
@@ -168,7 +172,7 @@ int kp_dev_check_palette(KpApp *a, const uint8_t *rows, int64_t *checked_out, in
 				continue;
 			}
 			checked++;
-			got = rgba + ((size_t)row * (size_t)a->flow.win_w + (size_t)ox) * 4;
+			got = rgba + ((size_t)row * (size_t)a->flow.screen.win_w + (size_t)ox) * 4;
 			want = palette + (size_t)rows[(size_t)y * (size_t)w + (size_t)x] * 4;
 			if (got[0] != want[0] || got[1] != want[1] || got[2] != want[2]) {
 				if (bad < 3) {
@@ -181,7 +185,7 @@ int kp_dev_check_palette(KpApp *a, const uint8_t *rows, int64_t *checked_out, in
 	}
 	if (blended > 0) {
 		kp_dev_line("palette check: %lld texels the sharp scaling (%.3f) shows blended only, not compared",
-			(long long)blended, a->flow.scale);
+			(long long)blended, a->flow.screen.scale);
 	}
 	kp_dev_line("palette check: %lld pixels, %lld mismatches", (long long)checked, (long long)bad);
 	free(rgba);
@@ -215,11 +219,11 @@ static int covered(KpApp *a, int32_t x0, int32_t y0, int32_t w, int32_t h)
 		&& y0 < a->mouse_ly + a->cursor.dy + a->cursor.h && y0 + h > a->mouse_ly + a->cursor.dy) {
 		return 1;
 	}
-	if (!a->flow.hud_on) return 0;
+	if (!a->flow.view.hud_on) return 0;
 	for (y = y0; y < y0 + h; y++) {
 		for (x = x0; x < x0 + w; x++) {
 			uint8_t index, alpha;
-			kp_canvas_pixel(a->flow.hud.canvas, x, y, &index, &alpha);
+			kp_canvas_pixel(a->flow.view.hud.canvas, x, y, &index, &alpha);
 			if (alpha > 0) return 1;
 		}
 	}
@@ -230,11 +234,11 @@ int kp_dev_check_terrain(KpApp *a, const char *label, int64_t *checked_out, int6
 {
 	Dev *d = (Dev *)a->dev;
 	const KpAppWorld *w = &a->world;
-	int32_t vw = a->flow.world_w, vh = a->flow.world_h, cx, cy, tile = KP_WORLD_TILE;
+	int32_t vw = a->flow.screen.world_w, vh = a->flow.screen.world_h, cx, cy, tile = KP_WORLD_TILE;
 	int64_t checked = 0, bad = 0, edged = 0;
 	uint8_t *rows = index_rows(a), block[32 * 32];
 	if (!rows) {
-		kp_dev_line("check %s %s: readback failed", a->data.missions[a->flow.current].name, label);
+		kp_dev_line("check %s %s: readback failed", a->data.missions[a->flow.game.current].name, label);
 		return -1;
 	}
 	if (d->mcrc_tileset != (int)(w->mission->tileset & 7) || !d->mcrc) {
@@ -244,15 +248,17 @@ int kp_dev_check_terrain(KpApp *a, const char *label, int64_t *checked_out, int6
 		d->mcrc = kp_app_read(a, path, &d->mcrc_size);
 		d->mcrc_tileset = (int)(w->mission->tileset & 7);
 	}
-	for (cy = (int32_t)((a->flow.cam_y + tile - 1) / tile); cy < (int32_t)((a->flow.cam_y + vh) / tile); cy++) {
-		for (cx = (int32_t)((a->flow.cam_x + tile - 1) / tile); cx < (int32_t)((a->flow.cam_x + vw) / tile); cx++) {
+	for (cy = (int32_t)((a->flow.view.cam_y + tile - 1) / tile); cy < (int32_t)((a->flow.view.cam_y + vh) / tile);
+		cy++) {
+		for (cx = (int32_t)((a->flow.view.cam_x + tile - 1) / tile); cx < (int32_t)((a->flow.view.cam_x + vw) / tile);
+			cx++) {
 			const uint16_t *cell;
 			uint32_t mega;
 			int32_t y;
 			if (cx >= (int32_t)w->mission->width || cy >= (int32_t)w->mission->height) continue;
-			if (covered(a, cx * tile - (int32_t)a->flow.cam_x, cy * tile - (int32_t)a->flow.cam_y, tile, tile)) continue;
+			if (covered(a, cx * tile - (int32_t)a->flow.view.cam_x, cy * tile - (int32_t)a->flow.view.cam_y, tile, tile)) continue;
 			for (y = 0; y < tile; y++) {
-				memcpy(block + y * tile, rows + (size_t)(cy * tile + y - a->flow.cam_y) * (size_t)vw + (size_t)(cx * tile - a->flow.cam_x),
+				memcpy(block + y * tile, rows + (size_t)(cy * tile + y - a->flow.view.cam_y) * (size_t)vw + (size_t)(cx * tile - a->flow.view.cam_x),
 					(size_t)tile);
 			}
 			cell = w->cells + 2 * (size_t)(cy * (int32_t)w->mission->width + cx);
@@ -269,7 +275,7 @@ int kp_dev_check_terrain(KpApp *a, const char *label, int64_t *checked_out, int6
 	}
 	free(rows);
 	kp_dev_line("check %s %s: view %dx%d at %d,%d, %lld megatiles (%lld under creep's edges), %lld mismatches",
-		a->data.missions[a->flow.current].name, label, (int)vw, (int)vh, (int)a->flow.cam_x, (int)a->flow.cam_y, (long long)checked,
+		a->data.missions[a->flow.game.current].name, label, (int)vw, (int)vh, (int)a->flow.view.cam_x, (int)a->flow.view.cam_y, (long long)checked,
 		(long long)edged, (long long)bad);
 	if (checked_out) *checked_out = checked;
 	if (bad_out) *bad_out = bad;
@@ -292,7 +298,7 @@ static void check_compose(KpApp *a, Dev *d, const char *label)
 	KpAppWorld *w = &a->world;
 	const KpImagesPresenter *p = &w->presenter;
 	const KpGrpMeta *grp = p->grp;
-	int32_t vw = a->flow.world_w, vh = a->flow.world_h, k, count = 0;
+	int32_t vw = a->flow.screen.world_w, vh = a->flow.screen.world_h, k, count = 0;
 	uint8_t *rows = index_rows(a);
 	char name[128], windows[2048];
 	size_t n = 0;
@@ -300,25 +306,25 @@ static void check_compose(KpApp *a, Dev *d, const char *label)
 		kp_dev_line("compose: readback failed");
 		return;
 	}
-	snprintf(name, sizeof name, "%s%s", a->data.missions[a->flow.current].name, label);
+	snprintf(name, sizeof name, "%s%s", a->data.missions[a->flow.game.current].name, label);
 	for (k = 0; k < p->collected_count; k++) {
 		const KpDrawn *i = &p->collected[k];
-		int32_t x = i->left - (int32_t)a->flow.cam_x, y = i->top - (int32_t)a->flow.cam_y;
+		int32_t x = i->left - (int32_t)a->flow.view.cam_x, y = i->top - (int32_t)a->flow.view.cam_y;
 		if (x < vw && y < vh && x + i->w > 0 && y + i->h > 0) count++;
 	}
-	kp_dev_line("compose %s %d %d %d %d %d %u %d", name, (int)(w->mission->tileset & 7), (int)a->flow.cam_x, (int)a->flow.cam_y,
+	kp_dev_line("compose %s %d %d %d %d %d %u %d", name, (int)(w->mission->tileset & 7), (int)a->flow.view.cam_x, (int)a->flow.view.cam_y,
 		(int)vw, (int)vh, (unsigned)kp_crc32(rows, (size_t)vw * (size_t)vh), (int)count);
 	free(rows);
 	{ /* the map cells meeting the view as the game shows them, a row a line: each one's megatile word and creep border
 		 * byte (kp_creep.c) */
-		const KpTerrain *t = &a->flow.session->g->terrain;
+		const KpTerrain *t = &a->flow.game.session->g->terrain;
 		int32_t mw = (int32_t)w->mission->width, mh = (int32_t)w->mission->height, tile = KP_WORLD_TILE, cx, cy;
-		int32_t cx0 = (int32_t)a->flow.cam_x / tile, cx1 = ((int32_t)a->flow.cam_x + vw + tile - 1) / tile;
-		int32_t cy1 = ((int32_t)a->flow.cam_y + vh + tile - 1) / tile;
+		int32_t cx0 = (int32_t)a->flow.view.cam_x / tile, cx1 = ((int32_t)a->flow.view.cam_x + vw + tile - 1) / tile;
+		int32_t cy1 = ((int32_t)a->flow.view.cam_y + vh + tile - 1) / tile;
 		char cells[6 * 256 + 1];
 		if (cx1 > mw) cx1 = mw;
 		if (cy1 > mh) cy1 = mh;
-		for (cy = (int32_t)a->flow.cam_y / tile; cy < cy1; cy++) {
+		for (cy = (int32_t)a->flow.view.cam_y / tile; cy < cy1; cy++) {
 			size_t o = 0;
 			for (cx = cx0; cx < cx1 && cx - cx0 < 256; cx++) {
 				o += (size_t)snprintf(cells + o, sizeof cells - o, "%04x%02x", (unsigned)(t->megatiles[cy * mw + cx] & 0xffff),
@@ -336,7 +342,7 @@ static void check_compose(KpApp *a, Dev *d, const char *label)
 		windows);
 	for (k = 0; k < p->collected_count; k++) {
 		const KpDrawn *i = &p->collected[k];
-		int32_t x = i->left - (int32_t)a->flow.cam_x, y = i->top - (int32_t)a->flow.cam_y;
+		int32_t x = i->left - (int32_t)a->flow.view.cam_x, y = i->top - (int32_t)a->flow.view.cam_y;
 		char path[128];
 		if (!(x < vw && y < vh && x + i->w > 0 && y + i->h > 0)) continue;
 		if (i->virtual_ || i->grp < 1) {
@@ -396,9 +402,9 @@ static void autotest_start(KpApp *a, Dev *d)
 		d->mission++;
 		return;
 	}
-	kp_session_pause(a->flow.session);
+	kp_session_pause(a->flow.game.session);
 	kp_gfx_world(a->gfx, 0); /* the terrain alone */
-	a->flow.cam_x = a->flow.cam_y = 0;
+	a->flow.view.cam_x = a->flow.view.cam_y = 0;
 	d->step = AT_TERRAIN_TL;
 	d->wait = SETTLE_FRAMES;
 }
@@ -413,17 +419,17 @@ static void autotest_frame(KpApp *a, Dev *d)
 	if (--d->wait > 0) return;
 	switch (d->step) {
 	case AT_TERRAIN_TL:
-		d->start_x = a->flow.cam_x;
-		d->start_y = a->flow.cam_y;
+		d->start_x = a->flow.view.cam_x;
+		d->start_y = a->flow.view.cam_y;
 		check_terrain(a, d, "top-left");
-		a->flow.cam_x = a->flow.cam_y = INT32_MAX;
+		a->flow.view.cam_x = a->flow.view.cam_y = INT32_MAX;
 		kp_flow_clamp_camera(&a->flow);
 		d->step = AT_TERRAIN_BR;
 		break;
 	case AT_TERRAIN_BR:
 		check_terrain(a, d, "bottom-right");
-		a->flow.cam_x = d->start_x;
-		a->flow.cam_y = d->start_y;
+		a->flow.view.cam_x = d->start_x;
+		a->flow.view.cam_y = d->start_y;
 		kp_gfx_world(a->gfx, 1);
 		sync_now(a);
 		d->step = AT_COMPOSE;
@@ -431,8 +437,8 @@ static void autotest_frame(KpApp *a, Dev *d)
 	case AT_COMPOSE: {
 		int k;
 		check_compose(a, d, "");
-		for (k = 0; k < AUTOTEST_TICKS; k++) kp_session_step(a->flow.session, NULL);
-		kp_images_refresh_bounds(a->flow.session->g->w);
+		for (k = 0; k < AUTOTEST_TICKS; k++) kp_session_step(a->flow.game.session, NULL);
+		kp_images_refresh_bounds(a->flow.game.session->g->w);
 		sync_now(a);
 		d->step = AT_COMPOSE_TICKS;
 		break;
@@ -455,9 +461,9 @@ int kp_dev_fog_plain(KpApp *a)
 	free(d->fog_plain);
 	free(d->fog_covered);
 	d->fog_plain = index_rows(a);
-	d->fog_covered = (uint8_t *)calloc((size_t)a->flow.world_w * (size_t)a->flow.world_h, 1);
-	d->fog_w = a->flow.world_w;
-	d->fog_h = a->flow.world_h;
+	d->fog_covered = (uint8_t *)calloc((size_t)a->flow.screen.world_w * (size_t)a->flow.screen.world_h, 1);
+	d->fog_w = a->flow.screen.world_w;
+	d->fog_h = a->flow.screen.world_h;
 	if (!d->fog_plain || !d->fog_covered) { /* neither kept: a later fog check finds no plain view */
 		free(d->fog_plain);
 		free(d->fog_covered);
@@ -465,12 +471,12 @@ int kp_dev_fog_plain(KpApp *a)
 		kp_dev_line("fog check: readback failed");
 		return -1;
 	}
-	if (a->flow.hud_on) { /* the canvas then: a text line may go before the next readback */
+	if (a->flow.view.hud_on) { /* the canvas then: a text line may go before the next readback */
 		int32_t x, y;
-		for (y = 0; y < a->flow.world_h; y++) {
-			for (x = 0; x < a->flow.world_w; x++) {
+		for (y = 0; y < a->flow.screen.world_h; y++) {
+			for (x = 0; x < a->flow.screen.world_w; x++) {
 				uint8_t index;
-				kp_canvas_pixel(a->flow.hud.canvas, x, y, &index, &d->fog_covered[(size_t)y * (size_t)a->flow.world_w + (size_t)x]);
+				kp_canvas_pixel(a->flow.view.hud.canvas, x, y, &index, &d->fog_covered[(size_t)y * (size_t)a->flow.screen.world_w + (size_t)x]);
 			}
 		}
 	}
@@ -478,8 +484,8 @@ int kp_dev_fog_plain(KpApp *a)
 		int32_t x, y;
 		for (y = a->mouse_ly + a->cursor.dy; y < a->mouse_ly + a->cursor.dy + a->cursor.h; y++) {
 			for (x = a->mouse_lx + a->cursor.dx; x < a->mouse_lx + a->cursor.dx + a->cursor.w; x++) {
-				if (x >= 0 && y >= 0 && x < a->flow.world_w && y < a->flow.world_h) {
-					d->fog_covered[(size_t)y * (size_t)a->flow.world_w + (size_t)x] = 1;
+				if (x >= 0 && y >= 0 && x < a->flow.screen.world_w && y < a->flow.screen.world_h) {
+					d->fog_covered[(size_t)y * (size_t)a->flow.screen.world_w + (size_t)x] = 1;
 				}
 			}
 		}
@@ -490,7 +496,7 @@ int kp_dev_fog_plain(KpApp *a)
 int kp_dev_check_fog(KpApp *a, int64_t *compared_out, int64_t *bad_out)
 {
 	Dev *d = (Dev *)a->dev;
-	int32_t w = a->flow.world_w, h = a->flow.world_h, x, y;
+	int32_t w = a->flow.screen.world_w, h = a->flow.screen.world_h, x, y;
 	uint8_t *got, *want;
 	int64_t compared = 0, darkened = 0, bad = 0;
 	int rc = -1;
@@ -509,14 +515,14 @@ int kp_dev_check_fog(KpApp *a, int64_t *compared_out, int64_t *bad_out)
 		kp_dev_line("fog check: readback failed");
 	} else {
 		memcpy(want, d->fog_plain, (size_t)w * (size_t)h);
-		kp_fog_view_shade(&a->world.fog.view, a->flow.cam_x, a->flow.cam_y, a->data.palettes.tilesets[a->world.mission->tileset & 7].dark,
+		kp_fog_view_shade(&a->world.fog.view, a->flow.view.cam_x, a->flow.view.cam_y, a->data.palettes.tilesets[a->world.mission->tileset & 7].dark,
 			want, w, h, w);
 		for (y = 0; y < h; y++) {
 			for (x = 0; x < w; x++) {
 				size_t i = (size_t)y * (size_t)w + (size_t)x;
 				uint8_t index, alpha = 0;
 				/* the interface's canvas covers the world where it is opaque: the fog lies under it */
-				if (a->flow.hud_on) kp_canvas_pixel(a->flow.hud.canvas, x, y, &index, &alpha);
+				if (a->flow.view.hud_on) kp_canvas_pixel(a->flow.view.hud.canvas, x, y, &index, &alpha);
 				if (alpha > 0 || (d->fog_covered && d->fog_covered[i])) continue;
 				/* the cursor lies over the fog too */
 				if (a->cursor.shown && x >= a->mouse_lx + a->cursor.dx && x < a->mouse_lx + a->cursor.dx + a->cursor.w
@@ -582,8 +588,9 @@ void kp_dev_timing(KpApp *a, double flow_ms, double draw_ms)
 		kp_gfx_finish(a->gfx); /* the last frames' GPU work done before the program ends */
 		kp_dev_line("frame bench %s: %d frames %dx%d (logical %dx%d), vsync %s; frame %s; game and presentation %s; "
 			"drawing (CPU) %s; images %d, windows %d, layers %d; %s, presents not shown %d",
-			a->data.missions[a->flow.current].name, d->frames, (int)a->flow.win_w, (int)a->flow.win_h,
-			(int)a->flow.world_w, (int)a->flow.world_h, a->flags.vsync ? "on" : "off", f, g, h,
+			a->data.missions[a->flow.game.current].name, d->frames, (int)a->flow.screen.win_w,
+			(int)a->flow.screen.win_h, (int)a->flow.screen.world_w, (int)a->flow.screen.world_h,
+			a->flags.vsync ? "on" : "off", f, g, h,
 			(int)a->world.presenter.drawn, (int)a->world.data.plan.count, (int)a->world.data.plan.layers,
 			a->gpu ? "SDL_GPU" : "GL", a->presents_missed);
 		a->quit = 1;
@@ -592,7 +599,7 @@ void kp_dev_timing(KpApp *a, double flow_ms, double draw_ms)
 
 int kp_dev_check_hd(KpApp *a, const char *label, uint32_t dropped)
 {
-	const KpCanvas *c = kp_flow_glue_active(&a->flow) ? &a->flow.glue.canvas : a->flow.hud.canvas;
+	const KpCanvas *c = kp_flow_glue_active(&a->flow) ? &a->flow.glue.canvas : a->flow.view.hud.canvas;
 	KpHdUiCoverage cov;
 	int64_t sd;
 	if (!a->hd_ui.open || !c) {
@@ -605,11 +612,11 @@ int kp_dev_check_hd(KpApp *a, const char *label, uint32_t dropped)
 		"%lld unreadable; %lld drawn outside the log; %u log drops; no HD art: %lld pixels%s%s%s%s%s%s%s%s", label,
 		(long long)cov.hd, (long long)cov.lost, (long long)cov.outside, (long long)cov.translucent,
 		(long long)cov.waiting, (long long)cov.failed, (long long)cov.unlogged,
-		a->flow.ui->image_log.dropped - dropped, (long long)cov.no_art, cov.no_art_paths[0] ? " " : "",
+		a->flow.view.ui->image_log.dropped - dropped, (long long)cov.no_art, cov.no_art_paths[0] ? " " : "",
 		cov.no_art_paths, cov.outside_paths[0] ? "; outside: " : "", cov.outside_paths,
 		cov.translucent_paths[0] ? "; through: " : "", cov.translucent_paths,
 		cov.unlogged_paths[0] ? "; drawn over outside the log: " : "", cov.unlogged_paths);
-	return sd > 0 || a->flow.ui->image_log.dropped != dropped;
+	return sd > 0 || a->flow.view.ui->image_log.dropped != dropped;
 }
 
 void kp_dev_frame(KpApp *a)
@@ -635,8 +642,8 @@ void kp_dev_frame(KpApp *a)
 		return;
 	}
 	if (a->flags.camera && a->world.active) {
-		a->flow.cam_x = a->flags.camera_x;
-		a->flow.cam_y = a->flags.camera_y;
+		a->flow.view.cam_x = a->flags.camera_x;
+		a->flow.view.cam_y = a->flags.camera_y;
 		kp_flow_clamp_camera(&a->flow);
 	}
 	if (a->flags.screenshot[0] && !d->shot_done && now - a->started >= a->flags.screenshot_after) {

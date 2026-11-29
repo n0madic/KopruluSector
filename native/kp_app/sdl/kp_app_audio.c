@@ -298,7 +298,7 @@ static MIX_Audio *wav(KpApp *a, uint32_t string_id)
 	for (k = 0; k < m->sound_count; k++) {
 		const KpMissionSound *s = &m->sounds[k];
 		if (s->string_id == string_id && s->index < KP_APP_WAVS) {
-			const KpDataMission *entry = a->flow.current >= 0 ? &a->data.missions[a->flow.current] : NULL;
+			const KpDataMission *entry = a->flow.game.current >= 0 ? &a->data.missions[a->flow.game.current] : NULL;
 			char path[KP_APP_FILE_NAME], raw[KP_APP_FILE_NAME + 32];
 			size_t size = 0;
 			uint8_t *line;

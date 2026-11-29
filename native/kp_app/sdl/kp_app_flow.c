@@ -64,7 +64,8 @@ static void host_world_frame(void *ctx, int ticks, double fraction, int restart)
 	}
 	kp_world_frame(a, ticks, fraction);
 	if (a->flags.fog) {
-		kp_fog_layer_update(&a->world.fog, f->session->g, f->cam_x, f->cam_y, f->world_w, f->world_h);
+		kp_fog_layer_update(&a->world.fog, f->game.session->g, f->view.cam_x, f->view.cam_y, f->screen.world_w,
+			f->screen.world_h);
 		kp_gfx_fog(a->gfx, &a->world.fog, a->data.palettes.tilesets[a->world.mission->tileset & 7].dark);
 	} else {
 		kp_gfx_fog(a->gfx, NULL, NULL);
@@ -90,7 +91,7 @@ static void host_interface(void *ctx, KpUi *ui)
  * and its canvas takes them out while the mode is on at this scale with the font's atlas made. */
 static void vector_text_mode(KpApp *a)
 {
-	KpUi *ui = a->flow.ui;
+	KpUi *ui = a->flow.view.ui;
 	int record, on;
 	if (ui == NULL) return;
 	if (a->vtext_ui != ui) { /* a new interface: its fonts, or --vector-font's for all */
@@ -118,15 +119,15 @@ static void vector_text_mode(KpApp *a)
 		a->vtext_ui = ui;
 	}
 	record = a->vtext.ttf_count > 0 && a->flags.font_mode != KP_VTEXT_ORIGINAL;
-	on = record && kp_vtext_active(a->flags.font_mode, a->flow.scale)
-		&& kp_vtext_atlas(&a->vtext, ui->font_files, ui->font_file_sizes, a->flow.scale) == 0;
+	on = record && kp_vtext_active(a->flags.font_mode, a->flow.screen.scale)
+		&& kp_vtext_atlas(&a->vtext, ui->font_files, ui->font_file_sizes, a->flow.screen.scale) == 0;
 	if (record != (ui->text.log != NULL) || on != ui->vector_text) kp_ui_set_vector_text(ui, record, on, a->vtext.codes);
 }
 
 /* The canvas's vector glyphs for the frame (NULL canvas: none). */
 static void vector_text_draw(KpApp *a, const KpCanvas *c)
 {
-	if (c != NULL && a->flow.ui != NULL && a->flow.ui->vector_text) {
+	if (c != NULL && a->flow.view.ui != NULL && a->flow.view.ui->vector_text) {
 		kp_vtext_quads(&a->vtext, &c->canvas);
 		kp_gfx_text(a->gfx, &a->vtext);
 	} else {

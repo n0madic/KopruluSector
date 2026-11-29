@@ -58,27 +58,27 @@ static int side_of(SDL_Scancode s)
 
 static int32_t clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-/* The drawable's pixels per logical pixel: 1 before the first layout gives a->flow.scale (a cinematic of --cine-play plays
+/* The drawable's pixels per logical pixel: 1 before the first layout gives a->flow.screen.scale (a cinematic of --cine-play plays
  * before the flow's first frame). */
-static double scale_of(const KpApp *a) { return a->flow.scale > 0 ? a->flow.scale : 1; }
+static double scale_of(const KpApp *a) { return a->flow.screen.scale > 0 ? a->flow.screen.scale : 1; }
 
 /* The logical point of a window point (the window's rows count from the bottom in the drawing), on the logical screen:
  * a drag the window captured past its edge stays at the edge, as the original's cursor clipped to the screen. */
 static void logical(KpApp *a, float wx, float wy, int32_t *lx, int32_t *ly)
 {
-	double px = (double)wx * a->density - a->flow.win_x;
-	double py_up = (double)a->flow.full_h - (double)wy * a->density - a->flow.win_y;
+	double px = (double)wx * a->density - a->flow.screen.win_x;
+	double py_up = (double)a->flow.screen.full_h - (double)wy * a->density - a->flow.screen.win_y;
 	double s = scale_of(a);
-	*lx = clamp((int32_t)floor(px / s), 0, a->flow.world_w - 1);
-	*ly = clamp(a->flow.world_h - 1 - (int32_t)floor(py_up / s), 0, a->flow.world_h - 1);
+	*lx = clamp((int32_t)floor(px / s), 0, a->flow.screen.world_w - 1);
+	*ly = clamp(a->flow.screen.world_h - 1 - (int32_t)floor(py_up / s), 0, a->flow.screen.world_h - 1);
 }
 
 void kp_input_window_point(const KpApp *a, int32_t lx, int32_t ly, float *wx, float *wy)
 {
 	double s = scale_of(a), density = a->density > 0 ? a->density : 1;
-	double px = (lx + 0.5) * s, py_up = (a->flow.world_h - 1 - ly + 0.5) * s;
-	*wx = (float)((px + a->flow.win_x) / density);
-	*wy = (float)((a->flow.full_h - a->flow.win_y - py_up) / density);
+	double px = (lx + 0.5) * s, py_up = (a->flow.screen.world_h - 1 - ly + 0.5) * s;
+	*wx = (float)((px + a->flow.screen.win_x) / density);
+	*wy = (float)((a->flow.screen.full_h - a->flow.screen.win_y - py_up) / density);
 }
 
 /* An input of the game's console (key, text or mouse), run under the game's failure handler: the commands it made
@@ -100,30 +100,30 @@ static void console_input(void *ud)
 	KpApp *a = in->a;
 	int64_t x, y;
 	switch (in->kind) {
-	case CONSOLE_KEY: kp_hud_key(a->flow.ui, in->down, in->vk, in->repeat); break;
-	case CONSOLE_TEXT: kp_hud_text_key(a->flow.ui, in->text, a->text_vk); break;
-	case CONSOLE_TARGET: in->target = kp_hud_touch_target(&a->flow.hud, in->lx, in->ly, a->flow.cam_x, a->flow.cam_y); return;
-	case CONSOLE_PAD: kp_hud_pad_button(&a->flow.hud, in->event, in->lx, in->ly); break;
-	case CONSOLE_WHEEL: kp_hud_wheel(&a->flow.hud, in->event, in->lx, in->ly); break;
-	default: kp_hud_input(&a->flow.hud, in->event, in->lx, in->ly, a->flow.cam_x, a->flow.cam_y); break;
+	case CONSOLE_KEY: kp_hud_key(a->flow.view.ui, in->down, in->vk, in->repeat); break;
+	case CONSOLE_TEXT: kp_hud_text_key(a->flow.view.ui, in->text, a->text_vk); break;
+	case CONSOLE_TARGET: in->target = kp_hud_touch_target(&a->flow.view.hud, in->lx, in->ly, a->flow.view.cam_x, a->flow.view.cam_y); return;
+	case CONSOLE_PAD: kp_hud_pad_button(&a->flow.view.hud, in->event, in->lx, in->ly); break;
+	case CONSOLE_WHEEL: kp_hud_wheel(&a->flow.view.hud, in->event, in->lx, in->ly); break;
+	default: kp_hud_input(&a->flow.view.hud, in->event, in->lx, in->ly, a->flow.view.cam_x, a->flow.view.cam_y); break;
 	}
-	kp_hud_take_commands(a->flow.ui, a->flow.session);
-	if (kp_hud_take_camera(a->flow.ui, &x, &y)) {
-		a->flow.cam_x = x;
-		a->flow.cam_y = y;
+	kp_hud_take_commands(a->flow.view.ui, a->flow.game.session);
+	if (kp_hud_take_camera(a->flow.view.ui, &x, &y)) {
+		a->flow.view.cam_x = x;
+		a->flow.view.cam_y = y;
 		kp_flow_clamp_camera(&a->flow);
 	}
 }
 
 /* Whether the console of a game in play takes the input. */
-static int console_on(const KpApp *a) { return a->flow.playing && a->flow.hud_on && a->flow.session && a->flow.session->g; }
+static int console_on(const KpApp *a) { return a->flow.game.playing && a->flow.view.hud_on && a->flow.game.session && a->flow.game.session->g; }
 
 static void console(KpApp *a, ConsoleInput *in)
 {
 	in->a = a;
 	/* a failure in the console's input stops the game as a step's does (the world is left partly changed) */
-	if (kp_session_guard(a->flow.session, console_input, in) != 0) {
-		SDL_Log("play: stopped in the console's input: %s", a->flow.session->error);
+	if (kp_session_guard(a->flow.game.session, console_input, in) != 0) {
+		SDL_Log("play: stopped in the console's input: %s", a->flow.game.session->error);
 	}
 }
 
@@ -133,7 +133,7 @@ static int seat_key(KpApp *a, const SDL_KeyboardEvent *k)
 {
 	int seat;
 	char why[256];
-	if (!a->flow.seats.count || !(k->mod & SDL_KMOD_CTRL) || !(k->mod & SDL_KMOD_ALT)) return 0;
+	if (!a->flow.game.seats.count || !(k->mod & SDL_KMOD_CTRL) || !(k->mod & SDL_KMOD_ALT)) return 0;
 	if (k->scancode == SDL_SCANCODE_0) seat = 0;
 	else if (k->scancode >= SDL_SCANCODE_1 && k->scancode <= SDL_SCANCODE_9) seat = 1 + (int)(k->scancode - SDL_SCANCODE_1);
 	else return 0;
@@ -156,7 +156,7 @@ static void key(KpApp *a, const SDL_KeyboardEvent *k)
 	}
 	if (!vk) return;
 	if (k->scancode == SDL_SCANCODE_AC_BACK) { /* in a game the menu, or Escape where it closes or cancels */
-		if (down && !k->repeat) a->back_vk = console_on(a) && !kp_flow_glue_active(&a->flow) ? kp_hud_back_key(a->flow.ui) : vk;
+		if (down && !k->repeat) a->back_vk = console_on(a) && !kp_flow_glue_active(&a->flow) ? kp_hud_back_key(a->flow.view.ui) : vk;
 		if (a->back_vk) vk = a->back_vk;
 	}
 	if (kp_flow_glue_active(&a->flow)) {
@@ -250,7 +250,7 @@ static int touch_target(void *ud, int32_t x, int32_t y)
 static int touch_placing(void *ud)
 {
 	KpApp *a = (KpApp *)ud;
-	return !kp_flow_glue_active(&a->flow) && console_on(a) && kp_hud_placing(a->flow.ui);
+	return !kp_flow_glue_active(&a->flow) && console_on(a) && kp_hud_placing(a->flow.view.ui);
 }
 
 /* An add-on's preview beside its parent (the interface took the pointer there): a finger's mode parks it for a tap; a
@@ -258,7 +258,7 @@ static int touch_placing(void *ud)
 static int touch_anchor(void *ud, int32_t *x, int32_t *y)
 {
 	KpApp *a = (KpApp *)ud;
-	return touch_placing(ud) && kp_ui_placement_take_anchor(a->flow.ui, x, y) && a->touch_mode;
+	return touch_placing(ud) && kp_ui_placement_take_anchor(a->flow.view.ui, x, y) && a->touch_mode;
 }
 
 static void touch_mouse(void *ud, int event, int32_t x, int32_t y) { point((KpApp *)ud, event, x, y); }
@@ -266,7 +266,7 @@ static void touch_mouse(void *ud, int event, int32_t x, int32_t y) { point((KpAp
 static void touch_cancel(void *ud)
 {
 	KpApp *a = (KpApp *)ud;
-	if (a->flow.hud_on) kp_hud_capture_lost(&a->flow.hud);
+	if (a->flow.view.hud_on) kp_hud_capture_lost(&a->flow.view.hud);
 	if (a->flow.glue_on) kp_glue_capture_lost(&a->flow.glue);
 }
 
@@ -282,8 +282,8 @@ static void touch_pan(void *ud, int32_t dx, int32_t dy)
 {
 	KpApp *a = (KpApp *)ud;
 	if (kp_flow_glue_active(&a->flow) || !console_on(a)) return;
-	a->flow.cam_x -= dx;
-	a->flow.cam_y -= dy;
+	a->flow.view.cam_x -= dx;
+	a->flow.view.cam_y -= dy;
 	kp_flow_clamp_camera(&a->flow);
 }
 
@@ -291,7 +291,7 @@ static int32_t touch_list(void *ud, int32_t x, int32_t y)
 {
 	KpApp *a = (KpApp *)ud;
 	if (kp_flow_glue_active(&a->flow)) return kp_glue_list_row(&a->flow.glue, x, y);
-	return console_on(a) ? kp_hud_list_row(&a->flow.hud, x, y) : 0;
+	return console_on(a) ? kp_hud_list_row(&a->flow.view.hud, x, y) : 0;
 }
 
 static void touch_scroll(void *ud, int rows, int32_t x, int32_t y) { kp_input_wheel((KpApp *)ud, rows, x, y); }
@@ -334,7 +334,7 @@ static void input_mode(KpApp *a, int touch)
 	if (a->touch_mode == touch) return;
 	a->touch_mode = touch;
 	a->touch_aim = 0;
-	if (touch && a->flow.ui && console_on(a)) kp_ui_cursor_set(a->flow.ui, 0);
+	if (touch && a->flow.view.ui && console_on(a)) kp_ui_cursor_set(a->flow.view.ui, 0);
 	if (!touch) kp_touch_cancel(&a->touch);
 }
 
@@ -343,8 +343,8 @@ static uint32_t clock_ms(const KpApp *a) { return (uint32_t)(kp_app_now(a) * 100
 static void screen_key(const KpApp *a, int32_t key[3])
 {
 	key[0] = kp_flow_glue_active(&a->flow);
-	key[1] = a->flow.world_w;
-	key[2] = a->flow.world_h;
+	key[1] = a->flow.screen.world_w;
+	key[2] = a->flow.screen.world_h;
 }
 
 void kp_input_finger(KpApp *a, int type, int64_t id, double lx, double ly)
@@ -361,9 +361,9 @@ void kp_input_frame(KpApp *a)
 	float display = a->window ? SDL_GetWindowDisplayScale(a->window) : 0.0f;
 	double px_per_dp;
 	if (display <= 0) display = 1;
-	px_per_dp = a->flow.scale > 0 ? display / a->flow.scale : display;
+	px_per_dp = a->flow.screen.scale > 0 ? display / a->flow.screen.scale : display;
 	kp_touch_set_density(&a->touch, px_per_dp);
-	if (a->flow.hud_on) kp_hud_pad(&a->flow.hud, a->touch_mode, px_per_dp); /* the touch pad in the touch mode's games */
+	if (a->flow.view.hud_on) kp_hud_pad(&a->flow.view.hud, a->touch_mode, px_per_dp); /* the touch pad in the touch mode's games */
 	screen_key(a, key);
 	if (kp_touch_active(&a->touch) && memcmp(key, a->touch_screen, sizeof key) != 0) kp_touch_cancel(&a->touch);
 	kp_touch_frame(&a->touch, clock_ms(a));
@@ -381,12 +381,12 @@ static void finger(KpApp *a, int type, const SDL_TouchFingerEvent *f)
 {
 	/* a screen's touches only: a trackpad's (macOS's indirect touches) drive the mouse */
 	if (SDL_GetTouchDeviceType(f->touchID) != SDL_TOUCH_DEVICE_DIRECT) return;
-	double px = (double)f->x * a->flow.full_w - a->flow.win_x, py_up = (double)a->flow.full_h * (1 - (double)f->y) - a->flow.win_y;
-	double lx = px / scale_of(a), ly = a->flow.world_h - py_up / scale_of(a);
+	double px = (double)f->x * a->flow.screen.full_w - a->flow.screen.win_x, py_up = (double)a->flow.screen.full_h * (1 - (double)f->y) - a->flow.screen.win_y;
+	double lx = px / scale_of(a), ly = a->flow.screen.world_h - py_up / scale_of(a);
 	if (lx < 0) lx = 0;
 	if (ly < 0) ly = 0;
-	if (lx > a->flow.world_w - 1) lx = a->flow.world_w - 1;
-	if (ly > a->flow.world_h - 1) ly = a->flow.world_h - 1;
+	if (lx > a->flow.screen.world_w - 1) lx = a->flow.screen.world_w - 1;
+	if (ly > a->flow.screen.world_h - 1) ly = a->flow.screen.world_h - 1;
 	if (type == KP_TOUCH_DOWN) kp_input_text_sync(a, 1);
 	kp_input_finger(a, type, (int64_t)f->fingerID, lx, ly);
 }
@@ -397,18 +397,18 @@ void kp_input_focus(KpApp *a, int active)
 	 * release here */
 	memset(a->held_sides, 0, sizeof a->held_sides);
 	kp_touch_cancel(&a->touch);
-	if (!a->flow.ui) return;
-	kp_ui_set_active(a->flow.ui, active);
-	if (a->flow.hud_on) kp_hud_keys_cleared(&a->flow.hud); /* the pad's Shift with the Shift byte */
+	if (!a->flow.view.ui) return;
+	kp_ui_set_active(a->flow.view.ui, active);
+	if (a->flow.view.hud_on) kp_hud_keys_cleared(&a->flow.view.hud); /* the pad's Shift with the Shift byte */
 	if (!active) { /* a button let go elsewhere never comes back */
-		if (a->flow.hud_on) kp_hud_capture_lost(&a->flow.hud);
+		if (a->flow.view.hud_on) kp_hud_capture_lost(&a->flow.view.hud);
 		if (a->flow.glue_on) kp_glue_capture_lost(&a->flow.glue);
 	}
 }
 
 void kp_input_text_sync(KpApp *a, int tapped)
 {
-	int want = a->flow.ui != NULL && kp_ui_edit_focused(a->flow.ui);
+	int want = a->flow.view.ui != NULL && kp_ui_edit_focused(a->flow.view.ui);
 	int active = SDL_TextInputActive(a->window);
 	/* a tap brings back the soft keyboard the user dismissed (a hardware keyboard's text input stays as it is) */
 	int reshow = tapped && SDL_HasScreenKeyboardSupport() && !SDL_ScreenKeyboardShown(a->window);

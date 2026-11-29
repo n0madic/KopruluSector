@@ -220,9 +220,9 @@ static void music_came(KpApp *a)
 		SDL_Log("data: the music's lengths: %s", e.msg);
 		return;
 	}
-	if (!a->flow.ui) return;
-	kp_ui_music_lengths(a->flow.ui, a->data.ui.music_lengths.data, a->data.ui.music_lengths.size);
-	kp_ui_music_again(a->flow.ui);
+	if (!a->flow.view.ui) return;
+	kp_ui_music_lengths(a->flow.view.ui, a->data.ui.music_lengths.data, a->data.ui.music_lengths.size);
+	kp_ui_music_again(a->flow.view.ui);
 }
 
 void kp_app_groups_frame(KpApp *a)

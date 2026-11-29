@@ -738,7 +738,7 @@ once (`kp_flow_init`), as RunMainLoop `0x4679b0` opens it after cinematics 0 and
   the pointer's position is kept for the main menu's idle events.
 - **The Sleep counts from the title's first frame** (`KpGlue.sleep_timed`, `title_timed` until 2026-11-22), not from `kp_flow_init`: a slow first
   frame (the window, the art, the web's groups) took the title's time, or all of it.
-- **A language chosen** (`start_over`) goes back to the main menu at once (`KpFlow.language_restart`), as before the
+- **A language chosen** (`start_over`) goes back to the main menu at once (`KpFlow.language.restart`), as before the
   title: the title is the start's.
 - **A title that cannot load its picture does not open** (`kp_ui_title_open` -1, closed again): before, it stood
   1.5 s black and silent. DestroyTitleDialog closes the dialog as EndDialog `0x4c2b50` does for a modeless dialog

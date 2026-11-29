@@ -373,17 +373,17 @@ void kp_script_flow_dialogs(const KpFlow *f, char *out, size_t size)
 	int n, k, shown = 0;
 	size_t used = 0;
 	out[0] = '\0';
-	if (!f->ui) {
+	if (!f->view.ui) {
 		snprintf(out, size, "no interface");
 		return;
 	}
-	n = candidates(f->ui, list, CANDIDATES);
+	n = candidates(f->view.ui, list, CANDIDATES);
 	for (k = 0; k < n && used + 1 < size; k++) {
 		const char *name;
 		size_t len;
 		int w;
-		if (is_console(f->ui, list[k])) continue;
-		len = bin_stem(f->ui, list[k], &name);
+		if (is_console(f->view.ui, list[k])) continue;
+		len = bin_stem(f->view.ui, list[k], &name);
 		w = snprintf(out + used, size - used, "%s%.*s", shown++ ? ", " : "", (int)len, name);
 		if (w < 0) break;
 		used += (size_t)w < size - used ? (size_t)w : size - used - 1;
@@ -404,8 +404,8 @@ int kp_script_flow_still(const KpUi *ui)
 /* Whether the game is in play with its console (its first view taken). */
 static int in_game(const KpFlow *f)
 {
-	return f->world && f->playing && f->hud_on && f->session && f->session->g && !f->session->failed
-		&& !kp_flow_glue_active(f) && !f->hud.has_start;
+	return f->game.world && f->game.playing && f->view.hud_on && f->game.session && f->game.session->g
+		&& !f->game.session->failed && !kp_flow_glue_active(f) && !f->view.hud.has_start;
 }
 
 /* A dialog over the screen: in a game its modeless dialog, in the glue a popup over its screen. */
@@ -413,11 +413,11 @@ static int dialog_open(const KpFlow *f, int dialog)
 {
 	int32_t list[CANDIDATES];
 	int n, k;
-	if (!f->ui) return 0;
-	if (dialog == ANY_DIALOG) return kp_flow_glue_active(f) ? popup_count(f->ui) > 0 : f->ui->modeless >= 0;
-	n = candidates(f->ui, list, CANDIDATES);
+	if (!f->view.ui) return 0;
+	if (dialog == ANY_DIALOG) return kp_flow_glue_active(f) ? popup_count(f->view.ui) > 0 : f->view.ui->modeless >= 0;
+	n = candidates(f->view.ui, list, CANDIDATES);
 	for (k = 0; k < n; k++) {
-		if (is_dialog(f->ui, list[k], dialog)) return 1;
+		if (is_dialog(f->view.ui, list[k], dialog)) return 1;
 	}
 	return 0;
 }
@@ -426,37 +426,37 @@ static int dialog_open(const KpFlow *f, int dialog)
 static void glue_why(const KpFlow *f, char *why, size_t size)
 {
 	char open[256];
-	if (!kp_flow_glue_active(f) || !f->ui) {
-		snprintf(why, size, "%s", f->world ? "a game" : "no glue");
+	if (!kp_flow_glue_active(f) || !f->view.ui) {
+		snprintf(why, size, "%s", f->game.world ? "a game" : "no glue");
 		return;
 	}
 	kp_script_flow_dialogs(f, open, sizeof open);
 	snprintf(why, size, "the glue: %s%s%s", open, f->glue.screen == KP_GLUE_ROOM ? " (a ready room)" : "",
-		kp_script_flow_still(f->ui) ? "" : ", its panels moving");
+		kp_script_flow_still(f->view.ui) ? "" : ", its panels moving");
 }
 
 /* The glue's screen standing still with no popup over it, and the dialog's when dialog is one. */
 static int screen_up(const KpFlow *f, int dialog)
 {
-	return kp_flow_glue_active(f) && f->ui && kp_script_flow_still(f->ui) && popup_count(f->ui) == 0
-		&& is_dialog(f->ui, kp_ui_glue_screen(f->ui), dialog);
+	return kp_flow_glue_active(f) && f->view.ui && kp_script_flow_still(f->view.ui) && popup_count(f->view.ui) == 0
+		&& is_dialog(f->view.ui, kp_ui_glue_screen(f->view.ui), dialog);
 }
 
 /* The view's size: the game view above the console in a game, else the logical screen. */
 static void view_size(const KpFlow *f, int32_t *w, int32_t *h)
 {
-	if (f->hud_on) {
-		kp_hud_view_size(f->world_w, f->world_h, w, h);
+	if (f->view.hud_on) {
+		kp_hud_view_size(f->screen.world_w, f->screen.world_h, w, h);
 	} else {
-		*w = f->world_w;
-		*h = f->world_h;
+		*w = f->screen.world_w;
+		*h = f->screen.world_h;
 	}
 }
 
 /* The game's values: its game, NULL with why when there is none. */
 static KpGame *game_of(const KpFlow *f, char *why, size_t size)
 {
-	if (f->session && f->session->g) return f->session->g;
+	if (f->game.session && f->game.session->g) return f->game.session->g;
 	snprintf(why, size, "no game");
 	return NULL;
 }
@@ -465,10 +465,10 @@ static KpGame *game_of(const KpFlow *f, char *why, size_t size)
 static int value_there(const KpFlow *f, int need, char *why, size_t size)
 {
 	const char *missing = NULL;
-	if (need == NEED_UI && !f->ui) missing = "no interface";
-	else if (need == NEED_WORLD && !f->world) missing = "no game";
-	else if (need >= NEED_GAME && !(f->session && f->session->g)) missing = "no game";
-	else if (need == NEED_CONSOLE && (!f->ui || !f->hud_on)) missing = "no console";
+	if (need == NEED_UI && !f->view.ui) missing = "no interface";
+	else if (need == NEED_WORLD && !f->game.world) missing = "no game";
+	else if (need >= NEED_GAME && !(f->game.session && f->game.session->g)) missing = "no game";
+	else if (need == NEED_CONSOLE && (!f->view.ui || !f->view.hud_on)) missing = "no console";
 	if (missing) snprintf(why, size, "%s", missing);
 	return missing == NULL;
 }
@@ -520,7 +520,7 @@ static int32_t top_list(const KpUi *ui)
 int kp_script_flow_value(const KpFlow *f, const KpScriptRun *run, const KpScriptRef *ref, int64_t *out, char *why,
 	size_t size)
 {
-	const KpUi *ui = f->ui;
+	const KpUi *ui = f->view.ui;
 	KpGame *g;
 	int32_t vw, vh, x, y;
 	int64_t n, receding;
@@ -531,18 +531,18 @@ int kp_script_flow_value(const KpFlow *f, const KpScriptRun *run, const KpScript
 		return -1;
 	}
 	if (!value_there(f, VALUES[ref->id].need, why, size)) return -1;
-	g = f->session ? f->session->g : NULL;
+	g = f->game.session ? f->game.session->g : NULL;
 	view_size(f, &vw, &vh);
 	switch (ref->id) {
-	case V_TICK: *out = f->session->tick; break;
-	case V_CAMERA_X: *out = f->cam_x + vw / 2; break;
-	case V_CAMERA_Y: *out = f->cam_y + vh / 2; break;
-	case V_CAMERA_TILE_X: *out = f->cam_x / KP_WORLD_TILE; break;
-	case V_CAMERA_TILE_Y: *out = f->cam_y / KP_WORLD_TILE; break;
+	case V_TICK: *out = f->game.session->tick; break;
+	case V_CAMERA_X: *out = f->view.cam_x + vw / 2; break;
+	case V_CAMERA_Y: *out = f->view.cam_y + vh / 2; break;
+	case V_CAMERA_TILE_X: *out = f->view.cam_x / KP_WORLD_TILE; break;
+	case V_CAMERA_TILE_Y: *out = f->view.cam_y / KP_WORLD_TILE; break;
 	case V_MINIMAP_X: *out = ui->minimap.view_x; break;
 	case V_MINIMAP_Y: *out = ui->minimap.view_y; break;
 	case V_SELECTED: *out = kp_local_selection_count(g); break;
-	case V_SEAT: *out = f->seats.shown; break;
+	case V_SEAT: *out = f->game.seats.shown; break;
 	case V_LOCAL_PLAYER: *out = g->local_player; break;
 	case V_UNITS:
 		if (ref->arg < 0 || ref->arg >= PLAYERS) {
@@ -562,9 +562,9 @@ int kp_script_flow_value(const KpFlow *f, const KpScriptRun *run, const KpScript
 	case V_TARGETING: *out = ui->input.targeting != 0; break;
 	case V_PLACING: *out = kp_hud_placing(ui) != 0; break;
 	case V_GROUPS_HELD: *out = kp_ui_groups_held(ui); break;
-	case V_PAD_OPEN: *out = f->hud.pad.open != 0; break;
-	case V_PAD_COUNT: *out = f->hud.pad.count; break;
-	case V_PAD_SHOWN: *out = kp_hud_pad_point(&f->hud, (int)ref->arg, &x, &y) != 0; break;
+	case V_PAD_OPEN: *out = f->view.hud.pad.open != 0; break;
+	case V_PAD_COUNT: *out = f->view.hud.pad.count; break;
+	case V_PAD_SHOWN: *out = kp_hud_pad_point(&f->view.hud, (int)ref->arg, &x, &y) != 0; break;
 	case V_GAMMA: *out = (int64_t)ui->gamma; break;
 	case V_PORTRAITS: *out = (int64_t)ui->portrait.mode; break;
 	case V_VIDEO_GRAPHICS: *out = ui->video_options.graphics; break;
@@ -574,7 +574,7 @@ int kp_script_flow_value(const KpFlow *f, const KpScriptRun *run, const KpScript
 	case V_VIDEO_LIGHTING: *out = ui->video_options.lighting; break;
 	case V_VIDEO_RENDERER: *out = ui->video_options.renderer; break;
 	case V_VIDEO_SERIAL: *out = ui->video_options.serial; break;
-	case V_VIDEO_COMMITS: *out = f->video_commits; break;
+	case V_VIDEO_COMMITS: *out = f->video.commits; break;
 	case V_TEXT_VECTOR: *out = ui->vector_text != 0; break;
 	case V_SELECTION_HAS:
 	case V_SELECTION_FIRST:
@@ -621,8 +621,8 @@ int kp_script_flow_value(const KpFlow *f, const KpScriptRun *run, const KpScript
 			*out += lobby.slots[slot].type == KP_CTRL_HUMAN && lobby.slots[slot].storm >= 0;
 		break;
 	}
-	case V_REPLAY_ENDED: *out = kp_session_replay_ended(f->session); break;
-	case V_REPLAY_FRAMES: *out = (int64_t)kp_session_replay_frames(f->session); break;
+	case V_REPLAY_ENDED: *out = kp_session_replay_ended(f->game.session); break;
+	case V_REPLAY_FRAMES: *out = (int64_t)kp_session_replay_frames(f->game.session); break;
 	case V_SIM_CRC: {
 		uint32_t folded = 0;
 		if (kp_dump_crcs(g, 0, fold_crc, &folded) != 0) {
@@ -656,8 +656,8 @@ int kp_script_flow_cond(const KpFlow *f, const KpScriptRef *ref, char *why, size
 	case C_GAME:
 		holds = in_game(f);
 		if (!holds) {
-			snprintf(why, size, "%s", f->session && f->session->failed ? f->session->error : kp_flow_glue_active(f) ? "the glue"
-				: f->world && f->hud.has_start ? "the game's first view to come" : "no game in play");
+			snprintf(why, size, "%s", f->game.session && f->game.session->failed ? f->game.session->error : kp_flow_glue_active(f) ? "the glue"
+				: f->game.world && f->view.hud.has_start ? "the game's first view to come" : "no game in play");
 		}
 		return holds;
 	case C_DIALOG:
@@ -670,14 +670,14 @@ int kp_script_flow_cond(const KpFlow *f, const KpScriptRef *ref, char *why, size
 		}
 		return holds;
 	case C_PAUSED:
-		holds = f->session && f->session->g && f->session->clock.paused;
-		if (!holds) snprintf(why, size, "%s", f->session && f->session->g ? "the game runs" : "no game");
+		holds = f->game.session && f->game.session->g && f->game.session->clock.paused;
+		if (!holds) snprintf(why, size, "%s", f->game.session && f->game.session->g ? "the game runs" : "no game");
 		return holds;
 	case C_GLUE:
 	case C_STILL:
 	case C_SCREEN:
-		holds = ref->id == C_GLUE ? kp_flow_glue_active(f) && f->ui
-			: ref->id == C_STILL ? kp_flow_glue_active(f) && f->ui && kp_script_flow_still(f->ui)
+		holds = ref->id == C_GLUE ? kp_flow_glue_active(f) && f->view.ui
+			: ref->id == C_STILL ? kp_flow_glue_active(f) && f->view.ui && kp_script_flow_still(f->view.ui)
 			: screen_up(f, ref->arg >= 0 ? (int)ref->arg : ANY_DIALOG);
 		if (!holds) glue_why(f, why, size);
 		return holds;
@@ -686,15 +686,15 @@ int kp_script_flow_cond(const KpFlow *f, const KpScriptRef *ref, char *why, size
 	case C_SCORE:
 	case C_EPISODE:
 		/* the conditions past room's as the HD check waited for them: the glue's panels standing still */
-		holds = kp_flow_glue_active(f) && f->ui && (ref->id == C_ROOM || kp_script_flow_still(f->ui))
+		holds = kp_flow_glue_active(f) && f->view.ui && (ref->id == C_ROOM || kp_script_flow_still(f->view.ui))
 			&& (ref->id == C_ROOM ? f->glue.screen == KP_GLUE_ROOM
 				: ref->id == C_BRIEFING ? f->glue.screen == KP_GLUE_ROOM && f->glue.room_opened
 				: ref->id == C_SCORE ? f->glue.screen == KP_GLUE_SCORE
-				: f->glue.screen == KP_GLUE_ROOM || popup_count(f->ui) > 0);
+				: f->glue.screen == KP_GLUE_ROOM || popup_count(f->view.ui) > 0);
 		if (!holds) glue_why(f, why, size);
 		return holds;
 	case C_REPLAY:
-		holds = in_game(f) && f->playing_replay;
+		holds = in_game(f) && f->replay.playing;
 		if (!holds) snprintf(why, size, "%s", in_game(f) ? "the game is no replay" : "no game in play");
 		return holds;
 	case C_MOVIE:
@@ -713,9 +713,9 @@ int kp_script_flow_cond(const KpFlow *f, const KpScriptRef *ref, char *why, size
  * original's screen; 0 when it is not on the screen. */
 static int dialog_place(const KpFlow *f, int32_t d, int32_t *x, int32_t *y)
 {
-	const KpUi *ui = f->ui;
+	const KpUi *ui = f->view.ui;
 	int glue = kp_flow_glue_active(f);
-	const KpCanvas *canvas = glue ? &f->glue.canvas : f->hud.canvas;
+	const KpCanvas *canvas = glue ? &f->glue.canvas : f->view.hud.canvas;
 	int32_t screen = kp_ui_glue_screen(ui);
 	if (!canvas) return 0;
 	if (kp_canvas_place(canvas, d, x, y)) return 1;
@@ -743,7 +743,7 @@ static int32_t find_control(KpUi *ui, int dialog, int16_t id, int32_t *at)
 /* The control's point: its centre, or its right end (a slider's), in the topmost dialog that has it. */
 static int control_point(const KpFlow *f, const KpScriptPoint *p, int32_t *x, int32_t *y, char *why, size_t size)
 {
-	KpUi *ui = f->ui;
+	KpUi *ui = f->view.ui;
 	int32_t d = -1, k, px, py;
 	int dialog;
 	int16_t id;
@@ -789,12 +789,12 @@ int kp_script_flow_point(const KpFlow *f, const KpScriptRun *run, const KpScript
 		*y = p->y;
 		break;
 	case KP_SCRIPT_AT_WORLD:
-		if (!f->world) {
+		if (!f->game.world) {
 			snprintf(why, size, "no game");
 			return -1;
 		}
-		*x = (int32_t)(p->x - f->cam_x);
-		*y = (int32_t)(p->y - f->cam_y);
+		*x = (int32_t)(p->x - f->view.cam_x);
+		*y = (int32_t)(p->y - f->view.cam_y);
 		break;
 	case KP_SCRIPT_AT_CONTROL:
 		if (control_point(f, p, x, y, why, size) != 0) return -1;
@@ -807,20 +807,20 @@ int kp_script_flow_point(const KpFlow *f, const KpScriptRun *run, const KpScript
 		*y = vh / 2 + p->y;
 		break;
 	case KP_SCRIPT_AT_VIEW: /* 100% is the last pixel */
-		*x = (int32_t)((int64_t)f->world_w * p->x / 100);
-		*y = (int32_t)((int64_t)f->world_h * p->y / 100);
-		if (*x >= f->world_w) *x = f->world_w - 1;
-		if (*y >= f->world_h) *y = f->world_h - 1;
+		*x = (int32_t)((int64_t)f->screen.world_w * p->x / 100);
+		*y = (int32_t)((int64_t)f->screen.world_h * p->y / 100);
+		if (*x >= f->screen.world_w) *x = f->screen.world_w - 1;
+		if (*y >= f->screen.world_h) *y = f->screen.world_h - 1;
 		break;
 	case KP_SCRIPT_AT_UNIT:
 	case KP_SCRIPT_AT_BESIDE:
-		if (!f->world || !f->session || !f->session->g) {
+		if (!f->game.world || !f->game.session || !f->game.session->g) {
 			snprintf(why, size, "no game");
 			return -1;
 		}
-		if ((n = picked(run, f->session->g, p->name, why, size)) == 0) return -1;
-		*x = (int32_t)(kp_unit_get_x(f->session->g, n) - f->cam_x);
-		*y = (int32_t)(kp_unit_get_y(f->session->g, n) - f->cam_y);
+		if ((n = picked(run, f->game.session->g, p->name, why, size)) == 0) return -1;
+		*x = (int32_t)(kp_unit_get_x(f->game.session->g, n) - f->view.cam_x);
+		*y = (int32_t)(kp_unit_get_y(f->game.session->g, n) - f->view.cam_y);
 		if (p->kind == KP_SCRIPT_AT_UNIT) {
 			*x += p->x;
 			*y += p->y;
@@ -831,9 +831,9 @@ int kp_script_flow_point(const KpFlow *f, const KpScriptRun *run, const KpScript
 		break;
 	case KP_SCRIPT_AT_PAD:
 	case KP_SCRIPT_AT_PAD_TOGGLE:
-		if (!f->hud_on || !kp_hud_pad_point(&f->hud, p->kind == KP_SCRIPT_AT_PAD ? (int)p->name : KP_UI_PAD_TOGGLE, x, y)) {
+		if (!f->view.hud_on || !kp_hud_pad_point(&f->view.hud, p->kind == KP_SCRIPT_AT_PAD ? (int)p->name : KP_UI_PAD_TOGGLE, x, y)) {
 			snprintf(why, size, "the touch pad shows no %s (%d buttons)", p->kind == KP_SCRIPT_AT_PAD ? "such group" : "toggle",
-				f->hud_on ? f->hud.pad.count : 0);
+				f->view.hud_on ? f->view.hud.pad.count : 0);
 			return -1;
 		}
 		break;
@@ -841,8 +841,9 @@ int kp_script_flow_point(const KpFlow *f, const KpScriptRun *run, const KpScript
 		snprintf(why, size, "no point of kind %d", p->kind);
 		return -1;
 	}
-	if (*x < 0 || *y < 0 || *x >= f->world_w || *y >= f->world_h) {
-		snprintf(why, size, "%d,%d is off the screen (%dx%d)", (int)*x, (int)*y, (int)f->world_w, (int)f->world_h);
+	if (*x < 0 || *y < 0 || *x >= f->screen.world_w || *y >= f->screen.world_h) {
+		snprintf(why, size, "%d,%d is off the screen (%dx%d)", (int)*x, (int)*y, (int)f->screen.world_w,
+			(int)f->screen.world_h);
 		return -1;
 	}
 	return 0;
@@ -875,7 +876,7 @@ static int race_of(const KpGame *g)
 
 char kp_script_flow_race_key(const KpFlow *f)
 {
-	int race = f->session && f->session->g ? race_of(f->session->g) : -1;
+	int race = f->game.session && f->game.session->g ? race_of(f->game.session->g) : -1;
 	return race >= 0 ? RACE[race].place : 0;
 }
 
@@ -917,7 +918,7 @@ static int64_t group_unit(KpGame *g, int32_t radius)
 
 int kp_script_flow_select(KpFlow *f, const KpScriptStep *step, int32_t box[4], char *why, size_t size)
 {
-	KpGame *g = f->world && f->session ? f->session->g : NULL;
+	KpGame *g = f->game.world && f->game.session ? f->game.session->g : NULL;
 	int64_t n;
 	int32_t x, y, r = (int32_t)step->n;
 	if (!g) {
@@ -930,11 +931,11 @@ int kp_script_flow_select(KpFlow *f, const KpScriptStep *step, int32_t box[4], c
 		return -1;
 	}
 	/* the camera on it as the HD check placed it: the logical screen's centre */
-	f->cam_x = kp_unit_get_x(g, n) - f->world_w / 2;
-	f->cam_y = kp_unit_get_y(g, n) - f->world_h / 2;
+	f->view.cam_x = kp_unit_get_x(g, n) - f->screen.world_w / 2;
+	f->view.cam_y = kp_unit_get_y(g, n) - f->screen.world_h / 2;
 	kp_flow_clamp_camera(f);
-	x = (int32_t)(kp_unit_get_x(g, n) - f->cam_x);
-	y = (int32_t)(kp_unit_get_y(g, n) - f->cam_y);
+	x = (int32_t)(kp_unit_get_x(g, n) - f->view.cam_x);
+	y = (int32_t)(kp_unit_get_y(g, n) - f->view.cam_y);
 	box[0] = x - r;
 	box[1] = y - r;
 	box[2] = x + r;
@@ -946,18 +947,18 @@ int kp_script_flow_select(KpFlow *f, const KpScriptStep *step, int32_t box[4], c
  * takes (kp_ui_pick_unit); 0 none. */
 static int64_t own_unit(KpFlow *f)
 {
-	const KpGame *g = f->session->g;
+	const KpGame *g = f->game.session->g;
 	int32_t vw, vh;
 	int64_t n, best = 0, best_d = INT64_MAX;
 	view_size(f, &vw, &vh);
 	for (n = g->lists[KP_LIST_ACTIVE].head; n > 0; n = kp_unit_get_next(g, n)) {
-		int64_t x = kp_unit_get_x(g, n) - f->cam_x, y = kp_unit_get_y(g, n) - f->cam_y, dd;
+		int64_t x = kp_unit_get_x(g, n) - f->view.cam_x, y = kp_unit_get_y(g, n) - f->view.cam_y, dd;
 		if (kp_unit_get_owner(g, n) != g->local_player || x < PICK_MARGIN || y < PICK_MARGIN || x >= vw - PICK_MARGIN
 			|| y >= vh - PICK_MARGIN) {
 			continue;
 		}
-		if (f->hud_on && kp_hud_pad_at(&f->hud, (int32_t)x, (int32_t)y) >= 0) continue;
-		if (kp_ui_pick_unit(f->ui, (int32_t)kp_unit_get_x(g, n), (int32_t)kp_unit_get_y(g, n)) != n) continue;
+		if (f->view.hud_on && kp_hud_pad_at(&f->view.hud, (int32_t)x, (int32_t)y) >= 0) continue;
+		if (kp_ui_pick_unit(f->view.ui, (int32_t)kp_unit_get_x(g, n), (int32_t)kp_unit_get_y(g, n)) != n) continue;
 		dd = (x - vw / 2) * (x - vw / 2) + (y - vh / 2) * (y - vh / 2);
 		if (dd < best_d) {
 			best_d = dd;
@@ -990,31 +991,31 @@ int kp_script_flow_act(KpFlow *f, KpScriptRun *run, const KpScriptStep *step, ch
 	int64_t n;
 	switch (step->op) {
 	case KP_SCRIPT_CAMERA:
-		if (!f->world) break;
+		if (!f->game.world) break;
 		view_size(f, &vw, &vh);
 		if (step->flag == KP_SCRIPT_CAMERA_AT) {
-			f->cam_x = step->p.x - vw / 2;
-			f->cam_y = step->p.y - vh / 2;
+			f->view.cam_x = step->p.x - vw / 2;
+			f->view.cam_y = step->p.y - vh / 2;
 		} else if (step->flag == KP_SCRIPT_CAMERA_BY) {
-			f->cam_x += step->p.x;
-			f->cam_y += step->p.y;
+			f->view.cam_x += step->p.x;
+			f->view.cam_y += step->p.y;
 		} else {
-			f->cam_x = f->cam_y = INT32_MAX; /* the clamp's bottom-right */
+			f->view.cam_x = f->view.cam_y = INT32_MAX; /* the clamp's bottom-right */
 		}
 		kp_flow_clamp_camera(f);
 		return 0;
 	case KP_SCRIPT_SEAT: return kp_flow_show_seat(f, (int)step->n, why, size);
 	case KP_SCRIPT_PAUSE:
 	case KP_SCRIPT_RESUME:
-		if (!f->session || !f->session->g) break;
-		if (step->op == KP_SCRIPT_PAUSE) kp_session_pause(f->session);
-		else kp_session_resume(f->session);
+		if (!f->game.session || !f->game.session->g) break;
+		if (step->op == KP_SCRIPT_PAUSE) kp_session_pause(f->game.session);
+		else kp_session_resume(f->game.session);
 		return 0;
 	case KP_SCRIPT_SAVE:
 	case KP_SCRIPT_LOAD: /* the flow's next frame saves or loads (as the save and load dialogs ask it) */
 		if (!in_game(f)) break;
 		if (!save_name_fits(step->text, why, size)) return -1;
-		snprintf(step->op == KP_SCRIPT_SAVE ? f->pending_save : f->pending_load, KP_PROFILE_SAVE_NAME, "%s", step->text);
+		snprintf(step->op == KP_SCRIPT_SAVE ? f->pending.save : f->pending.load, KP_PROFILE_SAVE_NAME, "%s", step->text);
 		return 0;
 	case KP_SCRIPT_LOAD_FILE:
 	case KP_SCRIPT_REPLAY:
@@ -1034,28 +1035,28 @@ int kp_script_flow_act(KpFlow *f, KpScriptRun *run, const KpScriptStep *step, ch
 	case KP_SCRIPT_MENU:
 	case KP_SCRIPT_OPTIONS_DIALOG:
 		if (!in_game(f)) break;
-		if (step->op == KP_SCRIPT_MENU) kp_ui_game_menu(f->ui, (int)step->id);
-		else kp_ui_options_dialog(f->ui, (int)step->id);
+		if (step->op == KP_SCRIPT_MENU) kp_ui_game_menu(f->view.ui, (int)step->id);
+		else kp_ui_options_dialog(f->view.ui, (int)step->id);
 		return 0;
 	case KP_SCRIPT_ACTIVATE: /* as its click does: the result, the menu's handler */
-		if (!f->ui) {
+		if (!f->view.ui) {
 			snprintf(why, size, "no interface");
 			return -1;
 		}
 		control_of(step->id, &dialog, &id);
-		if ((k = find_control(f->ui, dialog, id, &at)) < 0) {
+		if ((k = find_control(f->view.ui, dialog, id, &at)) < 0) {
 			char open[256];
 			kp_script_flow_dialogs(f, open, sizeof open);
 			snprintf(why, size, "no such control open (open: %s)", open);
 			return -1;
 		}
-		(void)kp_ui_send_user(f->ui, k, KP_UI_CLOSE, 0);
+		(void)kp_ui_send_user(f->view.ui, k, KP_UI_CLOSE, 0);
 		return 0;
 	case KP_SCRIPT_END_PLACEMENT:
 	case KP_SCRIPT_CANCEL_TARGETING:
 		if (!in_game(f)) break;
-		if (step->op == KP_SCRIPT_END_PLACEMENT) kp_ui_end_placement(f->ui);
-		else kp_ui_cancel_targeting(f->ui);
+		if (step->op == KP_SCRIPT_END_PLACEMENT) kp_ui_end_placement(f->view.ui);
+		else kp_ui_cancel_targeting(f->view.ui);
 		return 0;
 	case KP_SCRIPT_PICK:
 		if (!in_game(f) || !run) break;
@@ -1063,14 +1064,14 @@ int kp_script_flow_act(KpFlow *f, KpScriptRun *run, const KpScriptStep *step, ch
 			snprintf(why, size, "no unit of the player's on the screen to pick");
 			return -1;
 		}
-		run->picks[step->id] = kp_unit_ref(f->session->g, n);
-		run->pick_x[step->id] = kp_unit_get_x(f->session->g, n);
-		run->pick_y[step->id] = kp_unit_get_y(f->session->g, n);
+		run->picks[step->id] = kp_unit_ref(f->game.session->g, n);
+		run->pick_x[step->id] = kp_unit_get_x(f->game.session->g, n);
+		run->pick_y[step->id] = kp_unit_get_y(f->game.session->g, n);
 		return 0;
 	default:
 		return KP_SCRIPT_FLOW_NONE;
 	}
-	snprintf(why, size, "%s", f->session && f->session->failed ? f->session->error : "no game in play");
+	snprintf(why, size, "%s", f->game.session && f->game.session->failed ? f->game.session->error : "no game in play");
 	return -1;
 }
 
@@ -1191,7 +1192,7 @@ static void ui_list(const KpUiList *list, KpDumpLine emit, void *ud)
 
 static void ui_dialog(const KpFlow *f, int32_t d, KpDumpLine emit, void *ud)
 {
-	KpUi *ui = f->ui;
+	KpUi *ui = f->view.ui;
 	const KpUiControl *dc = &ui->controls[d];
 	const char *name;
 	size_t len = bin_stem(ui, d, &name);
@@ -1233,18 +1234,18 @@ int kp_script_flow_ui(const KpFlow *f, KpDumpLine emit, void *ud, char *why, siz
 	int32_t list[CANDIDATES], vw, vh;
 	int n, k;
 	Line l;
-	if (!f->ui) {
+	if (!f->view.ui) {
 		snprintf(why, size, "no interface");
 		return -1;
 	}
-	n = candidates(f->ui, list, CANDIDATES);
+	n = candidates(f->view.ui, list, CANDIDATES);
 	l.n = 0;
 	put(&l, "# ui: %s, the logical screen %dx%d", kp_flow_glue_active(f) ? "the glue" : in_game(f) ? "a game" : "no game in play",
-		(int)f->world_w, (int)f->world_h);
-	if (f->world && !kp_flow_glue_active(f)) {
+		(int)f->screen.world_w, (int)f->screen.world_h);
+	if (f->game.world && !kp_flow_glue_active(f)) {
 		view_size(f, &vw, &vh);
-		put(&l, ", the view %dx%d centred on %lld,%lld", (int)vw, (int)vh, (long long)(f->cam_x + vw / 2),
-			(long long)(f->cam_y + vh / 2));
+		put(&l, ", the view %dx%d centred on %lld,%lld", (int)vw, (int)vh, (long long)(f->view.cam_x + vw / 2),
+			(long long)(f->view.cam_y + vh / 2));
 	}
 	put(&l, "; %d %s, topmost first; a control is DIALOG.ID to `control`", n, n == 1 ? "dialog" : "dialogs");
 	emit_line(emit, ud, &l);

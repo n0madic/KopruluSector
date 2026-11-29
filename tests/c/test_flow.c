@@ -197,7 +197,7 @@ static int host_language_files(void *ctx, const char *locale, int fetch, char *e
 static int host_world_build(void *ctx, char *err, size_t err_size)
 {
 	Host *H = (Host *)ctx;
-	const KpMission *m = kp_session_mission(H->f.session);
+	const KpMission *m = kp_session_mission(H->f.game.session);
 	KpError e;
 	H->builds++;
 	if (H->fail_world) {
@@ -232,14 +232,14 @@ static void host_world_frame(void *ctx, int ticks, double fraction, int restart)
 	H->restarts += restart;
 	if (H->fail_game) {
 		H->fail_game = 0;
-		kp_game_fail(H->f.session->g, "the test's failure");
+		kp_game_fail(H->f.game.session->g, "the test's failure");
 	}
 }
 
 static void host_hud_map(void *ctx, KpHudMap *m)
 {
 	Host *H = (Host *)ctx;
-	const KpMission *mission = kp_session_mission(H->f.session);
+	const KpMission *mission = kp_session_mission(H->f.game.session);
 	m->tileset = &H->tileset;
 	m->palettes = &H->data->palettes;
 	m->tileset_index = (int)(mission->tileset & 7);
@@ -407,8 +407,8 @@ static Host *new_host(KpT *T)
 	f->identity = &H->identity;
 	f->profile = &H->profile;
 	f->pref = H->pref;
-	f->safe_w = f->full_w = SCREEN_W;
-	f->safe_h = f->full_h = SCREEN_H;
+	f->screen.safe_w = f->screen.full_w = SCREEN_W;
+	f->screen.safe_h = f->screen.full_h = SCREEN_H;
 	kp_flow_picture(f);
 	return H;
 }
@@ -432,7 +432,7 @@ static void init(Host *H)
 
 static const char *top(const Host *H, char *name, size_t size)
 {
-	return H->f.ui->open >= 0 ? kp_t_ui_bin(H->f.ui, H->f.ui->open, name, size) : "";
+	return H->f.view.ui->open >= 0 ? kp_t_ui_bin(H->f.view.ui, H->f.view.ui->open, name, size) : "";
 }
 
 /* Frames until the dialog bin is on top (then its slide and animations). */
@@ -483,14 +483,14 @@ static const KpDataMission *mission_entry(const Host *H, const char *name)
 
 static const char *current(const Host *H)
 {
-	if (H->f.current == KP_FLOW_CUSTOM) return H->f.custom_entry.name;
-	return H->f.current >= 0 ? H->data->missions[H->f.current].name : "";
+	if (H->f.game.current == KP_FLOW_CUSTOM) return H->f.custom.entry.name;
+	return H->f.game.current >= 0 ? H->data->missions[H->f.game.current].name : "";
 }
 
 /* What a menu screen leaves the host (the menus' end: KP_UI_MENU_*), taken by the next frame. */
 static void menus_end(Host *H, int action, int state, int mission, int cinematic, int expansion)
 {
-	KpUiMenus *m = &H->f.ui->menus;
+	KpUiMenus *m = &H->f.view.ui->menus;
 	m->screen = -1;
 	m->action = action;
 	m->state = state;
@@ -505,15 +505,15 @@ static void key(Host *H, char ch)
 {
 	char text[2] = { ch, '\0' };
 	uint16_t vk = (uint16_t)(ch >= 'a' && ch <= 'z' ? ch - 32 : ch);
-	kp_hud_key(H->f.ui, 1, vk, 0);
-	if (ch >= ' ') kp_hud_text(H->f.ui, text);
-	kp_hud_key(H->f.ui, 0, vk, 0);
+	kp_hud_key(H->f.view.ui, 1, vk, 0);
+	if (ch >= ' ') kp_hud_text(H->f.view.ui, text);
+	kp_hud_key(H->f.view.ui, 0, vk, 0);
 }
 
 /* A press and release at the centre of the top dialog's control id. */
 static void click(Host *H, int id)
 {
-	const KpUi *ui = H->f.ui;
+	const KpUi *ui = H->f.view.ui;
 	const KpUiControl *d, *k;
 	int32_t c, x, y;
 	kp_t_ok(H->T, ui->open >= 0, "glue: no dialog");
@@ -536,9 +536,9 @@ static void start_from_menu(Host *H, const char *name)
 {
 	menus_end(H, KP_UI_MENU_MISSION, PROTOSS_ROOM, mission_row(H, name), 0, strncmp(name, "exp", 3) == 0);
 	kp_t_eq_str(H->T, current(H), name, "the mission started");
-	kp_t_ok(H->T, H->f.playing && H->f.session && H->world, "its game and world stand");
+	kp_t_ok(H->T, H->f.game.playing && H->f.game.session && H->world, "its game and world stand");
 	kp_t_eq(H->T, H->f.glue.screen, KP_GLUE_ROOM, "its ready room");
-	kp_t_eq(H->T, H->f.hud_on, 0, "no console in the room");
+	kp_t_eq(H->T, H->f.view.hud_on, 0, "no console in the room");
 }
 
 /* The ready room's Start: the console. */
@@ -547,8 +547,8 @@ static void room_start(Host *H)
 	int k;
 	wait_for(H, PROTOSS_ROOM_BIN, ROOM_FRAMES);
 	key(H, 's');
-	for (k = 0; k < END_FRAMES && !H->f.hud_on; k++) frame(H);
-	kp_t_ok(H->T, H->f.hud_on, "the room's Start: the console (%s)", H->last_log);
+	for (k = 0; k < END_FRAMES && !H->f.view.hud_on; k++) frame(H);
+	kp_t_ok(H->T, H->f.view.hud_on, "the room's Start: the console (%s)", H->last_log);
 }
 
 /* The glue's game name in its console. */
@@ -561,7 +561,7 @@ static void play(Host *H, const char *name)
 /* A game event the next frame takes. */
 static void game_event(Host *H, int64_t kind, int64_t a, const char *text)
 {
-	kp_event(H->f.session->g, kind, a, 0, 0, text);
+	kp_event(H->f.game.session->g, kind, a, 0, 0, text);
 	frame(H);
 }
 
@@ -619,8 +619,8 @@ static void save(Host *H, const char *name)
 static void in_menus(const Host *H, int state, const char *what)
 {
 	kp_t_eq(H->T, H->f.glue.screen, KP_GLUE_MENUS, "%s: the menus", what);
-	kp_t_eq(H->T, H->f.ui->menus.state, state, "%s: the menus' state", what);
-	kp_t_ok(H->T, !H->f.playing && H->f.session == NULL && !H->world, "%s: no game, session or world", what);
+	kp_t_eq(H->T, H->f.view.ui->menus.state, state, "%s: the menus' state", what);
+	kp_t_ok(H->T, !H->f.game.playing && H->f.game.session == NULL && !H->world, "%s: no game, session or world", what);
 }
 
 /* --- the tests --- */
@@ -678,21 +678,22 @@ static void room_start_plays_the_game_in_the_glues_console(KpT *T)
 	Host *H = glue_host(T, 0);
 	KpUi *ui;
 	int stops, ticks;
-	ui = H->f.ui;
+	ui = H->f.view.ui;
 	stops = H->stops;
 	start_from_menu(H, EXPANSION_PROTOSS01);
 	kp_t_ok(T, H->stops > stops, "the glue's sounds stopped for the game's");
-	kp_t_ok(T, H->f.has_run && H->f.run.mission == mission_row(H, EXPANSION_PROTOSS01), "a run of its campaign");
-	kp_t_eq(T, H->f.glue_room, PROTOSS_ROOM, "the room's state kept for the game's restart");
+	kp_t_ok(T, H->f.campaign.has_run && H->f.campaign.run.mission == mission_row(H, EXPANSION_PROTOSS01),
+		"a run of its campaign");
+	kp_t_eq(T, H->f.game.glue_room, PROTOSS_ROOM, "the room's state kept for the game's restart");
 	frames(H, 50);
 	kp_t_eq(T, H->ticks, 0, "no steps in the room");
 	music_is(H, MUSIC_PROTOSS_ROOM, MUSIC_PROTOSS_ROOM, "the room");
 	room_start(H);
 	frame(H);
 	music_is(H, MUSIC_PROTOSS_GAME_FIRST, MUSIC_PROTOSS_GAME_LAST, "the game (RunGame stops the room's)");
-	kp_t_ok(T, H->f.ui == ui, "the glue's interface runs the console");
+	kp_t_ok(T, H->f.view.ui == ui, "the glue's interface runs the console");
 	kp_t_eq(T, kp_flow_glue_active(&H->f), 0, "no glue screen over the game");
-	kp_t_eq(T, H->f.fixed_screen, 0, "the game's screen");
+	kp_t_eq(T, H->f.screen.fixed, 0, "the game's screen");
 	ticks = H->ticks;
 	frames(H, 100);
 	kp_t_ok(T, H->ticks > ticks, "the game steps on the clock");
@@ -718,7 +719,7 @@ static void briefing_text_is_vector_text(KpT *T)
 	uint8_t codes[256];
 	int32_t k, id;
 	int n, inside = 0;
-	ui = H->f.ui;
+	ui = H->f.view.ui;
 	memset(codes, 1, sizeof codes);
 	kp_ui_set_vector_text(ui, 1, 1, codes);
 	start_from_menu(H, PROTOSS01);
@@ -783,7 +784,7 @@ static void scrolled_briefing_text_keeps_its_glyphs(KpT *T)
 	uint8_t codes[256];
 	int32_t id, height;
 	int n, inside = 0, scrolled = 0, most = 0;
-	ui = H->f.ui;
+	ui = H->f.view.ui;
 	memset(codes, 1, sizeof codes);
 	kp_ui_set_vector_text(ui, 1, 1, codes);
 	c = (KpUiCanvas *)calloc(1, sizeof *c);
@@ -826,17 +827,17 @@ static void room_cancel_leaves_no_game(KpT *T)
 	start_from_menu(H, EXPANSION_PROTOSS01);
 	wait_for(H, PROTOSS_ROOM_BIN, ROOM_FRAMES);
 	key(H, KEY_ESCAPE);
-	for (k = 0; k < END_FRAMES && H->f.playing; k++) frame(H);
+	for (k = 0; k < END_FRAMES && H->f.game.playing; k++) frame(H);
 	in_menus(H, KP_GLUE_EXPANSION_CAMPAIGN, "the room's Cancel");
 	snprintf(path, sizeof path, "%sreplays/LastReplay.rep", H->pref);
 	last = fopen(path, "rb");
 	kp_t_ok(T, last == NULL, "no LastReplay of a game the room cancelled");
 	if (last) fclose(last);
 	kp_t_eq(T, H->frees >= 1, 1, "the world freed");
-	kp_t_ok(T, H->f.ui->game == NULL, "the interface keeps no game");
+	kp_t_ok(T, H->f.view.ui->game == NULL, "the interface keeps no game");
 	frame(H);
 	music_is(H, MUSIC_TITLE, MUSIC_TITLE, "the room's Cancel (0x460ee0)");
-	kp_t_eq(T, H->f.ui->music.track, MUSIC_TITLE, "the interface's track the host's");
+	kp_t_eq(T, H->f.view.ui->music.track, MUSIC_TITLE, "the interface's track the host's");
 }
 
 /* The victory's answer: the campaign advances (the profile kept), the score screen, then its Continue starts the next
@@ -851,31 +852,31 @@ static void victory_goes_through_the_score_screen_to_the_next_game(KpT *T)
 	int count = 0, saves, builds, k;
 	play(H, EXPANSION_PROTOSS01);
 	/* what the campaign gives for the game as it stands */
-	run = H->f.run;
+	run = H->f.campaign.run;
 	progress = *kp_profile_progress(&H->profile);
 	kp_campaign_after_game(&H->data->campaign, &run, &progress, RESULT_VICTORY,
-		(const char *)H->f.session->g->trig.next_scenario, &step, cinematics, &count, KP_APP_STEP_CINEMATICS);
+		(const char *)H->f.game.session->g->trig.next_scenario, &step, cinematics, &count, KP_APP_STEP_CINEMATICS);
 	kp_t_eq(T, step.kind, KP_CAMPAIGN_STEP_MISSION, "the campaign goes on");
 	saves = H->profile_saves;
-	kp_event(H->f.session->g, KP_EVENT_GAME_RESULT, RESULT_VICTORY, 0, 0, NULL);
+	kp_event(H->f.game.session->g, KP_EVENT_GAME_RESULT, RESULT_VICTORY, 0, 0, NULL);
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_VICTORY, NULL);
 	glue_sleep(H);
-	kp_t_eq(T, H->f.hud_on, 0, "the console ended");
+	kp_t_eq(T, H->f.view.hud_on, 0, "the console ended");
 	kp_t_eq(T, H->f.glue.screen, KP_GLUE_SCORE, "the score screen");
 	kp_t_ok(T, H->profile_saves > saves, "the profile kept");
 	kp_t_ok(T, memcmp(kp_profile_progress(&H->profile), &progress, sizeof progress) == 0,
 		"the profile's progress as the campaign's");
-	kp_t_ok(T, H->f.has_next && H->f.next_mission == step.mission, "the next game");
-	kp_t_eq(T, H->f.step_cinematic_count, count, "the cinematic rows passed");
+	kp_t_ok(T, H->f.campaign.has_next && H->f.campaign.next_mission == step.mission, "the next game");
+	kp_t_eq(T, H->f.campaign.step_cinematic_count, count, "the cinematic rows passed");
 	wait_for(H, "rez\\gluscore.bin", MENU_FRAMES);
 	builds = H->builds;
 	click(H, SCORE_CONTINUE);
 	for (k = 0; k < END_FRAMES && H->builds == builds; k++) frame(H);
-	kp_t_eq(T, H->f.run.mission, step.mission, "the run the campaign advanced to");
-	kp_t_ok(T, memcmp(&H->f.run, &run, sizeof run) == 0, "the run as the campaign's");
-	kp_t_eq(T, H->data->missions[H->f.current].index, step.mission, "the next mission");
+	kp_t_eq(T, H->f.campaign.run.mission, step.mission, "the run the campaign advanced to");
+	kp_t_ok(T, memcmp(&H->f.campaign.run, &run, sizeof run) == 0, "the run as the campaign's");
+	kp_t_eq(T, H->data->missions[H->f.game.current].index, step.mission, "the next mission");
 	kp_t_eq(T, H->f.glue.screen, KP_GLUE_ROOM, "its ready room");
-	kp_t_eq(T, H->f.has_continue, 0, "the continuation taken");
+	kp_t_eq(T, H->f.campaign.has_continue, 0, "the continuation taken");
 	kp_t_eq(T, H->cine_starts, 0, "no pack: no cinematics");
 }
 
@@ -891,19 +892,19 @@ static void victory_without_a_step_opens_the_main_menu(KpT *T)
 		int k;
 		play(H, part == 0 ? PROTOSS01 : EXPANSION_PROTOSS01);
 		if (part == 0) {
-			H->f.has_run = 0;
+			H->f.campaign.has_run = 0;
 		} else {
-			kp_t_ok(T, H->f.has_run && H->f.run.expansion != 0, "the expansion's run");
-			H->f.run.row.table = -1;
-			H->f.run.mission = NO_ROW;
+			kp_t_ok(T, H->f.campaign.has_run && H->f.campaign.run.expansion != 0, "the expansion's run");
+			H->f.campaign.run.row.table = -1;
+			H->f.campaign.run.mission = NO_ROW;
 		}
-		H->f.step_glue = KP_GLUE_EXPANSION_CAMPAIGN; /* the end of the game before's campaign */
-		kp_event(H->f.session->g, KP_EVENT_GAME_RESULT, RESULT_VICTORY, 0, 0, NULL);
+		H->f.campaign.step_glue = KP_GLUE_EXPANSION_CAMPAIGN; /* the end of the game before's campaign */
+		kp_event(H->f.game.session->g, KP_EVENT_GAME_RESULT, RESULT_VICTORY, 0, 0, NULL);
 		game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_VICTORY, NULL);
 		glue_sleep(H);
 		kp_t_eq(T, H->f.glue.screen, KP_GLUE_SCORE, "the score screen");
-		kp_t_eq(T, H->f.has_next, 0, "no next game");
-		kp_t_eq(T, H->f.step_glue, KP_GLUE_MAIN, "no step of its own");
+		kp_t_eq(T, H->f.campaign.has_next, 0, "no next game");
+		kp_t_eq(T, H->f.campaign.step_glue, KP_GLUE_MAIN, "no step of its own");
 		wait_for(H, "rez\\gluscore.bin", MENU_FRAMES);
 		click(H, SCORE_CONTINUE);
 		for (k = 0; k < END_FRAMES && H->f.glue.screen != KP_GLUE_MENUS; k++) frame(H);
@@ -925,17 +926,17 @@ static void score_screen_lists_every_player_and_the_games_time(KpT *T)
 		double started;
 		int k, p, computers = 0, listed = 0;
 		play(H, PROTOSS01);
-		g = H->f.session->g;
+		g = H->f.game.session->g;
 		frames(H, 60);
-		H->f.game_started_at -= GAME_SECONDS;
-		started = H->f.game_started_at;
+		H->f.game.started_at -= GAME_SECONDS;
+		started = H->f.game.started_at;
 		kp_exec_cheat(g, kp_cheats(g) | (part == 0 ? KP_CHEAT_NO_COW_LEVEL : KP_CHEAT_GAME_OVER_MAN));
-		for (k = 0; k < RESULT_FRAMES && !H->f.ui->result_open; k++) frame(H);
-		kp_t_ok(T, H->f.ui->result_open, "part %d: the result dialog", part);
+		for (k = 0; k < RESULT_FRAMES && !H->f.view.ui->result_open; k++) frame(H);
+		kp_t_ok(T, H->f.view.ui->result_open, "part %d: the result dialog", part);
 		game_event(H, KP_EVENT_GAME_EXIT, part == 0 ? KP_UI_EXIT_VICTORY : KP_UI_EXIT_DEFEAT, NULL);
 		glue_sleep(H);
 		kp_t_eq(T, H->f.glue.screen, KP_GLUE_SCORE, "part %d: the score screen", part);
-		d = &H->f.ui->score.data;
+		d = &H->f.view.ui->score.data;
 		kp_t_ok(T, d->elapsed >= GAME_SECONDS && d->elapsed <= (uint32_t)(H->now - started),
 			"part %d: the game's %u s (%u)", part, (unsigned)GAME_SECONDS, (unsigned)d->elapsed);
 		for (p = 0; p < 8; p++) {
@@ -984,8 +985,8 @@ static const char *mission_with_step(Host *H, int kind, int *count, KpCampaignRu
 /* The game's victory, its next scenario cleared as mission_with_step assumed: its score screen. */
 static void win(Host *H)
 {
-	memset(H->f.session->g->trig.next_scenario, 0, sizeof H->f.session->g->trig.next_scenario);
-	kp_event(H->f.session->g, KP_EVENT_GAME_RESULT, RESULT_VICTORY, 0, 0, NULL);
+	memset(H->f.game.session->g->trig.next_scenario, 0, sizeof H->f.game.session->g->trig.next_scenario);
+	kp_event(H->f.game.session->g, KP_EVENT_GAME_RESULT, RESULT_VICTORY, 0, 0, NULL);
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_VICTORY, NULL);
 	glue_sleep(H);
 }
@@ -1002,7 +1003,7 @@ static void score_cinematics_play_before_the_next_game(KpT *T)
 	kp_t_ok(T, name != NULL, "a mission with cinematic rows after it");
 	play(H, name);
 	win(H);
-	kp_t_eq(T, H->f.step_cinematic_count, count, "the rows passed");
+	kp_t_eq(T, H->f.campaign.step_cinematic_count, count, "the rows passed");
 	wait_for(H, "rez\\gluscore.bin", MENU_FRAMES);
 	builds = H->builds;
 	click(H, SCORE_CONTINUE);
@@ -1025,19 +1026,19 @@ static void restart_plays_the_mission_again_from_its_room(KpT *T)
 	KpCampaignRun run;
 	int builds;
 	play(H, EXPANSION_PROTOSS01);
-	run = H->f.run;
+	run = H->f.campaign.run;
 	builds = H->builds;
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_RESTART, NULL);
-	kp_t_eq(T, H->f.hud_on, 0, "the console ended");
-	kp_t_ok(T, H->f.after_game, "the glue goes on after its Sleep");
+	kp_t_eq(T, H->f.view.hud_on, 0, "the console ended");
+	kp_t_ok(T, H->f.after.game, "the glue goes on after its Sleep");
 	kp_t_eq(T, H->builds, builds, "no game during the Sleep");
 	glue_sleep(H);
 	kp_t_eq(T, H->builds, builds + 1, "the game again");
 	kp_t_eq_str(T, current(H), EXPANSION_PROTOSS01, "the same mission");
-	kp_t_ok(T, memcmp(&H->f.run, &run, sizeof run) == 0, "the same run");
+	kp_t_ok(T, memcmp(&H->f.campaign.run, &run, sizeof run) == 0, "the same run");
 	kp_t_eq(T, H->f.glue.screen, KP_GLUE_ROOM, "its ready room");
-	kp_t_eq(T, H->f.glue_room, PROTOSS_ROOM, NULL);
-	kp_t_eq(T, H->f.has_continue, 0, "the continuation taken");
+	kp_t_eq(T, H->f.game.glue_room, PROTOSS_ROOM, NULL);
+	kp_t_eq(T, H->f.campaign.has_continue, 0, "the continuation taken");
 }
 
 /* The in-game menus' Quit Mission: the campaign menu of the run's campaign (the expansion's, the original's). */
@@ -1121,7 +1122,7 @@ static void load_replay_lists_refuses_and_plays_the_last_game(KpT *T)
 	kp_t_ok(T, (junk = fopen(path, "wb")) != NULL, "%s", path);
 	fputs("no replay", junk);
 	fclose(junk);
-	ui = H->f.ui;
+	ui = H->f.view.ui;
 	m = &ui->menus;
 	kp_t_eq(T, ui->list_entries(ui->host, ui), 2 + 2 + TAIL_VARIANTS, "the folder's two folders and files");
 	kp_t_ok(T, m->entries[0].kind == KP_UI_ENTRY_FOLDER && strcmp(m->entries[0].file, "Empty") == 0
@@ -1168,9 +1169,9 @@ static void load_replay_lists_refuses_and_plays_the_last_game(KpT *T)
 	menus_end(H, KP_UI_MENU_REPLAY, KP_GLUE_CAMPAIGN, 0, 0, 0);
 	kp_t_eq(T, H->builds, builds + 1, "the replay's game");
 	kp_t_eq_str(T, current(H), PROTOSS01, "its mission");
-	kp_t_ok(T, H->f.playing_replay, "played from the file");
-	kp_t_ok(T, H->f.session->g->w->replay, "in a replay's mode");
-	kp_t_ok(T, H->f.hud_on && !kp_flow_glue_active(&H->f), "the console at once, no ready room");
+	kp_t_ok(T, H->f.replay.playing, "played from the file");
+	kp_t_ok(T, H->f.game.session->g->w->replay, "in a replay's mode");
+	kp_t_ok(T, H->f.view.hud_on && !kp_flow_glue_active(&H->f), "the console at once, no ready room");
 	kp_t_eq(T, H->quits, 0, NULL);
 }
 
@@ -1207,7 +1208,7 @@ static void load_replay_plays_a_custom_maps_replay(KpT *T)
 	snprintf(path, sizeof path, "%sreplays/unloadable.rep", H->pref);
 	kp_t_ok(T, kp_write_file_atomic(path, out, out_size, &err) == 0, "%s", err.msg);
 	free(out);
-	ui = H->f.ui;
+	ui = H->f.view.ui;
 	m = &ui->menus;
 	(void)ui->list_entries(ui->host, ui);
 	for (k = 0; k < m->entry_count; k++) {
@@ -1219,14 +1220,15 @@ static void load_replay_plays_a_custom_maps_replay(KpT *T)
 	kp_t_eq(T, ui->check_replay(ui->host, custom), 0, "a custom map's replay accepted");
 	m->replay_choice = custom;
 	menus_end(H, KP_UI_MENU_REPLAY, KP_GLUE_CAMPAIGN, 0, 0, 0);
-	kp_t_eq(T, H->f.current, KP_FLOW_CUSTOM, "the custom map's game");
-	kp_t_ok(T, strncmp(H->f.custom_entry.key, "maps/", 5) == 0, "its key: %s", H->f.custom_entry.key);
-	kp_t_ok(T, H->f.playing_replay && H->f.session && H->f.session->g && H->f.session->g->w->replay, "played from the file");
-	kp_t_eq(T, kp_scalar(H->f.session->g, KP_MISSION_INDEX), 0, "row 0");
-	kp_t_eq(T, H->f.session->host.data.mission.load, KP_CHK_UMS, "its map read for Use Map Settings (the template's)");
-	kp_t_ok(T, H->f.hud_on, "the console at once");
+	kp_t_eq(T, H->f.game.current, KP_FLOW_CUSTOM, "the custom map's game");
+	kp_t_ok(T, strncmp(H->f.custom.entry.key, "maps/", 5) == 0, "its key: %s", H->f.custom.entry.key);
+	kp_t_ok(T, H->f.replay.playing && H->f.game.session && H->f.game.session->g && H->f.game.session->g->w->replay, "played from the file");
+	kp_t_eq(T, kp_scalar(H->f.game.session->g, KP_MISSION_INDEX), 0, "row 0");
+	kp_t_eq(T, H->f.game.session->host.data.mission.load, KP_CHK_UMS,
+		"its map read for Use Map Settings (the template's)");
+	kp_t_ok(T, H->f.view.hud_on, "the console at once");
 	frames(H, 30);
-	kp_t_ok(T, H->f.session->g != NULL && !H->f.session->failed, "it plays: %s", H->f.session->error);
+	kp_t_ok(T, H->f.game.session->g != NULL && !H->f.game.session->failed, "it plays: %s", H->f.game.session->error);
 	kp_t_eq(T, H->quits, 0, NULL);
 }
 
@@ -1276,7 +1278,7 @@ static void load_replay_imports_and_exports(KpT *T)
 	snprintf(path, sizeof path, "%sreplays/LastReplay.rep", H->pref);
 	kp_t_ok(T, (bytes = kp_read_file(path, &size)) != NULL && size > 0, "%s written", path);
 	if (!bytes) return;
-	ui = H->f.ui;
+	ui = H->f.view.ui;
 	m = &ui->menus;
 	kp_t_ok(T, ui->import_file != NULL && ui->export_replay != NULL, "the buttons offered with the host's picker");
 	ui->import_file(ui->host);
@@ -1333,7 +1335,7 @@ static void save_replay_writes_the_replays_folder(KpT *T)
 	static const uint8_t LAST[] = "the last game's replay", OLD[] = "an older replay";
 	static const char *const REFUSED[] = { "a/b", "a\\b", "..", ".", "" };
 	Host *H = glue_host(T, 0);
-	KpUi *ui = H->f.ui;
+	KpUi *ui = H->f.view.ui;
 	char dir[400], path[400];
 	int syncs, list;
 	size_t k;
@@ -1398,7 +1400,7 @@ static void save_replay_lists_in_the_file_systems_order(KpT *T)
 		"\xd0\xaf\xd1\x80\xd1\x83\xd1\x81" };
 	static const uint8_t BYTES[] = "a replay";
 	Host *H = glue_host(T, 0);
-	KpUi *ui = H->f.ui;
+	KpUi *ui = H->f.view.ui;
 	char dir[400], path[400];
 	int list;
 	size_t k, n = sizeof LISTED / sizeof LISTED[0];
@@ -1527,7 +1529,7 @@ static const KpUiMapEntry *listed_entry(const KpUi *ui, const char *file)
 static void network_saves_list_and_resume_by_id(KpT *T)
 {
 	Host *H = glue_host(T, 0);
-	KpUi *ui = H->f.ui;
+	KpUi *ui = H->f.view.ui;
 	KpUiMenus *m = &ui->menus;
 	const KpUiMapEntry *e;
 	KpNetGameSave out;
@@ -1624,7 +1626,7 @@ static Host *logged_in_host(KpT *T, const char *name)
 	snprintf(H->profile.name, sizeof H->profile.name, "%s", name);
 	init(H);
 	wait_for(H, "rez\\glumain.bin", MENU_FRAMES);
-	snprintf(H->f.ui->menus.player, sizeof H->f.ui->menus.player, "%s", name);
+	snprintf(H->f.view.ui->menus.player, sizeof H->f.view.ui->menus.player, "%s", name);
 	return H;
 }
 
@@ -1643,7 +1645,7 @@ static void to_play_custom(Host *H, int expansion)
 {
 	char name[128];
 	int k;
-	if (H->f.ui->menus.state == KP_GLUE_MAIN) {
+	if (H->f.view.ui->menus.state == KP_GLUE_MAIN) {
 		click(H, MAIN_SINGLE);
 		for (k = 0; k < MENU_FRAMES; k++) {
 			top(H, name, sizeof name);
@@ -1675,7 +1677,7 @@ static int32_t open_control(const KpUi *ui, int id)
  * the top of a list that opens upward), the release selects it. */
 static void combo_pick(Host *H, int32_t c, int k)
 {
-	const KpUi *ui = H->f.ui;
+	const KpUi *ui = H->f.view.ui;
 	const KpUiControl *d = &ui->controls[ui->open], *b = &ui->controls[c];
 	int32_t ox = H->f.glue.place_x + d->left, oy = H->f.glue.place_y + d->top;
 	int32_t x = ox + (b->left + b->right) / 2, y = oy + (b->top + b->bottom) / 2, row, start, ty;
@@ -1792,8 +1794,8 @@ static void custom_list_is_the_originals(const KpUi *ui, const KpJson *screen, i
 /* Ok's races (ApplyCustomGameRaces 0x455020) and lobby against the golden's setup. */
 static void custom_lobby_is_the_originals(const Host *H, const KpJson *v, const char *name, KpBuf *bad)
 {
-	const KpUiCreate *c = &H->f.ui->menus.create;
-	const KpGameSetup *got = &H->f.custom_setup;
+	const KpUiCreate *c = &H->f.view.ui->menus.create;
+	const KpGameSetup *got = &H->f.custom.setup;
 	const KpJson *races = kp_json_get(v, "custom_races");
 	KpGameSetup want;
 	KpError err;
@@ -1809,7 +1811,7 @@ static void custom_lobby_is_the_originals(const Host *H, const KpJson *v, const 
 		}
 		if (!same) kp_buf_printf(bad, "%s: Ok's races are not the original's custom races; ", name);
 	}
-	if (!H->f.has_custom_setup) {
+	if (!H->f.custom.has_setup) {
 		kp_buf_printf(bad, "%s: no lobby (%s); ", name, H->last_log);
 		return;
 	}
@@ -1859,7 +1861,7 @@ static void play_custom_screens_are_the_originals(KpT *T)
 			continue;
 		}
 		H = logged_in_host(T, CUSTOM_PROFILE);
-		ui = H->f.ui;
+		ui = H->f.view.ui;
 		ui->import_file = NULL; /* Import is Koprulu's: the screen as a platform without a file picker shows it */
 		snprintf(H->flags.res_dirs[0], sizeof H->flags.res_dirs[0], "%s", root);
 		H->flags.res_dir_count = 1;
@@ -1896,12 +1898,12 @@ static void play_custom_screens_are_the_originals(KpT *T)
 		for (id = CUSTOM_FIRST_LIST; id <= CUSTOM_LAST_LIST; id++) custom_list_is_the_originals(ui, screen, id, name, bad);
 		custom_screen_is_the_originals(ui, kp_json_get(lobby, "capture"), name, bad);
 		click(H, CUSTOM_OK);
-		for (j = 0; j < END_FRAMES && !H->f.has_custom_setup; j++) frame(H);
+		for (j = 0; j < END_FRAMES && !H->f.custom.has_setup; j++) frame(H);
 		custom_lobby_is_the_originals(H, kp_json_get(g, "setup"), name, bad);
-		if (H->f.has_custom_setup && kp_template_ums(H->f.custom_setup.template_record)) {
+		if (H->f.custom.has_setup && kp_template_ums(H->f.custom.setup.template_record)) {
 			kp_t_ok(T, H->f.glue.screen == KP_GLUE_ROOM, "%s: Use Map Settings opens the ready room", name);
-		} else if (H->f.has_custom_setup) {
-			kp_t_ok(T, H->f.current == KP_FLOW_CUSTOM && H->f.hud_on, "%s: a melee game at once (%s)", name, H->last_log);
+		} else if (H->f.custom.has_setup) {
+			kp_t_ok(T, H->f.game.current == KP_FLOW_CUSTOM && H->f.view.hud_on, "%s: a melee game at once (%s)", name, H->last_log);
 		}
 	}
 	kp_t_ok(T, bad->size == 0, "Play Custom differs from the original's: %s", kp_buf_text(bad));
@@ -1938,7 +1940,7 @@ static void write_custom_map(Host *H, const char *name, const uint8_t *chk, size
 /* Play Custom's game of the preselected map (the folder's first) with Use Map Settings, up to its console. */
 static void play_custom_ums(Host *H)
 {
-	KpUi *ui = H->f.ui;
+	KpUi *ui = H->f.view.ui;
 	int32_t types;
 	int k, ums = -1;
 	to_play_custom(H, 0);
@@ -1952,16 +1954,16 @@ static void play_custom_ums(Host *H)
 	frames(H, CUSTOM_PICK_FRAMES);
 	click(H, CUSTOM_OK);
 	room_start(H);
-	kp_t_eq(H->T, H->f.current, KP_FLOW_CUSTOM, "the custom map's game");
+	kp_t_eq(H->T, H->f.game.current, KP_FLOW_CUSTOM, "the custom map's game");
 }
 
 /* The game won with next (a next scenario's name, "" none), then the score screen's Continue. */
 static void custom_win(Host *H, const char *next)
 {
-	uint8_t *name = H->f.session->g->trig.next_scenario;
+	uint8_t *name = H->f.game.session->g->trig.next_scenario;
 	memset(name, 0, KP_NEXT_SCENARIO);
 	memcpy(name, next, strlen(next));
-	kp_event(H->f.session->g, KP_EVENT_GAME_RESULT, RESULT_VICTORY, 0, 0, NULL);
+	kp_event(H->f.game.session->g, KP_EVENT_GAME_RESULT, RESULT_VICTORY, 0, 0, NULL);
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_VICTORY, NULL);
 	glue_sleep(H);
 	wait_for(H, "rez\\gluscore.bin", MENU_FRAMES);
@@ -1994,26 +1996,26 @@ static void custom_games_end_in_the_next_scenario_or_the_campaign_menu(KpT *T)
 	custom_win(H, NEXT_SECOND);
 	for (k = 0; k < END_FRAMES && H->f.glue.screen != KP_GLUE_ROOM; k++) frame(H);
 	kp_t_eq(T, H->f.glue.screen, KP_GLUE_ROOM, "the next scenario's ready room (%s)", H->last_log);
-	kp_t_eq(T, H->f.glue_room, PROTOSS_ROOM, "the player's race's");
+	kp_t_eq(T, H->f.game.glue_room, PROTOSS_ROOM, "the player's race's");
 	kp_t_eq_str(T, current(H), NEXT_SECOND, "the next scenario's map");
-	kp_t_ok(T, kp_template_ums(H->f.custom_setup.template_record), "with the Use Map Settings template");
+	kp_t_ok(T, kp_template_ums(H->f.custom.setup.template_record), "with the Use Map Settings template");
 	snprintf(name, sizeof name, "%smaps/%s", H->pref, NEXT_SECOND);
-	kp_t_eq_str(T, H->f.custom_path, name, "its file, the next one's folder");
+	kp_t_eq_str(T, H->f.custom.path, name, "its file, the next one's folder");
 	room_start(H);
 	/* a next scenario that is no map: 0x6a over the campaign menu */
 	custom_win(H, "missing.scm");
 	for (k = 0; k < END_FRAMES && H->f.glue.screen != KP_GLUE_MENUS; k++) frame(H);
 	in_menus(H, KP_GLUE_CAMPAIGN, "a next scenario that is no map");
-	kp_t_eq(T, H->f.ui->menus.net_error, NET_NEXT_SCENARIO, "network.tbl's 0x6a deferred");
+	kp_t_eq(T, H->f.view.ui->menus.net_error, NET_NEXT_SCENARIO, "network.tbl's 0x6a deferred");
 	wait_for(H, "rez\\glupok.bin", MENU_FRAMES);
-	kp_t_eq(T, H->f.ui->menus.net_error, 0, "shown by the campaign menu");
+	kp_t_eq(T, H->f.view.ui->menus.net_error, 0, "shown by the campaign menu");
 	/* a next scenario out of the map's folder, though its path names a map: 0x6a as well */
 	key(H, '\r'); /* the popup's Ok */
 	play_custom_ums(H);
 	custom_win(H, "../maps/" NEXT_FIRST);
 	for (k = 0; k < END_FRAMES && H->f.glue.screen != KP_GLUE_MENUS; k++) frame(H);
 	in_menus(H, KP_GLUE_CAMPAIGN, "a next scenario out of the folder");
-	kp_t_eq(T, H->f.ui->menus.net_error, NET_NEXT_SCENARIO, "network.tbl's 0x6a deferred (%s)", H->last_log);
+	kp_t_eq(T, H->f.view.ui->menus.net_error, NET_NEXT_SCENARIO, "network.tbl's 0x6a deferred (%s)", H->last_log);
 	kp_t_eq(T, H->quits, 0, NULL);
 }
 
@@ -2026,7 +2028,7 @@ static void custom_games_end_in_the_next_scenario_or_the_campaign_menu(KpT *T)
 /* The menus' load screen's Ok on the save of name (the logged-in ID's list), its game loaded in that frame. */
 static void glue_load(Host *H, const char *name)
 {
-	KpUiMenus *m = &H->f.ui->menus;
+	KpUiMenus *m = &H->f.view.ui->menus;
 	int k;
 	for (k = 0; k < m->save_count && strcmp(m->saves[k], name) != 0; k++) {}
 	kp_t_ok(H->T, k < m->save_count, "%s listed", name);
@@ -2054,8 +2056,8 @@ static void custom_saves_find_their_maps_folder(KpT *T)
 	write_custom_map(H, CUSTOM_SUB NEXT_SECOND, chk, size);
 	snprintf(path, sizeof path, "%smaps/" CUSTOM_SUB NEXT_FIRST, H->pref);
 	kp_t_eq(T, kp_flow_play_map(&H->f, path, TYPE_UMS_TEXT, why, sizeof why), 0, "%s", why);
-	for (k = 0; k < END_FRAMES && !H->f.hud_on; k++) frame(H);
-	kp_t_eq_str(T, H->f.custom_key, "maps/" CUSTOM_SUB NEXT_FIRST, "the saves' name: the path below the maps' folder");
+	for (k = 0; k < END_FRAMES && !H->f.view.hud_on; k++) frame(H);
+	kp_t_eq_str(T, H->f.custom.key, "maps/" CUSTOM_SUB NEXT_FIRST, "the saves' name: the path below the maps' folder");
 	save(H, "customsave");
 	save_path(H, "customsave", path, sizeof path);
 	kp_t_ok(T, (bytes = kp_read_file(path, &n)) != NULL, "%s", path);
@@ -2067,17 +2069,17 @@ static void custom_saves_find_their_maps_folder(KpT *T)
 	for (k = 0; k < END_FRAMES && H->f.glue.screen != KP_GLUE_MENUS; k++) frame(H);
 	frames(H, 2);
 	glue_load(H, "customsave");
-	kp_t_ok(T, H->f.session != NULL, "the saved game (%s)", H->last_log);
-	if (!H->f.session) return;
-	kp_t_eq(T, H->f.session->loads, 1, "the save loaded (%s)", H->last_log);
+	kp_t_ok(T, H->f.game.session != NULL, "the saved game (%s)", H->last_log);
+	if (!H->f.game.session) return;
+	kp_t_eq(T, H->f.game.session->loads, 1, "the save loaded (%s)", H->last_log);
 	snprintf(path, sizeof path, "%smaps/" CUSTOM_SUB NEXT_FIRST, H->pref);
-	kp_t_eq_str(T, H->f.custom_path, path, "the file the save's name resolves to");
-	kp_t_ok(T, H->f.custom_map && H->f.custom_map->mpq, "the file's archive: its sounds");
+	kp_t_eq_str(T, H->f.custom.path, path, "the file the save's name resolves to");
+	kp_t_ok(T, H->f.custom.map && H->f.custom.map->mpq, "the file's archive: its sounds");
 	custom_win(H, NEXT_SECOND);
 	for (k = 0; k < END_FRAMES && H->f.glue.screen != KP_GLUE_ROOM; k++) frame(H);
 	kp_t_eq(T, H->f.glue.screen, KP_GLUE_ROOM, "the next scenario's ready room after a load (%s)", H->last_log);
 	snprintf(path, sizeof path, "%smaps/" CUSTOM_SUB NEXT_SECOND, H->pref);
-	kp_t_eq_str(T, H->f.custom_path, path, "the next scenario of the loaded map's folder");
+	kp_t_eq_str(T, H->f.custom.path, path, "the next scenario of the loaded map's folder");
 	room_start(H);
 	/* a map changed since its save */
 	save(H, "customchanged");
@@ -2091,16 +2093,16 @@ static void custom_saves_find_their_maps_folder(KpT *T)
 	write_custom_map(H, CUSTOM_SUB NEXT_SECOND, changed, size + sizeof extra);
 	free(changed);
 	glue_load(H, "customchanged");
-	kp_t_ok(T, H->f.session != NULL, "the saved game (%s)", H->last_log);
-	if (!H->f.session) return;
-	kp_t_eq(T, H->f.session->loads, 1, "the save loaded (%s)", H->last_log);
-	kp_t_ok(T, H->f.custom_map && !H->f.custom_map->mpq, "the save's scenario alone");
-	kp_t_eq_str(T, H->f.custom_path, path, "the file's path all the same");
+	kp_t_ok(T, H->f.game.session != NULL, "the saved game (%s)", H->last_log);
+	if (!H->f.game.session) return;
+	kp_t_eq(T, H->f.game.session->loads, 1, "the save loaded (%s)", H->last_log);
+	kp_t_ok(T, H->f.custom.map && !H->f.custom.map->mpq, "the save's scenario alone");
+	kp_t_eq_str(T, H->f.custom.path, path, "the file's path all the same");
 	custom_win(H, NEXT_FIRST);
 	for (k = 0; k < END_FRAMES && H->f.glue.screen != KP_GLUE_ROOM; k++) frame(H);
 	kp_t_eq(T, H->f.glue.screen, KP_GLUE_ROOM, "its next scenario's ready room (%s)", H->last_log);
 	snprintf(path, sizeof path, "%smaps/" CUSTOM_SUB NEXT_FIRST, H->pref);
-	kp_t_eq_str(T, H->f.custom_path, path, "in the same folder");
+	kp_t_eq_str(T, H->f.custom.path, path, "in the same folder");
 	free(chk);
 	kp_t_eq(T, H->quits, 0, NULL);
 }
@@ -2135,7 +2137,7 @@ static void koprulu_network_saves_list_and_resume(KpT *T)
 {
 	Host *H = logged_in_host(T, "Fenix");
 	const KpDataMission *mission = mission_entry(H, PROTOSS01);
-	KpUi *ui = H->f.ui;
+	KpUi *ui = H->f.view.ui;
 	KpUiMenus *m = &ui->menus;
 	const KpUiMapEntry *e;
 	KpNetGameSave rec, out;
@@ -2155,7 +2157,7 @@ static void koprulu_network_saves_list_and_resume(KpT *T)
 	free(chk);
 	snprintf(path, sizeof path, "%smaps/" NEXT_FIRST, H->pref);
 	kp_t_eq(T, kp_flow_play_map(&H->f, path, TYPE_UMS_TEXT, why, sizeof why), 0, "%s", why);
-	for (k = 0; k < END_FRAMES && !H->f.hud_on; k++) frame(H);
+	for (k = 0; k < END_FRAMES && !H->f.view.hud_on; k++) frame(H);
 	memset(&rec, 0, sizeof rec);
 	rec.header.save_id = 0x5151u;
 	snprintf(rec.header.name, sizeof rec.header.name, "Koprulu Game");
@@ -2167,8 +2169,8 @@ static void koprulu_network_saves_list_and_resume(KpT *T)
 	rec.rng_state = 0x99u;
 	rec.local_player = 1;
 	kp_netsave_netg_write(&rec, 0, "Resume", netg);
-	kp_t_eq(T, kp_save_encode_with(H->f.session, H->f.identity, NULL, NULL, KP_NETSAVE_NETG, netg, sizeof netg, &bytes,
-		&n, &err), 0, "%s", err.msg);
+	kp_t_eq(T, kp_save_encode_with(H->f.game.session, H->f.identity, NULL, NULL, KP_NETSAVE_NETG, netg, sizeof netg,
+		&bytes, &n, &err), 0, "%s", err.msg);
 	snprintf(path, sizeof path, "%smaps/save/Resume.mlt", H->pref);
 	write_bytes(T, path, bytes, n);
 	snprintf(path, sizeof path, "%smaps/save/Older.mlt", H->pref);
@@ -2199,9 +2201,9 @@ static void koprulu_network_saves_list_and_resume(KpT *T)
 	kp_t_ok(T, kp_flow_find_save(&H->f, 0x5151u, &out), "the save found by its ID (%s)", H->last_log);
 	kp_t_ok(T, out.rng_state == 0x99u && out.local_player == 1, "its NETG");
 	snprintf(path, sizeof path, "%smaps/save/Older.mlt", H->pref);
-	kp_t_eq_str(T, H->f.net_load, path, "the file the game loads");
+	kp_t_eq_str(T, H->f.net.load, path, "the file the game loads");
 	kp_t_ok(T, !kp_flow_find_save(&H->f, 0x4444u, &out), "no save of another ID");
-	kp_t_eq_str(T, H->f.net_load, "", "and no file to load");
+	kp_t_eq_str(T, H->f.net.load, "", "and no file to load");
 	m->expansion = 1;
 	kp_t_ok(T, !kp_flow_find_save(&H->f, 0x5151u, &out), "the original game's save is not Brood War's");
 	m->expansion = 0;
@@ -2213,7 +2215,7 @@ static void koprulu_network_saves_list_and_resume(KpT *T)
 	kp_t_ok(T, e && e->status == 1 && e->description == 67, "a save of other data: another version");
 	H->f.identity = &H->identity;
 	/* the in-game save dialogs of a network game */
-	H->f.net_game = 1;
+	H->f.net.game = 1;
 	kp_t_ok(T, ui->delete_save(ui->host, "Missing"), "a missing file is deleted");
 	kp_t_eq(T, m->save_count, 2, "maps/save's saves of Koprulu");
 	kp_t_ok(T, m->save_count == 2 && strcmp(m->saves[0], "Resume") == 0 && strcmp(m->saves[1], "Older") == 0,
@@ -2223,7 +2225,7 @@ static void koprulu_network_saves_list_and_resume(KpT *T)
 	snprintf(path, sizeof path, "%smaps/save/Resume.mlt", H->pref);
 	kp_t_ok(T, !file_exists(path), "removes the file");
 	kp_t_ok(T, m->save_count == 1 && strcmp(m->saves[0], "Older") == 0, "and the name");
-	H->f.net_game = 0;
+	H->f.net.game = 0;
 }
 
 /* A network game whose session fails (a core refusal; a turn that does not split, a resumed save that does not load):
@@ -2237,20 +2239,20 @@ static void a_failed_network_game_leaves_storms_game(KpT *T)
 	Host *H = logged_in_host(T, "Fenix");
 	const uint8_t *text;
 	play(H, PROTOSS01);
-	if (!H->f.session) return;
-	H->f.net_game = 1;
-	H->f.net_left = 0;
+	if (!H->f.game.session) return;
+	H->f.net.game = 1;
+	H->f.net.left = 0;
 	frame(H);
-	kp_t_eq(T, H->f.net_left, 0, "a game that runs stays in Storm's game");
-	H->f.session->failed = 1;
-	snprintf(H->f.session->error, sizeof H->f.session->error, "%s", "a test refusal");
+	kp_t_eq(T, H->f.net.left, 0, "a game that runs stays in Storm's game");
+	H->f.game.session->failed = 1;
+	snprintf(H->f.game.session->error, sizeof H->f.game.session->error, "%s", "a test refusal");
 	frame(H);
-	kp_t_eq(T, H->f.net_left, 1, "the failed game leaves Storm's game");
+	kp_t_eq(T, H->f.net.left, 1, "the failed game leaves Storm's game");
 	kp_t_ok(T, strstr(H->last_log, "a test refusal") != NULL, "and says why (%s)", H->last_log);
-	text = kp_ui_tbl(H->f.ui, KP_UI_NETWORK, NETTBL_NETWORK_ERROR);
-	kp_t_ok(T, text != NULL && strcmp((const char *)H->f.ui->lines.text[ERROR_LINE], (const char *)text) == 0,
-		"the error line: \"%s\"", (const char *)H->f.ui->lines.text[ERROR_LINE]);
-	H->f.net_game = 0;
+	text = kp_ui_tbl(H->f.view.ui, KP_UI_NETWORK, NETTBL_NETWORK_ERROR);
+	kp_t_ok(T, text != NULL && strcmp((const char *)H->f.view.ui->lines.text[ERROR_LINE], (const char *)text) == 0,
+		"the error line: \"%s\"", (const char *)H->f.view.ui->lines.text[ERROR_LINE]);
+	H->f.net.game = 0;
 }
 
 /* --- a network game's flow over a Storm of the test's --- */
@@ -2433,7 +2435,7 @@ static void loop_network_game(Host *H, LoopStorm *l)
 {
 	KpT *T = H->T;
 	const KpDataMission *mission = mission_entry(H, PROTOSS01);
-	KpNetPlay *p = H->f.netplay;
+	KpNetPlay *p = H->f.net.play;
 	KpNetGame *ng = &p->game;
 	const KpTemplate *ums = NULL;
 	KpNetGameHooks hooks;
@@ -2482,9 +2484,9 @@ static void loop_network_game(Host *H, LoopStorm *l)
 		ng->storm_slot[k] = (uint8_t)k;
 		ng->players[k].state = 1;
 	}
-	H->f.ui->menus.multiplayer = 1;
+	H->f.view.ui->menus.multiplayer = 1;
 	menus_end(H, KP_UI_MENU_NETWORK, PROTOSS_ROOM, 0, 0, 0);
-	kp_t_ok(T, H->f.net_game && H->f.session, "the network's game stands (%s)", H->last_log);
+	kp_t_ok(T, H->f.net.game && H->f.game.session, "the network's game stands (%s)", H->last_log);
 	kp_t_eq(T, H->f.glue.screen, KP_GLUE_ROOM, "in its ready room");
 }
 
@@ -2495,8 +2497,8 @@ static void loop_room_start(Host *H)
 	int k;
 	wait_for(H, PROTOSS_ROOM_BIN, ROOM_FRAMES);
 	key(H, 's');
-	for (k = 0; k < END_FRAMES && !H->f.hud_on; k++) frame(H);
-	kp_t_ok(H->T, H->f.hud_on, "the room's Start: the console (%s)", H->last_log);
+	for (k = 0; k < END_FRAMES && !H->f.view.hud_on; k++) frame(H);
+	kp_t_ok(H->T, H->f.view.hud_on, "the room's Start: the console (%s)", H->last_log);
 }
 
 static void loop_free(void *p) { free(p); }
@@ -2519,11 +2521,11 @@ static void network_ready_room_builds_the_game_again(KpT *T)
 		kp_t_ok(T, l != NULL, "out of memory");
 		kp_t_defer(T, loop_free, l); /* freed after the flow, whose end leaves Storm's game */
 		H = logged_in_host(T, "Fenix");
-		if (!H->f.netplay) kp_t_skip(T, "no network play (the web)");
+		if (!H->f.net.play) kp_t_skip(T, "no network play (the web)");
 		loop_network_game(H, l);
 		/* the replay of the game the room shows */
 		memset(&rep, 0, sizeof rep);
-		kp_t_ok(T, kp_session_replay_file(H->f.session, NULL, &rep, &err) == 0, "the replay: %s", err.msg);
+		kp_t_ok(T, kp_session_replay_file(H->f.game.session, NULL, &rep, &err) == 0, "the replay: %s", err.msg);
 		kp_rep_player(&rep, 0, &local);
 		kp_rep_player(&rep, LOOP_PEER, &peer);
 		kp_t_eq_str(T, (const char *)rep.header + KP_REP_GAME_NAME, LOOP_GAME, "the header's name: the game's");
@@ -2536,10 +2538,10 @@ static void network_ready_room_builds_the_game_again(KpT *T)
 			memset(&e, 0, sizeof e);
 			e.id = KP_SNET_EVENT_REMOVED;
 			e.player = LOOP_PEER;
-			kp_netgame_event(&H->f.netplay->game, &e);
+			kp_netgame_event(&H->f.net.play->game, &e);
 		}
 		loop_room_start(H);
-		s = &H->f.session->g->setup;
+		s = &H->f.game.session->g->setup;
 		kp_t_eq(T, H->f.glue.screen != KP_GLUE_ROOM, 1, "no ready room again");
 		kp_t_ok(T, s->type[0] == KP_CTRL_HUMAN && s->storm[0] == 0, "this seat plays");
 		if (pass == 0) {
@@ -2551,7 +2553,7 @@ static void network_ready_room_builds_the_game_again(KpT *T)
 				&& strcmp(s->name[LOOP_PEER], LOOP_PEER_NAME) == 0, "the room's game goes on with the peer");
 		}
 		frames(H, 10);
-		kp_t_eq(T, H->f.net_left, 0, "the game runs on (%s)", H->last_log);
+		kp_t_eq(T, H->f.net.left, 0, "the game runs on (%s)", H->last_log);
 		kp_t_eq(T, H->quits, 0, NULL);
 	}
 }
@@ -2571,39 +2573,39 @@ static void a_fatal_network_error_returns_to_the_main_menu(KpT *T)
 		kp_t_ok(T, l != NULL, "out of memory");
 		kp_t_defer(T, loop_free, l);
 		H = logged_in_host(T, "Fenix");
-		if (!H->f.netplay) kp_t_skip(T, "no network play (the web)");
+		if (!H->f.net.play) kp_t_skip(T, "no network play (the web)");
 		loop_network_game(H, l);
 		if (pass == 0) { /* the room's turn steps fail before its players are ready */
 			l->refuse_turns = 1;
 			wait_for(H, "rez\\glupoksplit.bin", ROOM_FRAMES);
-			kp_t_ok(T, H->f.netplay->game.error_latch, "the report latched");
+			kp_t_ok(T, H->f.net.play->game.error_latch, "the report latched");
 			kp_t_eq(T, H->f.glue.screen, KP_GLUE_ROOM, "the room under the report");
 			key(H, '\r');
 			wait_for(H, "rez\\glumain.bin", END_FRAMES);
-			kp_t_eq(T, H->f.ui->result, KP_UI_ROOM_EXIT, "the room ended with 100");
+			kp_t_eq(T, H->f.view.ui->result, KP_UI_ROOM_EXIT, "the room ended with 100");
 		} else {
 			loop_room_start(H);
 			frames(H, 10);
-			kp_t_ok(T, H->f.hud_on && !H->f.net_left, "the game runs (%s)", H->last_log);
+			kp_t_ok(T, H->f.view.hud_on && !H->f.net.left, "the game runs (%s)", H->last_log);
 			uint32_t frame_at;
 			l->refuse_turns = 1;
 			wait_for(H, "rez\\dlgfatal.bin", END_FRAMES);
-			kp_t_ok(T, H->f.netplay->game.error_latch, "the report latched");
-			kp_t_ok(T, strstr(H->f.ui->fatal.detail, "Storm error") != NULL, "Storm's error: \"%s\"",
-				H->f.ui->fatal.detail);
-			frame_at = (uint32_t)kp_scalar(H->f.session->g, KP_FRAME);
+			kp_t_ok(T, H->f.net.play->game.error_latch, "the report latched");
+			kp_t_ok(T, strstr(H->f.view.ui->fatal.detail, "Storm error") != NULL, "Storm's error: \"%s\"",
+				H->f.view.ui->fatal.detail);
+			frame_at = (uint32_t)kp_scalar(H->f.game.session->g, KP_FRAME);
 			frames(H, SETTLE_FRAMES);
-			kp_t_ok(T, H->f.hud_on && H->f.fatal_held, "the game under it (%s)", H->last_log);
-			kp_t_eq(T, (uint32_t)kp_scalar(H->f.session->g, KP_FRAME), frame_at, "stopped");
+			kp_t_ok(T, H->f.view.hud_on && H->f.game.fatal_held, "the game under it (%s)", H->last_log);
+			kp_t_eq(T, (uint32_t)kp_scalar(H->f.game.session->g, KP_FRAME), frame_at, "stopped");
 			key(H, '\r');
-			for (k = 0; k < END_FRAMES && H->f.hud_on; k++) frame(H);
-			kp_t_ok(T, !H->f.hud_on, "its OK ended the game (%s)", H->last_log);
+			for (k = 0; k < END_FRAMES && H->f.view.hud_on; k++) frame(H);
+			kp_t_ok(T, !H->f.view.hud_on, "its OK ended the game (%s)", H->last_log);
 			frames(H, SETTLE_FRAMES);
 			kp_t_eq_str(T, top(H, name, sizeof name), "rez\\glumain.bin", "the main menu, the report shown once");
-			kp_t_eq(T, H->f.ui->menus.net_error, 0, "nothing deferred");
+			kp_t_eq(T, H->f.view.ui->menus.net_error, 0, "nothing deferred");
 		}
-		kp_t_eq(T, H->f.ui->menus.state, KP_GLUE_MAIN, "the main menu's state");
-		kp_t_eq(T, kp_ui_menus_glue_exit(H->f.ui, 0), 0, "the glue's exit taken");
+		kp_t_eq(T, H->f.view.ui->menus.state, KP_GLUE_MAIN, "the main menu's state");
+		kp_t_eq(T, kp_ui_menus_glue_exit(H->f.view.ui, 0), 0, "the glue's exit taken");
 		kp_t_eq(T, H->quits, 0, NULL);
 	}
 }
@@ -2621,12 +2623,12 @@ static void a_lobby_map_preview_goes_through_the_flow(KpT *T)
 	kp_t_ok(T, l != NULL, "out of memory");
 	kp_t_defer(T, loop_free, l);
 	H = logged_in_host(T, "Fenix");
-	if (!H->f.netplay) kp_t_skip(T, "no network play (the web)");
+	if (!H->f.net.play) kp_t_skip(T, "no network play (the web)");
 	loop_network_game(H, l);
-	p = H->f.netplay;
+	p = H->f.net.play;
 	memset(&out, 0, sizeof out);
 	kp_t_eq(T, p->net.lobby_preview(p->net.host, &out), 1, "the preview world (%s)", H->last_log);
-	kp_t_ok(T, H->f.preview.loaded && out.megatiles == H->f.preview.world.megatiles, "the flow's");
+	kp_t_ok(T, H->f.net.preview.loaded && out.megatiles == H->f.net.preview.world.megatiles, "the flow's");
 	{ /* the lobby's map: Protoss 1's scenario as the user's copy */
 		const KpDataMission *mission = mission_entry(H, PROTOSS01);
 		KpMapHeader mh;
@@ -2642,15 +2644,15 @@ static void a_lobby_map_preview_goes_through_the_flow(KpT *T)
 	}
 	kp_t_ok(T, out.mmni != NULL && out.rgb != NULL && out.cycled != NULL, "its tileset's colours");
 	p->net.lobby_preview_release(p->net.host);
-	kp_t_ok(T, !H->f.preview.loaded, "released");
+	kp_t_ok(T, !H->f.net.preview.loaded, "released");
 	snprintf(p->game.map_path, sizeof p->game.map_path, "%smaps/missing.scm", H->pref);
 	kp_t_eq(T, p->net.lobby_preview(p->net.host, &out), 0, "a map that does not load");
 	kp_t_ok(T, p->game.error_latch, "the report latched");
-	kp_t_eq(T, kp_ui_menus_glue_exit(H->f.ui, 0), 1, "the glue exits");
+	kp_t_eq(T, kp_ui_menus_glue_exit(H->f.view.ui, 0), 1, "the glue exits");
 	wait_for(H, "rez\\glupok.bin", ROOM_FRAMES);
 	key(H, '\r');
 	wait_for(H, "rez\\glumain.bin", END_FRAMES);
-	kp_t_eq(T, H->f.ui->menus.state, KP_GLUE_MAIN, "the main menu's state");
+	kp_t_eq(T, H->f.view.ui->menus.state, KP_GLUE_MAIN, "the main menu's state");
 	kp_t_eq(T, H->quits, 0, NULL);
 }
 
@@ -2664,7 +2666,7 @@ static void a_lobby_map_preview_goes_through_the_flow(KpT *T)
  * Koprulu's own games on one machine); 1 chosen. */
 static int choose_udp_on_map(Host *H, uint32_t base, int hosts, int self)
 {
-	KpNetPlay *p = H->f.netplay;
+	KpNetPlay *p = H->f.net.play;
 	memset(&p->config.sock, 0, sizeof p->config.sock);
 	p->config.sock.map_base = (uint16_t)base;
 	p->config.sock.map_hosts = hosts;
@@ -2711,7 +2713,7 @@ static void a_failing_socket_stops_the_reads(KpT *T)
 	kp_t_skip(T, "a socket made to fail by dup2 (POSIX sockets only)");
 #else
 	Host *H = logged_in_host(T, "Fenix");
-	KpNetPlay *p = H->f.netplay;
+	KpNetPlay *p = H->f.net.play;
 	int fd, null_fd, k;
 	kp_t_ok(T, p != NULL, "the flow's network");
 	kp_t_ok(T, choose_udp_on_free_ports(H), "the UDP provider on free ports (%s)", H->last_log);
@@ -2724,7 +2726,7 @@ static void a_failing_socket_stops_the_reads(KpT *T)
 	kp_t_ok(T, null_fd >= 0 && dup2(null_fd, fd) == fd, "no socket in socket B's place");
 	close(null_fd);
 	H->watch = SOCKETS_FAILED;
-	H->f.ui->menus.net_error = 0;
+	H->f.view.ui->menus.net_error = 0;
 	/* the pump thread reads the sockets: woken from its wait, it fails on the descriptor, and a frame tells it */
 	kp_t_ok(T, p->pump != NULL, "Storm pumped on its thread");
 	(void)kp_net_sock_wake(p->sock);
@@ -2735,11 +2737,11 @@ static void a_failing_socket_stops_the_reads(KpT *T)
 	kp_t_ok(T, p->sock_failed, "the failure seen (%s)", H->last_log);
 	kp_t_ok(T, p->pump == NULL, "the thread joined: the frames pump runs Storm's timers on");
 	kp_t_eq(T, H->watched, 1, "and logged");
-	kp_t_eq(T, H->f.ui->menus.net_error, NETTBL_NETWORK_ERROR, "the player told the network error");
-	H->f.ui->menus.net_error = 0;
+	kp_t_eq(T, H->f.view.ui->menus.net_error, NETTBL_NETWORK_ERROR, "the player told the network error");
+	H->f.view.ui->menus.net_error = 0;
 	frames(H, 60);
 	kp_t_eq(T, H->watched, 1, "logged once");
-	kp_t_eq(T, H->f.ui->menus.net_error, 0, "told once");
+	kp_t_eq(T, H->f.view.ui->menus.net_error, 0, "told once");
 	kp_t_ok(T, choose_udp_on_free_ports(H), "the provider chosen again (%s)", H->last_log);
 	kp_t_ok(T, p->sock && !p->sock_failed, "its new sockets");
 	frames(H, 10);
@@ -2766,7 +2768,7 @@ static void storm_answers_without_frames(KpT *T)
 	kp_t_skip(T, "a peer's socket in the test (POSIX sockets only)");
 #else
 	Host *H = logged_in_host(T, "Tassadar");
-	KpNetPlay *p = H->f.netplay;
+	KpNetPlay *p = H->f.net.play;
 	struct sockaddr_in a;
 	struct pollfd w;
 	uint8_t packet[STORM_HEADER + 4], got[KP_SNP_DATAGRAM];
@@ -2846,7 +2848,7 @@ static int join_listed(void *ud, const KpSnetGame *g)
 static void two_flows_in_one_game(KpT *T, Host **a, Host **b, int *host_id, int *joined_id)
 {
 	Host *A = logged_in_host(T, "Fenix"), *B = logged_in_host(T, "Tassadar");
-	KpNetPlay *host = A->f.netplay, *joiner = B->f.netplay;
+	KpNetPlay *host = A->f.net.play, *joiner = B->f.net.play;
 	uint8_t tmpl[KP_TEMPLATE_SIZE];
 	uint32_t game = 0, hint = 0, until;
 	int attempt, chosen = 0;
@@ -2885,8 +2887,8 @@ static void a_blocking_join_takes_the_hosts_answer(KpT *T)
 	KpNetPlay *host, *joiner;
 	int host_id, joined_id;
 	two_flows_in_one_game(T, &A, &B, &host_id, &joined_id);
-	host = A->f.netplay;
-	joiner = B->f.netplay;
+	host = A->f.net.play;
+	joiner = B->f.net.play;
 	(void)joiner->game.net.leave_game(joiner->game.net.ud, 0);
 	(void)host->game.net.leave_game(host->game.net.ud, 0);
 	kp_t_ok(T, !host->sock_failed && !joiner->sock_failed, "the sockets read on");
@@ -2967,10 +2969,10 @@ static void two_flows_trade_turns_on_their_pump_threads(KpT *T)
 	int host_id, joined_id, k;
 	two_flows_in_one_game(T, &A, &B, &host_id, &joined_id);
 	memset(t, 0, sizeof t);
-	t[0].p = A->f.netplay;
+	t[0].p = A->f.net.play;
 	t[0].self = host_id;
 	t[0].other = joined_id;
-	t[1].p = B->f.netplay;
+	t[1].p = B->f.net.play;
 	t[1].self = joined_id;
 	t[1].other = host_id;
 	for (k = 0; k < 2; k++) {
@@ -3004,7 +3006,7 @@ static void play_custom_imports_a_map(KpT *T)
 {
 	Host *H = logged_in_host(T, "Fenix");
 	const KpDataMission *m = mission_entry(H, PROTOSS01);
-	KpUi *ui = H->f.ui;
+	KpUi *ui = H->f.view.ui;
 	char path[512], name[64];
 	uint8_t *chk, *bytes;
 	size_t size = 0, n;
@@ -3067,7 +3069,7 @@ static void map_class_is_asked_only_by_the_templates_that_read_it(KpT *T)
 {
 	Host *H = logged_in_host(T, "Fenix");
 	const KpDataMission *m = mission_entry(H, PROTOSS01);
-	KpUi *ui = H->f.ui;
+	KpUi *ui = H->f.view.ui;
 	char path[512];
 	uint8_t *chk, type;
 	size_t size = 0;
@@ -3107,7 +3109,7 @@ static void map_class_is_asked_only_by_the_templates_that_read_it(KpT *T)
 	ui->menus.create.record[0] = type;
 	click(H, CUSTOM_OK);
 	room_start(H);
-	kp_t_eq(T, H->f.current, KP_FLOW_CUSTOM, "Use Map Settings' game");
+	kp_t_eq(T, H->f.game.current, KP_FLOW_CUSTOM, "Use Map Settings' game");
 	kp_t_eq(T, class_asks, 1, "and its Ok asks no class");
 }
 
@@ -3138,10 +3140,10 @@ static void map_flag_plays_a_custom_map_without_the_glue(KpT *T)
 	snprintf(H->flags.map_template, sizeof H->flags.map_template, "use map settings");
 	init(H);
 	kp_t_eq(T, H->f.glue_on, 0, "no glue");
-	kp_t_ok(T, H->f.playing && H->f.hud_on, "the console at once (%s)", H->last_log);
-	kp_t_eq(T, H->f.current, KP_FLOW_CUSTOM, "the custom map's game");
+	kp_t_ok(T, H->f.game.playing && H->f.view.hud_on, "the console at once (%s)", H->last_log);
+	kp_t_eq(T, H->f.game.current, KP_FLOW_CUSTOM, "the custom map's game");
 	kp_t_eq(T, H->flags.play, 1, "in play mode");
-	kp_t_ok(T, kp_template_ums(H->f.custom_setup.template_record), "with the Use Map Settings template");
+	kp_t_ok(T, kp_template_ums(H->f.custom.setup.template_record), "with the Use Map Settings template");
 	kp_t_eq_str(T, current(H), NEXT_FIRST, "named by its file");
 	frames(H, 100);
 	kp_t_ok(T, H->ticks > 0, "the game steps");
@@ -3162,16 +3164,16 @@ static void map_flag_plays_a_custom_map_without_the_glue(KpT *T)
 	if (!(H = new_host(T))) return;
 	snprintf(H->flags.map, sizeof H->flags.map, "%s/%s", root, MAP_MELEE);
 	init(H);
-	kp_t_ok(T, H->f.playing && H->f.hud_on, "the melee game at once (%s)", H->last_log);
-	kp_t_eq(T, H->f.custom_setup.template_record[KP_TEMPLATE_VICTORY], KP_VICTORY_MELEE, "Melee by default");
+	kp_t_ok(T, H->f.game.playing && H->f.view.hud_on, "the melee game at once (%s)", H->last_log);
+	kp_t_eq(T, H->f.custom.setup.template_record[KP_TEMPLATE_VICTORY], KP_VICTORY_MELEE, "Melee by default");
 	for (p = 0; p < 8; p++) {
-		int64_t type = H->f.custom_setup.type[p];
+		int64_t type = H->f.custom.setup.type[p];
 		humans += type == KP_CTRL_HUMAN;
 		computers += type == KP_CTRL_LOBBY_COMPUTER;
 		if (type == KP_CTRL_HUMAN || type == KP_CTRL_LOBBY_COMPUTER) { /* resolved by the start (0x478ee0) */
-			kp_t_eq(T, H->f.custom_setup.race[p], KP_RACE_RANDOM, "slot %d Random in the lobby", p);
-			kp_t_ok(T, H->f.session->g->setup.race[p] <= 2, "slot %d's race in the game: %lld", p,
-				(long long)H->f.session->g->setup.race[p]);
+			kp_t_eq(T, H->f.custom.setup.race[p], KP_RACE_RANDOM, "slot %d Random in the lobby", p);
+			kp_t_ok(T, H->f.game.session->g->setup.race[p] <= 2, "slot %d's race in the game: %lld", p,
+				(long long)H->f.game.session->g->setup.race[p]);
 		}
 	}
 	kp_t_eq(T, humans, 1, "the player");
@@ -3227,12 +3229,13 @@ static void seats_keep_their_consoles(KpT *T)
 	snprintf(H->flags.map_template, sizeof H->flags.map_template, "use map settings");
 	H->flags.seats = 2;
 	init(H);
-	kp_t_ok(T, H->f.playing && H->f.hud_on && H->f.seats.count == 2, "two seats in play (%s)", H->last_log);
-	first = H->f.ui;
-	second = H->f.seat_views[1].ui;
-	kp_t_ok(T, second != NULL && second != first && H->f.seat_views[1].hud_on, "the hidden seat's own console");
-	g0 = H->f.seats.session[0]->g;
-	g1 = H->f.seats.session[1]->g;
+	kp_t_ok(T, H->f.game.playing && H->f.view.hud_on && H->f.game.seats.count == 2, "two seats in play (%s)",
+		H->last_log);
+	first = H->f.view.ui;
+	second = H->f.game.seat_views[1].ui;
+	kp_t_ok(T, second != NULL && second != first && H->f.game.seat_views[1].hud_on, "the hidden seat's own console");
+	g0 = H->f.game.seats.session[0]->g;
+	g1 = H->f.game.seats.session[1]->g;
 	kp_t_eq(T, kp_t_list_units(g0, KP_LIST_ACTIVE, units, 1), 1, "a unit");
 	unit_bounds(g1, units[0], &start_x, &start_y);
 	/* seat 0's Marine walks away; both seats run the order */
@@ -3241,11 +3244,11 @@ static void seats_keep_their_consoles(KpT *T)
 	select[1] = 1;
 	select[2] = (uint8_t)(ref & 0xff);
 	select[3] = (uint8_t)(ref >> 8);
-	kp_t_eq(T, kp_session_command(H->f.session, select, sizeof select, -1), 0, "the select queued");
-	kp_t_eq(T, kp_session_command(H->f.session, RIGHT_CLICK, sizeof RIGHT_CLICK, -1), 0, "the right click queued");
+	kp_t_eq(T, kp_session_command(H->f.game.session, select, sizeof select, -1), 0, "the select queued");
+	kp_t_eq(T, kp_session_command(H->f.game.session, RIGHT_CLICK, sizeof RIGHT_CLICK, -1), 0, "the right click queued");
 	frames(H, 120);
-	kp_t_ok(T, !H->f.seats.stopped && kp_scalar(g1, KP_FRAME) == kp_scalar(g0, KP_FRAME),
-		"the seats at one frame: %s", H->f.seats.report);
+	kp_t_ok(T, !H->f.game.seats.stopped && kp_scalar(g1, KP_FRAME) == kp_scalar(g0, KP_FRAME),
+		"the seats at one frame: %s", H->f.game.seats.report);
 	unit_bounds(g0, units[0], &x0, &y0);
 	unit_bounds(g1, units[0], &x1, &y1);
 	kp_t_ok(T, x0 != start_x || y0 != start_y, "the Marine moved (%d,%d)", (int)x0, (int)y0);
@@ -3255,30 +3258,31 @@ static void seats_keep_their_consoles(KpT *T)
 	/* a save on seat 0 changes the profile's saves, which seat 1's dialogs list once it is shown. Its command goes
 	 * through the hub's dispatcher, so it names the save in windows-1252 as a multiplayer game's does
 	 * (kp_ui_saveload.c), and the profile's file is named in UTF-8 */
-	kp_t_eq(T, kp_session_command(H->f.session, SEAT_SAVE_COMMAND, sizeof SEAT_SAVE_COMMAND, -1), 0, "the save queued");
+	kp_t_eq(T, kp_session_command(H->f.game.session, SEAT_SAVE_COMMAND, sizeof SEAT_SAVE_COMMAND, -1), 0,
+		"the save queued");
 	frames(H, SEAT_SAVE_FRAMES);
 	kp_t_ok(T, has_save(first, SEAT_SAVE), "saved on seat 0 (%s)", H->last_log);
 	kp_t_ok(T, !has_save(second, SEAT_SAVE), "the hidden seat's list as its console started");
 	/* seat 1 shown: its own interface, its game menu open; seat 0 and back keeps it */
-	cam_x = H->f.seat_views[1].cam_x;
-	cam_y = H->f.seat_views[1].cam_y;
+	cam_x = H->f.game.seat_views[1].cam_x;
+	cam_y = H->f.game.seat_views[1].cam_y;
 	kp_t_eq(T, kp_flow_show_seat(&H->f, 1, why, sizeof why), 0, "%s", why);
-	kp_t_ok(T, H->f.ui == second && H->f.seat_views[0].ui == first && H->f.seat_views[1].ui == NULL, "the consoles swapped");
+	kp_t_ok(T, H->f.view.ui == second && H->f.game.seat_views[0].ui == first && H->f.game.seat_views[1].ui == NULL, "the consoles swapped");
 	kp_t_ok(T, has_save(second, SEAT_SAVE), "seat 1's saves as the profile has them");
-	kp_t_ok(T, H->f.cam_x == cam_x && H->f.cam_y == cam_y, "the seat's view");
-	kp_hud_key(H->f.ui, 1, KP_HUD_VK_F10, 0);
-	kp_hud_key(H->f.ui, 0, KP_HUD_VK_F10, 0);
+	kp_t_ok(T, H->f.view.cam_x == cam_x && H->f.view.cam_y == cam_y, "the seat's view");
+	kp_hud_key(H->f.view.ui, 1, KP_HUD_VK_F10, 0);
+	kp_hud_key(H->f.view.ui, 0, KP_HUD_VK_F10, 0);
 	frames(H, SETTLE_FRAMES);
 	snprintf(menu, sizeof menu, "%s", top(H, name, sizeof name));
 	kp_t_eq_str(T, menu, "rez\\gamemenu.bin", "seat 1's game menu");
 	kp_t_eq(T, kp_flow_show_seat(&H->f, 0, why, sizeof why), 0, "%s", why);
-	kp_t_ok(T, H->f.ui == first, "seat 0's interface again");
+	kp_t_ok(T, H->f.view.ui == first, "seat 0's interface again");
 	kp_t_ok(T, strcmp(top(H, name, sizeof name), menu) != 0, "without seat 1's menu");
 	frames(H, 10);
 	kp_t_eq(T, kp_flow_show_seat(&H->f, 1, why, sizeof why), 0, "%s", why);
 	kp_t_eq_str(T, top(H, name, sizeof name), menu, "seat 1's menu kept");
 	frames(H, 10);
-	kp_t_ok(T, !H->f.seats.stopped, "no difference: %s", H->f.seats.report);
+	kp_t_ok(T, !H->f.game.seats.stopped, "no difference: %s", H->f.game.seats.report);
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_PROGRAM, NULL);
 	kp_t_eq(T, H->quits, 1, "Exit Program ends the program");
 }
@@ -3291,7 +3295,7 @@ static void exit_program_ends_the_program_or_opens_the_main_menu(KpT *T)
 	play(H, EXPANSION_PROTOSS01);
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_PROGRAM, NULL);
 	kp_t_eq(T, H->quits, 1, "the program ends");
-	kp_t_eq(T, H->f.after_game, 0, "no glue after it");
+	kp_t_eq(T, H->f.after.game, 0, "no glue after it");
 	if (!(H = glue_host(T, 0))) return;
 	H->f.exit_to_menu = 1;
 	play(H, EXPANSION_PROTOSS01);
@@ -3340,16 +3344,16 @@ static void languages_match_the_systems_names(KpT *T)
 /* The text and its bytes of the top dialog's control id. */
 static const char *control_text(Host *H, int id)
 {
-	const KpUi *ui = H->f.ui;
-	int32_t c = ui->open >= 0 ? kp_ui_find_control(H->f.ui, ui->open, (int16_t)id) : -1;
+	const KpUi *ui = H->f.view.ui;
+	int32_t c = ui->open >= 0 ? kp_ui_find_control(H->f.view.ui, ui->open, (int16_t)id) : -1;
 	kp_t_ok(H->T, c >= 0, "no control %d", id);
 	return ui->controls[c].text != NULL ? (const char *)ui->controls[c].text : "";
 }
 
 static int control_shown(Host *H, int id)
 {
-	const KpUi *ui = H->f.ui;
-	int32_t c = ui->open >= 0 ? kp_ui_find_control(H->f.ui, ui->open, (int16_t)id) : -1;
+	const KpUi *ui = H->f.view.ui;
+	int32_t c = ui->open >= 0 ? kp_ui_find_control(H->f.view.ui, ui->open, (int16_t)id) : -1;
 	return c >= 0 && (ui->controls[c].flags & KP_UI_VISIBLE) != 0;
 }
 
@@ -3431,7 +3435,7 @@ static void the_language_is_chosen_in_the_main_menu(KpT *T)
 	kp_t_eq_str(T, H->f.flags->locale, "enUS", "no other language in the data: the base, whatever the system's");
 	wait_for(H, "rez\\glumain.bin", MENU_FRAMES);
 	/* not a hidden control: the original's dialog, which a hidden type 14 would give one FLC timer more (menus_check) */
-	kp_t_eq(T, kp_ui_find_control(H->f.ui, H->f.ui->open, LANGUAGE_BUTTON), -1, "no Language");
+	kp_t_eq(T, kp_ui_find_control(H->f.view.ui, H->f.view.ui->open, LANGUAGE_BUTTON), -1, "no Language");
 	H = new_host(T);
 	H->no_speech = 1;
 	with_language(H);
@@ -3454,7 +3458,7 @@ static void the_language_is_chosen_in_the_main_menu(KpT *T)
 	wait_for(H, "koprulu\\language.bin", MENU_FRAMES);
 	click(H, LANGUAGE_TEXT);
 	kp_t_eq_str(T, control_text(H, LANGUAGE_TEXT), "English", "the next installed");
-	before = H->f.ui;
+	before = H->f.view.ui;
 	click(H, LANGUAGE_OK);
 	for (k = 0; k < MENU_FRAMES && H->language_changes == 0; k++) frame(H);
 	kp_t_eq(T, H->language_changes, 1, "the flow started over");
@@ -3462,7 +3466,7 @@ static void the_language_is_chosen_in_the_main_menu(KpT *T)
 	kp_t_eq_str(T, H->profile.text_locale, "enUS", "kept in the profile");
 	kp_t_eq_str(T, H->f.flags->locale, "enUS", NULL);
 	kp_t_ok(T, H->profile_saves > 0, "the profile written");
-	kp_t_ok(T, H->f.glue_on && H->f.ui != NULL, "the glue again (%p, before %p)", (const void *)H->f.ui, (const void *)before);
+	kp_t_ok(T, H->f.glue_on && H->f.view.ui != NULL, "the glue again (%p, before %p)", (const void *)H->f.view.ui, (const void *)before);
 	wait_for(H, "rez\\glumain.bin", MENU_FRAMES);
 	kp_t_eq_str(T, control_text(H, LANGUAGE_BUTTON), "l\x04L\x01" "anguage", "in English");
 	kp_t_eq_str(T, control_text(H, VERSION_LABEL), "Remake based on the original version 1.17.0", NULL);
@@ -3514,7 +3518,7 @@ static void a_language_waits_for_its_group(KpT *T)
 	init(H);
 	wait_for(H, "rez\\glumain.bin", MENU_FRAMES);
 	kp_t_eq_str(T, control_text(H, LANGUAGE_BUTTON), "z\x04Я\x01зык", "in the language");
-	kp_t_ok(T, H->f.locale.speech != NULL, "its speech's records");
+	kp_t_ok(T, H->f.language.locale.speech != NULL, "its speech's records");
 	/* chosen in the main menu */
 	H = new_host(T);
 	with_language(H);
@@ -3559,7 +3563,7 @@ static void the_speech_is_chosen_apart_from_the_text(KpT *T)
 	init(H);
 	wait_for(H, "rez\\glumain.bin", MENU_FRAMES);
 	kp_t_eq_str(T, H->f.flags->speech, "ruRU", "the text's language's speech");
-	kp_t_ok(T, H->f.locale.speech != NULL && H->f.locale.speech_size > 0, "its sound records");
+	kp_t_ok(T, H->f.language.locale.speech != NULL && H->f.language.locale.speech_size > 0, "its sound records");
 	click(H, LANGUAGE_BUTTON);
 	wait_for(H, "koprulu\\language.bin", MENU_FRAMES);
 	kp_t_ok(T, control_shown(H, LANGUAGE_SPEECH), "a speech to choose");
@@ -3575,7 +3579,7 @@ static void the_speech_is_chosen_apart_from_the_text(KpT *T)
 	kp_t_eq_str(T, H->profile.text_locale, "ruRU", "the text's apart");
 	kp_t_eq_str(T, H->f.flags->speech, "enUS", NULL);
 	wait_for(H, "rez\\glumain.bin", MENU_FRAMES);
-	kp_t_ok(T, H->f.locale.speech == NULL, "the base's speech: no records");
+	kp_t_ok(T, H->f.language.locale.speech == NULL, "the base's speech: no records");
 	/* --speech over the profile's and the text's */
 	H = new_host(T);
 	with_language(H);
@@ -3584,7 +3588,7 @@ static void the_speech_is_chosen_apart_from_the_text(KpT *T)
 	snprintf(H->flags.system_locales, sizeof H->flags.system_locales, "en_US");
 	init(H);
 	kp_t_eq_str(T, H->f.flags->speech, "ruRU", "--speech");
-	kp_t_ok(T, H->f.locale.speech != NULL, "its sound records");
+	kp_t_ok(T, H->f.language.locale.speech != NULL, "its sound records");
 	/* a check keeps the base's */
 	H = new_host(T);
 	with_language(H);
@@ -3616,18 +3620,18 @@ static void history_cinematic_goes_on_from_its_row(KpT *T)
 			kp_t_eq(T, H->cine_ids[0], HISTORY_CINEMATIC, NULL);
 			kp_t_eq(T, H->cine_count, count + 1, "and the rows after it");
 			kp_t_eq(T, H->cine_preludes, 1, "each after its prelude");
-			kp_t_eq(T, H->f.playing, 0, "the game waits for them");
+			kp_t_eq(T, H->f.game.playing, 0, "the game waits for them");
 			frames(H, 10);
 			kp_t_eq(T, H->builds, 0, NULL);
 			H->movie = 0;
 			frame(H);
 		}
 		kp_t_eq(T, H->builds, 1, "the game");
-		kp_t_eq(T, H->data->missions[H->f.current].index, step.mission, "the row's mission");
-		kp_t_ok(T, memcmp(&H->f.run, &run, sizeof run) == 0, "the run from the row");
+		kp_t_eq(T, H->data->missions[H->f.game.current].index, step.mission, "the row's mission");
+		kp_t_ok(T, memcmp(&H->f.campaign.run, &run, sizeof run) == 0, "the run from the row");
 		kp_t_eq(T, H->f.glue.screen, KP_GLUE_ROOM, "its ready room");
-		kp_t_eq(T, H->f.glue_room, (int)step.glue, "the row's room");
-		kp_t_eq(T, H->f.has_start_run, 0, "the row's run taken");
+		kp_t_eq(T, H->f.game.glue_room, (int)step.glue, "the row's room");
+		kp_t_eq(T, H->f.campaign.has_start_run, 0, "the row's run taken");
 	}
 }
 
@@ -3635,13 +3639,13 @@ static void history_cinematic_goes_on_from_its_row(KpT *T)
  * credits, another in them the main menu. */
 static void epilog_to_the_main_menu(Host *H, int expansion, const char *what)
 {
-	KpUi *ui = H->f.ui;
+	KpUi *ui = H->f.view.ui;
 	const KpUiFile *text = kp_ui_glue_file(ui, expansion ? "rez\\epilogX.txt" : "rez\\epilog.txt");
 	int k;
 	kp_t_eq(H->T, H->f.glue.screen, KP_GLUE_EPILOG, "%s: the epilog", what);
 	kp_t_ok(H->T, text != NULL && ui->credits.text == (const char *)text->data, "%s: the %s epilog", what,
 		expansion ? "expansion's" : "original's");
-	kp_t_ok(H->T, !H->f.playing && H->f.session == NULL && !H->world, "%s: no game, session or world", what);
+	kp_t_ok(H->T, !H->f.game.playing && H->f.game.session == NULL && !H->world, "%s: no game, session or world", what);
 	frames(H, SETTLE_FRAMES);
 	key(H, KEY_ESCAPE);
 	frames(H, SETTLE_FRAMES);
@@ -3663,7 +3667,7 @@ static void campaign_end_plays_its_cinematics_then_the_epilog(KpT *T)
 	kp_t_ok(T, name != NULL, "a mission whose victory ends its campaign");
 	play(H, name);
 	win(H);
-	kp_t_eq(T, H->f.has_next, 0, "no next game");
+	kp_t_eq(T, H->f.campaign.has_next, 0, "no next game");
 	wait_for(H, "rez\\gluscore.bin", MENU_FRAMES);
 	click(H, SCORE_CONTINUE);
 	for (k = 0; k < END_FRAMES && !H->movie; k++) frame(H);
@@ -3783,7 +3787,7 @@ static void options_follow_the_profile_and_the_flag(KpT *T)
 		snprintf(H->flags.subtitles, sizeof H->flags.subtitles, "%s", FLAG[part]);
 		init(H);
 		kp_t_eq(T, kp_flow_subtitles(&H->f), part == 1 || part == 2 || part == 4, "%s", WHAT[part]);
-		kp_t_eq(T, H->f.ui->options & (KP_UI_OPTIONS_KEPT & ~KP_UI_OPTION_SUBTITLES),
+		kp_t_eq(T, H->f.view.ui->options & (KP_UI_OPTIONS_KEPT & ~KP_UI_OPTION_SUBTITLES),
 			(part == 0 ? KP_UI_OPTIONS_DEFAULT : kept) & ~KP_UI_OPTION_SUBTITLES, "%s: the other boxes the profile's",
 			WHAT[part]);
 		kp_t_eq(T, H->profile.options & KP_UI_OPTIONS_KEPT, part == 0 ? KP_UI_OPTIONS_DEFAULT : kept,
@@ -3791,8 +3795,8 @@ static void options_follow_the_profile_and_the_flag(KpT *T)
 		if (part == 3) { /* the player's change of another box writes that box only */
 			wait_for(H, "rez\\glumain.bin", MENU_FRAMES);
 			H->profile_saves = 0;
-			H->f.ui->options ^= KP_UI_OPTION_SPEECH;
-			H->f.ui->options_committed |= KP_UI_SECTION_SOUND; /* its dialog's OK */
+			H->f.view.ui->options ^= KP_UI_OPTION_SPEECH;
+			H->f.view.ui->options_committed |= KP_UI_SECTION_SOUND; /* its dialog's OK */
 			frames(H, 2);
 			kp_t_eq(T, H->profile_saves, 1, "a box changed: the profile written once");
 			kp_t_eq(T, H->profile.options & KP_UI_OPTIONS_KEPT, kept | KP_UI_OPTION_SPEECH,
@@ -3810,7 +3814,7 @@ static void options_follow_the_profile_and_the_flag(KpT *T)
 	snprintf(H->flags.mission, sizeof H->flags.mission, "%s", EXPANSION_PROTOSS01);
 	init(H);
 	kp_t_eq(T, H->interfaces, 2, "--mission: the console's interface of its own");
-	kp_t_eq(T, H->f.ui->options & KP_UI_OPTIONS_KEPT, KP_UI_OPTION_ANSWERS | KP_UI_OPTION_SUBTITLES,
+	kp_t_eq(T, H->f.view.ui->options & KP_UI_OPTIONS_KEPT, KP_UI_OPTION_ANSWERS | KP_UI_OPTION_SUBTITLES,
 		"--mission: the profile's boxes");
 	H->profile_saves = 0;
 	frames(H, 10);
@@ -3820,7 +3824,8 @@ static void options_follow_the_profile_and_the_flag(KpT *T)
 	H->profile.options |= KP_UI_OPTION_SUBTITLES;
 	H->flags.originals = 1;
 	init(H);
-	kp_t_eq(T, H->f.ui->options & KP_UI_OPTIONS_KEPT, KP_UI_OPTIONS_DEFAULT, "options originals: the originals' boxes");
+	kp_t_eq(T, H->f.view.ui->options & KP_UI_OPTIONS_KEPT, KP_UI_OPTIONS_DEFAULT,
+		"options originals: the originals' boxes");
 	H->profile_saves = 0;
 	kp_flow_toggle_subtitles(&H->f);
 	kp_t_ok(T, kp_flow_subtitles(&H->f), "options originals: S shows them");
@@ -3849,7 +3854,7 @@ static void a_box_is_written_at_its_dialogs_ok(KpT *T)
 	uint32_t was;
 	init(H);
 	wait_for(H, "rez\\glumain.bin", MENU_FRAMES);
-	ui = H->f.ui;
+	ui = H->f.view.ui;
 	was = H->profile.options;
 	H->profile_saves = 0;
 	kp_ui_options_dialog(ui, KP_UI_OPTIONS_SOUND);
@@ -3924,28 +3929,28 @@ static void settings_come_from_the_profile(KpT *T)
 	if (!(H = new_host(T))) return;
 	H->profile.settings = KEPT_SETTINGS;
 	init(H);
-	settings_are_in_the_interface(T, H->f.ui, &KEPT_SETTINGS, "the glue");
-	kp_t_eq(T, H->f.ui->music.resumed, 1, "the music on");
+	settings_are_in_the_interface(T, H->f.view.ui, &KEPT_SETTINGS, "the glue");
+	kp_t_eq(T, H->f.view.ui->music.resumed, 1, "the music on");
 	if (!(H = new_host(T))) return;
 	H->profile.settings = KEPT_SETTINGS;
 	H->profile.settings.music = 0;
 	init(H);
-	kp_t_eq(T, H->f.ui->music.resumed, 0, "a profile's silence: the music closed");
+	kp_t_eq(T, H->f.view.ui->music.resumed, 0, "a profile's silence: the music closed");
 	if (!(H = new_host(T))) return;
 	H->profile.settings = KEPT_SETTINGS;
 	snprintf(H->flags.mission, sizeof H->flags.mission, "%s", EXPANSION_PROTOSS01);
 	init(H);
-	settings_are_in_the_interface(T, H->f.ui, &KEPT_SETTINGS, "--mission's console");
+	settings_are_in_the_interface(T, H->f.view.ui, &KEPT_SETTINGS, "--mission's console");
 	if (!(H = new_host(T))) return;
 	H->profile.settings = KEPT_SETTINGS;
 	H->flags.originals = 1;
 	init(H);
-	settings_are_in_the_interface(T, H->f.ui, &fresh.settings, "options originals");
+	settings_are_in_the_interface(T, H->f.view.ui, &fresh.settings, "options originals");
 	H->profile_saves = 0;
-	H->f.ui->sound.music = 70;
-	H->f.ui->mouse_scroll_speed = 6;
-	H->f.ui->speed_chosen = 1;
-	H->f.ui->options_committed |= KP_UI_SECTION_SOUND | KP_UI_SECTION_SPEED | KP_UI_SECTION_TIPS;
+	H->f.view.ui->sound.music = 70;
+	H->f.view.ui->mouse_scroll_speed = 6;
+	H->f.view.ui->speed_chosen = 1;
+	H->f.view.ui->options_committed |= KP_UI_SECTION_SOUND | KP_UI_SECTION_SPEED | KP_UI_SECTION_TIPS;
 	frames(H, 2);
 	kp_t_eq(T, H->profile_saves, 0, "options originals: its OK writes nothing");
 	kp_t_eq(T, H->profile.settings.music, KEPT_SETTINGS.music, "options originals: the profile as it was");
@@ -3960,19 +3965,19 @@ static void games_start_at_the_profiles_speed(KpT *T)
 	if (!(H = glue_host(T, 0))) return;
 	H->profile.settings.game_speed = 2;
 	play(H, EXPANSION_PROTOSS01);
-	kp_t_eq(T, H->f.session->clock.speed, 3, "the clock of a game from the menus");
-	kp_t_eq(T, kp_scalar(H->f.session->g, KP_SPEED), 2, "its game speed");
+	kp_t_eq(T, H->f.game.session->clock.speed, 3, "the clock of a game from the menus");
+	kp_t_eq(T, kp_scalar(H->f.game.session->g, KP_SPEED), 2, "its game speed");
 	if (!(H = new_host(T))) return;
 	H->profile.settings.game_speed = 0;
 	snprintf(H->flags.mission, sizeof H->flags.mission, "%s", EXPANSION_PROTOSS01);
 	init(H);
-	kp_t_eq(T, H->f.session->clock.speed, 1, "--mission's clock");
+	kp_t_eq(T, H->f.game.session->clock.speed, 1, "--mission's clock");
 	if (!(H = new_host(T))) return;
 	H->profile.settings.game_speed = 0;
 	snprintf(H->flags.mission, sizeof H->flags.mission, "%s", EXPANSION_PROTOSS01);
 	H->flags.originals = 1;
 	init(H);
-	kp_t_eq(T, H->f.session->clock.speed, KP_CLOCK_DEFAULT_SPEED, "options originals: the clock's own");
+	kp_t_eq(T, H->f.game.session->clock.speed, KP_CLOCK_DEFAULT_SPEED, "options originals: the clock's own");
 }
 
 /* A measured or captured game is not the player's: the tips' dialog would pause it, a silence close its music, the
@@ -3993,15 +3998,15 @@ static void measured_runs_keep_the_originals(KpT *T)
 		if (k == 0) H->flags.bench_frames = 1;
 		else snprintf(H->flags.screenshot, sizeof H->flags.screenshot, "%s", "shot.png");
 		init(H);
-		kp_t_eq(T, H->f.ui->modeless, -1, "%s: no tips' dialog over its game", what);
-		kp_t_eq(T, H->f.ui->options & KP_UI_OPTION_TIPS, 0, "%s: the originals' box", what);
-		kp_t_eq(T, H->f.ui->music.resumed, 1, "%s: its music on", what);
-		settings_are_in_the_interface(T, H->f.ui, &fresh.settings, what);
-		kp_t_eq(T, H->f.session->clock.speed, KP_CLOCK_DEFAULT_SPEED, "%s: the clock's own", what);
+		kp_t_eq(T, H->f.view.ui->modeless, -1, "%s: no tips' dialog over its game", what);
+		kp_t_eq(T, H->f.view.ui->options & KP_UI_OPTION_TIPS, 0, "%s: the originals' box", what);
+		kp_t_eq(T, H->f.view.ui->music.resumed, 1, "%s: its music on", what);
+		settings_are_in_the_interface(T, H->f.view.ui, &fresh.settings, what);
+		kp_t_eq(T, H->f.game.session->clock.speed, KP_CLOCK_DEFAULT_SPEED, "%s: the clock's own", what);
 		H->profile_saves = 0;
-		H->f.ui->sound.music = 70;
-		H->f.ui->options ^= KP_UI_OPTION_SPEECH;
-		H->f.ui->options_committed |= KP_UI_SECTION_SOUND;
+		H->f.view.ui->sound.music = 70;
+		H->f.view.ui->options ^= KP_UI_OPTION_SPEECH;
+		H->f.view.ui->options_committed |= KP_UI_SECTION_SOUND;
 		frames(H, 2);
 		kp_t_eq(T, H->profile_saves, 0, "%s: its OK writes nothing", what);
 		kp_t_eq(T, H->profile.settings.effects, KEPT_SETTINGS.effects, "%s: the profile as it was", what);
@@ -4028,7 +4033,7 @@ static void frame_cap_follows_the_throttle(KpT *T)
 		H->flags.bench_frames = CASES[k].bench;
 		H->flags.frame_cap = CASES[k].flag;
 		init(H);
-		H->f.ui->cpu_throttle = (uint8_t)CASES[k].throttle;
+		H->f.view.ui->cpu_throttle = (uint8_t)CASES[k].throttle;
 		kp_t_eq(T, kp_flow_frame_cap(&H->f), CASES[k].want, "%s", CASES[k].what);
 	}
 	{
@@ -4094,17 +4099,17 @@ static void settings_are_written_at_their_dialogs_ok(KpT *T)
 	if (!(H = glue_host(T, 0))) return;
 	H->profile.settings = KEPT_SETTINGS;
 	want = H->profile.settings;
-	kp_ui_options_dialog(H->f.ui, KP_UI_OPTIONS_SPEED); /* no game: its slider says nothing of the game speed */
-	H->f.ui->mouse_scroll_speed = want.mouse_scroll;
-	H->f.ui->key_scroll_speed = want.key_scroll;
-	H->f.ui->multi_mouse_scroll_speed = want.multi_mouse_scroll;
-	H->f.ui->multi_key_scroll_speed = want.multi_key_scroll;
-	H->f.ui->cpu_throttle = (uint8_t)want.cpu_throttle;
-	answer_dialog(T, H->f.ui, ID_OK);
+	kp_ui_options_dialog(H->f.view.ui, KP_UI_OPTIONS_SPEED); /* no game: its slider says nothing of the game speed */
+	H->f.view.ui->mouse_scroll_speed = want.mouse_scroll;
+	H->f.view.ui->key_scroll_speed = want.key_scroll;
+	H->f.view.ui->multi_mouse_scroll_speed = want.multi_mouse_scroll;
+	H->f.view.ui->multi_key_scroll_speed = want.multi_key_scroll;
+	H->f.view.ui->cpu_throttle = (uint8_t)want.cpu_throttle;
+	answer_dialog(T, H->f.view.ui, ID_OK);
 	frames(H, 2);
 	kp_t_eq(T, H->profile.settings.game_speed, want.game_speed, "no game: the game speed as it was");
 	play(H, EXPANSION_PROTOSS01); /* the game speed's slider needs a game */
-	ui = H->f.ui;
+	ui = H->f.view.ui;
 	ui->mouse_scroll_speed = want.mouse_scroll;
 	ui->key_scroll_speed = want.key_scroll;
 	ui->multi_mouse_scroll_speed = want.multi_mouse_scroll;
@@ -4213,7 +4218,7 @@ static void settings_are_written_at_their_dialogs_ok(KpT *T)
 		kp_t_eq(T, kp_profile_decode(&next->profile, bytes, size, &err), 0, "read back");
 		free(bytes);
 		init(next);
-		settings_are_in_the_interface(T, next->f.ui, &want, "the next run");
+		settings_are_in_the_interface(T, next->f.view.ui, &want, "the next run");
 		kp_t_eq(T, next->profile.settings.game_speed, want.game_speed, "the next run's game speed");
 	}
 }
@@ -4251,10 +4256,10 @@ static void view_intro_plays_then_opens_the_main_menu(KpT *T)
 static void glue_mission_outside_the_catalog_leaves_nothing(KpT *T)
 {
 	Host *H = glue_host(T, 0);
-	H->f.has_continue = 1; /* as score_next leaves it */
+	H->f.campaign.has_continue = 1; /* as score_next leaves it */
 	menus_end(H, KP_UI_MENU_MISSION, PROTOSS_ROOM, KP_DATA_MISSIONS + 1, 0, 1);
 	in_menus(H, KP_GLUE_MAIN, "no such mission");
-	kp_t_eq(T, H->f.has_continue, 0, "no continuation");
+	kp_t_eq(T, H->f.campaign.has_continue, 0, "no continuation");
 	kp_t_eq(T, H->builds, 0, NULL);
 	kp_t_ok(T, strstr(H->last_log, "no catalog mission") != NULL, "%s", H->last_log);
 }
@@ -4268,7 +4273,7 @@ static void start_that_fails_leaves_no_scene(KpT *T)
 	H->fail_world = 1;
 	menus_end(H, KP_UI_MENU_MISSION, PROTOSS_ROOM, mission_row(H, EXPANSION_PROTOSS01), 0, 1);
 	in_menus(H, KP_GLUE_MAIN, "a failed start");
-	kp_t_eq(T, H->f.hud_on, 0, NULL);
+	kp_t_eq(T, H->f.view.hud_on, 0, NULL);
 	play(H, EXPANSION_PROTOSS01);
 	save(H, "flowfail");
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_QUIT_MISSION, NULL);
@@ -4276,9 +4281,9 @@ static void start_that_fails_leaves_no_scene(KpT *T)
 	H->fail_world = 1;
 	kp_t_ok(T, kp_flow_load_saved(&H->f, "flowfail", why, sizeof why) != 0, "the saved game does not start");
 	kp_t_ok(T, strstr(why, "does not build") != NULL, "%s", why);
-	kp_t_eq_str(T, H->f.load_on_start, "", "no save waits for a game");
-	kp_t_eq_str(T, H->f.pending_load, "", NULL);
-	kp_t_ok(T, !H->f.playing && H->f.session == NULL && !H->world, "no game");
+	kp_t_eq_str(T, H->f.pending.load_on_start, "", "no save waits for a game");
+	kp_t_eq_str(T, H->f.pending.load, "", NULL);
+	kp_t_ok(T, !H->f.game.playing && H->f.game.session == NULL && !H->world, "no game");
 }
 
 /* The game's save: its file in the preferences, its name first in the profile's list and the interface's, the files
@@ -4300,7 +4305,7 @@ static void save_is_written_and_the_glue_loads_it_before_the_first_frame(KpT *T)
 	kp_t_ok(T, H->syncs > syncs, "the files synchronised");
 	kp_t_eq(T, H->profile.save_count, 1, NULL);
 	kp_t_eq_str(T, H->profile.saves[0].name, "flowsave", NULL);
-	kp_t_eq(T, H->f.ui->menus.save_count, 1, "the interface's list");
+	kp_t_eq(T, H->f.view.ui->menus.save_count, 1, "the interface's list");
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_QUIT_MISSION, NULL);
 	glue_sleep(H);
 	in_menus(H, KP_GLUE_EXPANSION_CAMPAIGN, "Quit Mission");
@@ -4308,12 +4313,12 @@ static void save_is_written_and_the_glue_loads_it_before_the_first_frame(KpT *T)
 	music_is(H, MUSIC_TITLE, MUSIC_TITLE, "the menus after the game");
 	builds = H->builds;
 	H->restarts = 0;
-	H->f.ui->menus.save_choice = 0;
+	H->f.view.ui->menus.save_choice = 0;
 	menus_end(H, KP_UI_MENU_LOAD_SAVE, KP_GLUE_EXPANSION_CAMPAIGN, 0, 0, 1);
 	kp_t_eq(T, H->builds, builds + 1, "the saved game's");
 	kp_t_eq_str(T, current(H), EXPANSION_PROTOSS01, "its mission");
-	kp_t_ok(T, H->f.hud_on && !kp_flow_glue_active(&H->f), "the console at once, no ready room");
-	kp_t_eq(T, H->f.session->loads, 1, "the save loaded in the same frame");
+	kp_t_ok(T, H->f.view.hud_on && !kp_flow_glue_active(&H->f), "the console at once, no ready room");
+	kp_t_eq(T, H->f.game.session->loads, 1, "the save loaded in the same frame");
 	kp_t_eq(T, H->restarts, 1, "the first frame shows the loaded state");
 	kp_t_eq_str(T, H->last_log, "loaded flowsave", NULL);
 	frame(H);
@@ -4334,9 +4339,10 @@ static void load_of_another_missions_save_starts_its_game(KpT *T)
 	request(H, KP_EVENT_LOAD_GAME, "flowother");
 	kp_t_eq(T, H->builds, builds + 1, "the other mission's game");
 	kp_t_eq_str(T, current(H), EXPANSION_PROTOSS01, NULL);
-	kp_t_ok(T, H->f.hud_on && H->f.session->loads == 1, "its console, the save loaded");
+	kp_t_ok(T, H->f.view.hud_on && H->f.game.session->loads == 1, "its console, the save loaded");
 	kp_t_eq_str(T, H->last_log, "loaded flowother", NULL);
-	kp_t_ok(T, H->f.has_run && H->f.run.mission == mission_row(H, EXPANSION_PROTOSS01), "the save's run");
+	kp_t_ok(T, H->f.campaign.has_run && H->f.campaign.run.mission == mission_row(H, EXPANSION_PROTOSS01),
+		"the save's run");
 }
 
 /* A load in the game that fails: a save that is not there leaves the game playing (ExecLoadGame 0x4729e0: nothing when
@@ -4348,10 +4354,10 @@ static void load_that_fails_keeps_the_game_or_opens_the_campaign_menu(KpT *T)
 	play(H, PROTOSS01);
 	save(H, "flowgone");
 	request(H, KP_EVENT_LOAD_GAME, "flownone");
-	kp_t_ok(T, H->f.playing && H->f.hud_on, "the game goes on");
+	kp_t_ok(T, H->f.game.playing && H->f.view.hud_on, "the game goes on");
 	kp_t_ok(T, strstr(H->last_log, "load failed: no save") != NULL, "%s", H->last_log);
-	kp_t_ok(T, H->f.ui->box.open, "the player told (kp_ui_load_failed)");
-	kp_t_eq_str(T, H->f.ui->box.text, (const char *)kp_ui_tbl(H->f.ui, KP_UI_GLUALL, 66), "gluAll 66");
+	kp_t_ok(T, H->f.view.ui->box.open, "the player told (kp_ui_load_failed)");
+	kp_t_eq_str(T, H->f.view.ui->box.text, (const char *)kp_ui_tbl(H->f.view.ui, KP_UI_GLUALL, 66), "gluAll 66");
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_QUIT_MISSION, NULL);
 	glue_sleep(H);
 	play(H, EXPANSION_PROTOSS01);
@@ -4367,24 +4373,24 @@ static void glue_load_that_fails_opens_the_load_screen_again(KpT *T)
 {
 	Host *H = glue_host(T, 0);
 	kp_profile_add_save(&H->profile, "flowmissing");
-	kp_glue_saves(H->f.ui, &H->profile);
-	H->f.ui->menus.save_choice = 0;
+	kp_glue_saves(H->f.view.ui, &H->profile);
+	H->f.view.ui->menus.save_choice = 0;
 	menus_end(H, KP_UI_MENU_LOAD_SAVE, KP_GLUE_EXPANSION_CAMPAIGN, 0, 0, 1);
 	kp_t_eq_str(T, H->last_log, "glue: load failed: no save", NULL);
 	in_menus(H, KP_GLUE_LOAD_SCREEN, "the failed load");
-	kp_t_eq(T, H->f.ui->menus.expansion, 1, "the expansion's");
+	kp_t_eq(T, H->f.view.ui->menus.expansion, 1, "the expansion's");
 	wait_for(H, "rez\\glupok.bin", MENU_FRAMES);
-	kp_t_eq_str(T, H->f.ui->menus.popup_text, (const char *)kp_ui_tbl(H->f.ui, KP_UI_GLUALL, KP_UI_GLUALL_SAVE_DAMAGED),
-		"the popup's text");
-	kp_t_eq(T, H->f.ui->menus.refusal, 0, "shown once");
+	kp_t_eq_str(T, H->f.view.ui->menus.popup_text,
+		(const char *)kp_ui_tbl(H->f.view.ui, KP_UI_GLUALL, KP_UI_GLUALL_SAVE_DAMAGED), "the popup's text");
+	kp_t_eq(T, H->f.view.ui->menus.refusal, 0, "shown once");
 }
 
 /* The row of the interface's saves named name, or -1. */
 static int save_row(const Host *H, const char *name)
 {
 	int k;
-	for (k = 0; k < H->f.ui->menus.save_count; k++) {
-		if (strcmp(H->f.ui->menus.saves[k], name) == 0) return k;
+	for (k = 0; k < H->f.view.ui->menus.save_count; k++) {
+		if (strcmp(H->f.view.ui->menus.saves[k], name) == 0) return k;
 	}
 	return -1;
 }
@@ -4419,7 +4425,7 @@ static void check_save_tells_why_a_save_does_not_load(KpT *T)
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_QUIT_MISSION, NULL);
 	glue_sleep(H);
 	kp_profile_add_save(&H->profile, "flowmissing");
-	ui = H->f.ui;
+	ui = H->f.view.ui;
 	kp_glue_saves(ui, &H->profile);
 	for (k = 0; k < sizeof ROWS / sizeof ROWS[0]; k++) {
 		int row = save_row(H, ROWS[k].name);
@@ -4441,7 +4447,7 @@ static void delete_keeps_the_name_of_a_file_that_stays(KpT *T)
 	init(H);
 	kp_profile_add_save(&H->profile, "flowstays");
 	kp_profile_add_save(&H->profile, "flowmissing");
-	kp_t_eq(T, H->f.ui->delete_save(H->f.ui->host, "flowmissing"), 1, "a missing file is deleted");
+	kp_t_eq(T, H->f.view.ui->delete_save(H->f.view.ui->host, "flowmissing"), 1, "a missing file is deleted");
 	kp_t_eq(T, H->profile.save_count, 1, NULL);
 	kp_t_eq_str(T, H->profile.saves[0].name, "flowstays", NULL);
 	kp_t_eq(T, H->profile_saves, 1, "the profile kept");
@@ -4451,7 +4457,7 @@ static void delete_keeps_the_name_of_a_file_that_stays(KpT *T)
 	kp_t_ok(T, kp_t_mkdir(held) == 0, "%s", held);
 	kp_t_ok(T, (f = fopen(inner, "wb")) != NULL, "%s", inner);
 	fclose(f);
-	kp_t_eq(T, H->f.ui->delete_save(H->f.ui->host, "flowstays"), 0, "the file stays");
+	kp_t_eq(T, H->f.view.ui->delete_save(H->f.view.ui->host, "flowstays"), 0, "the file stays");
 	kp_t_eq(T, H->profile.save_count, 1, "its name stays");
 	kp_t_ok(T, strstr(H->last_log, "cannot delete") != NULL, "%s", H->last_log);
 }
@@ -4483,18 +4489,18 @@ static void saves_are_each_ids_and_leave_with_it(KpT *T)
 	save_path(H, "flowsame", fenix, sizeof fenix);
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_QUIT_MISSION, NULL);
 	glue_sleep(H);
-	snprintf(H->f.ui->menus.player, sizeof H->f.ui->menus.player, "Zeratul"); /* the login's other ID */
+	snprintf(H->f.view.ui->menus.player, sizeof H->f.view.ui->menus.player, "Zeratul"); /* the login's other ID */
 	play(H, PROTOSS01);
 	kp_t_eq_str(T, H->profile.name, "Zeratul", NULL);
-	kp_t_eq(T, H->f.ui->menus.save_count, 0, "none of Fenix's listed");
+	kp_t_eq(T, H->f.view.ui->menus.save_count, 0, "none of Fenix's listed");
 	request(H, KP_EVENT_LOAD_GAME, "flowsame");
 	kp_t_ok(T, strstr(H->last_log, "load failed: no save") != NULL, "Fenix's save is not Zeratul's: %s", H->last_log);
 	save(H, "flowsame");
 	save_path(H, "flowsame", zeratul, sizeof zeratul);
 	kp_t_ok(T, strcmp(fenix, zeratul) != 0, "another file: %s", zeratul);
 	kp_t_eq(T, H->profile.save_count, 2, "both IDs' saves");
-	kp_t_eq(T, H->f.ui->menus.save_count, 1, "Zeratul's one listed");
-	H->f.ui->delete_profile_saves(H->f.ui->host, "zeratul");
+	kp_t_eq(T, H->f.view.ui->menus.save_count, 1, "Zeratul's one listed");
+	H->f.view.ui->delete_profile_saves(H->f.view.ui->host, "zeratul");
 	kp_t_ok(T, (bytes = kp_read_file(zeratul, &size)) == NULL, "the deleted ID's file gone");
 	free(bytes);
 	kp_t_ok(T, (bytes = kp_read_file(fenix, &size)) != NULL, "the other ID's stays");
@@ -4511,14 +4517,14 @@ static void glue_load_takes_the_row_of_the_logged_in_ids_list(KpT *T)
 	save(H, "flowfenix");
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_QUIT_MISSION, NULL);
 	glue_sleep(H);
-	snprintf(H->f.ui->menus.player, sizeof H->f.ui->menus.player, "Zeratul");
+	snprintf(H->f.view.ui->menus.player, sizeof H->f.view.ui->menus.player, "Zeratul");
 	play(H, PROTOSS01);
 	save(H, "flowzeratul");
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_QUIT_MISSION, NULL);
 	glue_sleep(H);
 	kp_t_eq_str(T, H->profile.saves[0].name, "flowzeratul", "the pool's newest, Zeratul's");
-	snprintf(H->f.ui->menus.player, sizeof H->f.ui->menus.player, "Fenix"); /* Fenix logs in again */
-	H->f.ui->menus.save_choice = 0;
+	snprintf(H->f.view.ui->menus.player, sizeof H->f.view.ui->menus.player, "Fenix"); /* Fenix logs in again */
+	H->f.view.ui->menus.save_choice = 0;
 	menus_end(H, KP_UI_MENU_LOAD_SAVE, KP_GLUE_CAMPAIGN, 0, 0, 0);
 	kp_t_eq_str(T, H->last_log, "loaded flowfenix", "the first of Fenix's list");
 	kp_t_eq_str(T, current(H), PROTOSS01, NULL);
@@ -4558,7 +4564,7 @@ static void old_save_files_get_their_ids_names(KpT *T)
 	kp_t_eq_str(T, H->profile.saves[0].name, "flowold", NULL);
 	kp_t_eq_str(T, H->profile.saves[1].name, "flowdone", "the one renamed already stays");
 	kp_t_eq(T, H->profile_saves, 1, "the profile written");
-	kp_t_eq(T, H->f.ui->menus.save_count, 2, "listed");
+	kp_t_eq(T, H->f.view.ui->menus.save_count, 2, "listed");
 }
 
 /* A failure in the game's frame stops the game (its last state kept, no more steps) and the flow goes on: the
@@ -4570,13 +4576,13 @@ static void game_failure_stops_the_game_and_the_flow_goes_on(KpT *T)
 	play(H, EXPANSION_PROTOSS01);
 	H->fail_game = 1;
 	frame(H);
-	kp_t_ok(T, H->f.session->failed, "the game stopped");
-	kp_t_ok(T, strstr(H->f.session->error, "the test's failure") != NULL, "%s", H->f.session->error);
+	kp_t_ok(T, H->f.game.session->failed, "the game stopped");
+	kp_t_ok(T, strstr(H->f.game.session->error, "the test's failure") != NULL, "%s", H->f.game.session->error);
 	kp_t_ok(T, strstr(H->last_log, "stopped: ") != NULL, "%s", H->last_log);
 	ticks = H->ticks;
 	frames(H, 100);
 	kp_t_eq(T, H->ticks, ticks, "no more steps");
-	kp_t_ok(T, H->f.playing && H->f.hud_on, "the console goes on");
+	kp_t_ok(T, H->f.game.playing && H->f.view.hud_on, "the console goes on");
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_QUIT_MISSION, NULL);
 	glue_sleep(H);
 	in_menus(H, KP_GLUE_EXPANSION_CAMPAIGN, "Quit Mission after the failure");
@@ -4605,22 +4611,22 @@ static void video_options_come_from_the_profile_under_the_flags(KpT *T)
 		H->flags.originals = check;
 		H->available = KP_VIDEO_HAS_HD2 | KP_VIDEO_HAS_VECTOR;
 		init(H);
-		ui = H->f.ui;
+		ui = H->f.view.ui;
 		kp_t_eq(T, H->flags.graphics, KP_GRAPHICS_ORIGINAL, "the flag's art");
 		kp_t_eq(T, ui->video_options.graphics, KP_GRAPHICS_ORIGINAL, NULL);
 		kp_t_eq(T, ui->video_options.available, KP_VIDEO_HAS_HD2 | KP_VIDEO_HAS_VECTOR, "the host's choices");
 		kp_t_eq_str(T, ui->video_options.gpu_name, "Vulkan", "SDL_GPU's button the host's API");
 		if (check) {
-			kp_t_eq(T, H->f.gamma, KP_UI_GAMMA_DEFAULT, "a check's gamma");
-			kp_t_eq(T, H->f.portraits, KP_UI_PORTRAITS_ANIMATED, NULL);
+			kp_t_eq(T, H->f.video.gamma, KP_UI_GAMMA_DEFAULT, "a check's gamma");
+			kp_t_eq(T, H->f.video.portraits, KP_UI_PORTRAITS_ANIMATED, NULL);
 			kp_t_eq(T, H->flags.fog_style, KP_VIDEO_AUTO, "a check keeps the flags");
 			kp_t_eq(T, H->flags.lighting, KP_VIDEO_AUTO, NULL);
 			kp_t_eq(T, H->flags.renderer, KP_VIDEO_AUTO, NULL);
 		} else {
-			kp_t_eq(T, H->f.gamma, 150, "the profile's gamma");
+			kp_t_eq(T, H->f.video.gamma, 150, "the profile's gamma");
 			kp_t_eq(T, H->gamma, 150, "on the host's HD art");
 			kp_t_eq(T, ui->gamma, 150, "in the dialog");
-			kp_t_eq(T, H->f.portraits, KP_UI_PORTRAITS_STILL, NULL);
+			kp_t_eq(T, H->f.video.portraits, KP_UI_PORTRAITS_STILL, NULL);
 			kp_t_eq(T, ui->portrait.mode, KP_UI_PORTRAITS_STILL, NULL);
 			kp_t_eq(T, H->flags.fog_style, KP_FOG_SMOOTH, "the profile's fog");
 			kp_t_eq(T, H->flags.water, KP_WATER_ANIMATED, NULL);
@@ -4668,21 +4674,21 @@ static void video_dialog_applies_and_keeps_its_options(KpT *T)
 		int saves;
 		H->flags.originals = check;
 		init(H);
-		o = &H->f.ui->video_options;
+		o = &H->f.view.ui->video_options;
 		o->fog = KP_FOG_SMOOTH;
 		o->water = KP_WATER_ANIMATED;
 		o->renderer = KP_RENDERER_GL;
-		H->f.ui->gamma = 70;
+		H->f.view.ui->gamma = 70;
 		o->serial++;
 		frame(H);
 		kp_t_eq(T, H->flags.fog_style, KP_FOG_SMOOTH, "applied at once");
 		kp_t_eq(T, H->flags.renderer, KP_RENDERER_GL, "the renderer chosen");
 		kp_t_eq(T, H->renderers, 0, "not taken under the open dialog (each choice would make the window again)");
 		kp_t_eq(T, H->flags.water, KP_WATER_ANIMATED, NULL);
-		kp_t_eq(T, H->f.gamma, 70, "the gamma");
+		kp_t_eq(T, H->f.video.gamma, 70, "the gamma");
 		kp_t_eq(T, H->gamma, 70, "on the host's HD art");
 		saves = H->profile_saves;
-		H->f.ui->options_committed |= KP_UI_SECTION_VIDEO;
+		H->f.view.ui->options_committed |= KP_UI_SECTION_VIDEO;
 		frame(H);
 		kp_t_ok(T, H->renderers == 1 && H->renderer == KP_RENDERER_GL, "the renderer taken at the OK (%d times, %d)",
 			H->renderers, H->renderer);
@@ -4710,29 +4716,29 @@ static void camera_keeps_to_the_view_and_its_centre(KpT *T)
 	int64_t max_x, max_y, x, y;
 	int32_t vw, vh, w, h;
 	play(H, EXPANSION_PROTOSS01);
-	m = kp_session_mission(H->f.session);
-	kp_hud_view_size(H->f.world_w, H->f.world_h, &vw, &vh);
+	m = kp_session_mission(H->f.game.session);
+	kp_hud_view_size(H->f.screen.world_w, H->f.screen.world_h, &vw, &vh);
 	max_x = (int64_t)m->width * KP_WORLD_TILE - vw;
 	max_y = ((int64_t)m->height - 12) * KP_WORLD_TILE + 8 - (vh - VIEW_ROWS_ORIGINAL);
 	max_x -= max_x % 8;
 	max_y -= max_y % 8;
-	H->f.cam_x = H->f.cam_y = 1 << 20;
+	H->f.view.cam_x = H->f.view.cam_y = 1 << 20;
 	kp_flow_clamp_camera(&H->f);
-	kp_t_eq(T, H->f.cam_x, max_x, "the view's right limit");
-	kp_t_eq(T, H->f.cam_y, max_y, "its bottom limit");
-	H->f.cam_x = H->f.cam_y = -5;
+	kp_t_eq(T, H->f.view.cam_x, max_x, "the view's right limit");
+	kp_t_eq(T, H->f.view.cam_y, max_y, "its bottom limit");
+	H->f.view.cam_x = H->f.view.cam_y = -5;
 	kp_flow_clamp_camera(&H->f);
-	kp_t_ok(T, H->f.cam_x == 0 && H->f.cam_y == 0, "its top-left");
-	H->f.cam_x = x = 800;
-	H->f.cam_y = y = 600;
-	w = H->f.world_w;
-	h = H->f.world_h;
-	H->f.safe_w = H->f.full_w = SCREEN_W + 640;
+	kp_t_ok(T, H->f.view.cam_x == 0 && H->f.view.cam_y == 0, "its top-left");
+	H->f.view.cam_x = x = 800;
+	H->f.view.cam_y = y = 600;
+	w = H->f.screen.world_w;
+	h = H->f.screen.world_h;
+	H->f.screen.safe_w = H->f.screen.full_w = SCREEN_W + 640;
 	frame(H);
-	kp_t_ok(T, H->f.world_w != w, "a wider screen");
-	kp_hud_keep_focus(w, h, H->f.world_w, H->f.world_h, &x, &y);
-	kp_t_eq(T, H->f.cam_x, x, "the view keeps its centre");
-	kp_t_eq(T, H->f.cam_y, y, NULL);
+	kp_t_ok(T, H->f.screen.world_w != w, "a wider screen");
+	kp_hud_keep_focus(w, h, H->f.screen.world_w, H->f.screen.world_h, &x, &y);
+	kp_t_eq(T, H->f.view.cam_x, x, "the view keeps its centre");
+	kp_t_eq(T, H->f.view.cam_y, y, NULL);
 }
 
 /* A flow freed before its host was set (the product's quit after a start that failed before the flow's) asks the host
@@ -4743,7 +4749,7 @@ static void free_before_the_host_asks_it_nothing(KpT *T)
 	kp_t_ok(T, f != NULL, "out of memory");
 	kp_t_defer(T, free, f);
 	kp_flow_free(f);
-	kp_t_ok(T, f->ui == NULL && !f->glue_on && !f->world && f->session == NULL, "nothing left");
+	kp_t_ok(T, f->view.ui == NULL && !f->glue_on && !f->game.world && f->game.session == NULL, "nothing left");
 }
 
 /* --mission plays the mission at once without the glue: the console with an interface of its own; a name the
@@ -4755,10 +4761,10 @@ static void mission_flag_plays_without_the_glue(KpT *T)
 	snprintf(H->flags.mission, sizeof H->flags.mission, "%s", EXPANSION_PROTOSS01);
 	init(H);
 	kp_t_eq(T, H->f.glue_on, 0, "no glue");
-	kp_t_ok(T, H->f.playing && H->f.hud_on, "the console at once");
+	kp_t_ok(T, H->f.game.playing && H->f.view.hud_on, "the console at once");
 	kp_t_eq(T, H->interfaces, 2, "the console's interface of its own");
 	kp_t_eq(T, H->flags.play, 1, "in play mode");
-	kp_t_ok(T, H->f.has_run, "a run of its campaign");
+	kp_t_ok(T, H->f.campaign.has_run, "a run of its campaign");
 	frames(H, 100);
 	kp_t_ok(T, H->ticks > 0, "the game steps");
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_PROGRAM, NULL);
@@ -4778,14 +4784,14 @@ static void mission_waits_for_its_files(KpT *T)
 	snprintf(H->flags.mission, sizeof H->flags.mission, "%s", EXPANSION_PROTOSS01);
 	H->files_wait = 3;
 	init(H);
-	kp_t_ok(T, H->f.waiting && !H->f.playing && H->f.session == NULL, "waiting, no game yet");
+	kp_t_ok(T, H->f.game.waiting && !H->f.game.playing && H->f.game.session == NULL, "waiting, no game yet");
 	kp_t_ok(T, strstr(H->last_log, "waiting for its files") != NULL, "%s", H->last_log);
 	for (k = 0; k < 2; k++) {
 		frame(H);
-		kp_t_ok(T, H->f.waiting && !H->f.playing && H->builds == 0, "frame %d: still waiting", k);
+		kp_t_ok(T, H->f.game.waiting && !H->f.game.playing && H->builds == 0, "frame %d: still waiting", k);
 	}
 	frame(H);
-	kp_t_ok(T, !H->f.waiting && H->f.playing && H->f.hud_on && H->builds == 1, "started once they came");
+	kp_t_ok(T, !H->f.game.waiting && H->f.game.playing && H->f.view.hud_on && H->builds == 1, "started once they came");
 	kp_t_eq(T, H->files_asks, 4, "asked at the start and on each frame until then");
 	frames(H, 50);
 	kp_t_ok(T, H->ticks > 0, "the game steps");
@@ -4797,7 +4803,7 @@ static void mission_waits_for_its_files(KpT *T)
 	H->files_fail = 1;
 	init(H);
 	frame(H);
-	kp_t_ok(T, !H->f.waiting && !H->f.playing && H->f.session == NULL && !H->world, "no game");
+	kp_t_ok(T, !H->f.game.waiting && !H->f.game.playing && H->f.game.session == NULL && !H->world, "no game");
 	kp_t_ok(T, strstr(H->last_log, "its group cannot be fetched") != NULL, "%s", H->last_log);
 	kp_t_eq(T, H->quits, 1, "the run ends");
 	/* the glue's: back at the main menu */
@@ -4805,7 +4811,7 @@ static void mission_waits_for_its_files(KpT *T)
 	H->files_wait = 1;
 	H->files_fail = 1;
 	menus_end(H, KP_UI_MENU_MISSION, PROTOSS_ROOM, mission_row(H, EXPANSION_PROTOSS01), 0, 1);
-	kp_t_ok(T, H->f.waiting, "waiting");
+	kp_t_ok(T, H->f.game.waiting, "waiting");
 	frame(H);
 	in_menus(H, KP_GLUE_MAIN, "files that cannot be had");
 	kp_t_ok(T, strstr(H->last_log, "its group cannot be fetched") != NULL, "%s", H->last_log);
@@ -4877,8 +4883,8 @@ static void script_names_hold_over_the_flow(KpT *T)
 	kp_t_ok(T, kp_script_flow_value(&H->f, NULL, &cam_x, &v, why, sizeof why) == 0, "%s", why);
 	kp_t_ok(T, kp_script_flow_value(&H->f, NULL, &cam_y, &w, why, sizeof why) == 0, "%s", why);
 	kp_t_ok(T, v == 1200 && w == 1400, "the view's centre at 1200,1400, not %lld,%lld", (long long)v, (long long)w);
-	kp_hud_view_size(H->f.world_w, H->f.world_h, &vw, &vh);
-	kp_t_eq(T, H->f.cam_x, 1200 - vw / 2, "its left");
+	kp_hud_view_size(H->f.screen.world_w, H->f.screen.world_h, &vw, &vh);
+	kp_t_eq(T, H->f.view.cam_x, 1200 - vw / 2, "its left");
 	/* the points over this view: the world's 1200,1400 at its centre, center, view 100% the screen's last pixel */
 	memset(&p, 0, sizeof p);
 	p.kind = KP_SCRIPT_AT_WORLD;
@@ -4892,7 +4898,7 @@ static void script_names_hold_over_the_flow(KpT *T)
 		"center, not %d,%d (%s)", (int)x, (int)y, why);
 	p.kind = KP_SCRIPT_AT_VIEW;
 	p.x = p.y = 100;
-	kp_t_ok(T, kp_script_flow_point(&H->f, NULL, &p, &x, &y, why, sizeof why) == 0 && x == H->f.world_w - 1 && y == H->f.world_h - 1,
+	kp_t_ok(T, kp_script_flow_point(&H->f, NULL, &p, &x, &y, why, sizeof why) == 0 && x == H->f.screen.world_w - 1 && y == H->f.screen.world_h - 1,
 		"view 100%% 100%%: the screen's last pixel, not %d,%d (%s)", (int)x, (int)y, why);
 	s = script_step(KP_SCRIPT_CAMERA, KP_SCRIPT_CAMERA_BY, 64, -64);
 	kp_t_eq(T, kp_script_flow_act(&H->f, NULL, &s, why, sizeof why), 0, "camera by: %s", why);
@@ -4900,11 +4906,11 @@ static void script_names_hold_over_the_flow(KpT *T)
 	kp_t_ok(T, kp_script_flow_value(&H->f, NULL, &cam_y, &w, why, sizeof why) == 0 && w == 1336, "and by -64");
 	s = script_step(KP_SCRIPT_CAMERA, KP_SCRIPT_CAMERA_MAX, 0, 0);
 	kp_t_eq(T, kp_script_flow_act(&H->f, NULL, &s, why, sizeof why), 0, "camera max: %s", why);
-	v = H->f.cam_x;
-	w = H->f.cam_y;
-	H->f.cam_x = H->f.cam_y = 1 << 20;
+	v = H->f.view.cam_x;
+	w = H->f.view.cam_y;
+	H->f.view.cam_x = H->f.view.cam_y = 1 << 20;
 	kp_flow_clamp_camera(&H->f);
-	kp_t_ok(T, H->f.cam_x == v && H->f.cam_y == w, "the view at the clamp's bottom-right");
+	kp_t_ok(T, H->f.view.cam_x == v && H->f.view.cam_y == w, "the view at the clamp's bottom-right");
 
 	/* the pause */
 	s = script_step(KP_SCRIPT_PAUSE, 0, 0, 0);
@@ -4927,24 +4933,24 @@ static void script_names_hold_over_the_flow(KpT *T)
 	p.name = script_ref(T, KP_SCRIPT_NAME_CONTROL, "gamemenu.return", 0).id;
 	kp_t_ok(T, kp_script_flow_point(&H->f, NULL, &p, &x, &y, why, sizeof why) != 0, "no menu open");
 	kp_t_ok(T, strstr(why, "no gamemenu.return open") != NULL, "%s", why);
-	kp_hud_key(H->f.ui, 1, KP_HUD_VK_F10, 0);
-	kp_hud_key(H->f.ui, 0, KP_HUD_VK_F10, 0);
+	kp_hud_key(H->f.view.ui, 1, KP_HUD_VK_F10, 0);
+	kp_hud_key(H->f.view.ui, 0, KP_HUD_VK_F10, 0);
 	frames(H, SETTLE_FRAMES);
 	kp_t_ok(T, kp_script_flow_cond(&H->f, &menu, why, sizeof why), "the game menu: %s", why);
 	kp_t_ok(T, kp_script_flow_cond(&H->f, &any, why, sizeof why), "a dialog");
 	kp_t_ok(T, !kp_script_flow_cond(&H->f, &nodialog, why, sizeof why), "not none");
 	kp_t_ok(T, strncmp(why, "open: gamemenu", 14) == 0, "the topmost named first: %s", why);
 	kp_t_ok(T, kp_script_flow_point(&H->f, NULL, &p, &x, &y, why, sizeof why) == 0, "its point: %s", why);
-	kp_hud_input(&H->f.hud, KP_UI_MOUSE_MOVE, x, y, H->f.cam_x, H->f.cam_y);
+	kp_hud_input(&H->f.view.hud, KP_UI_MOUSE_MOVE, x, y, H->f.view.cam_x, H->f.view.cam_y);
 	frame(H);
-	kp_hud_input(&H->f.hud, KP_UI_LEFT_DOWN, x, y, H->f.cam_x, H->f.cam_y);
+	kp_hud_input(&H->f.view.hud, KP_UI_LEFT_DOWN, x, y, H->f.view.cam_x, H->f.view.cam_y);
 	frame(H);
-	kp_hud_input(&H->f.hud, KP_UI_LEFT_UP, x, y, H->f.cam_x, H->f.cam_y);
+	kp_hud_input(&H->f.view.hud, KP_UI_LEFT_UP, x, y, H->f.view.cam_x, H->f.view.cam_y);
 	frames(H, SETTLE_FRAMES);
 	kp_t_ok(T, kp_script_flow_cond(&H->f, &nodialog, why, sizeof why), "Return to Game at %d,%d closed it: %s", (int)x,
 		(int)y, why);
 	p.kind = KP_SCRIPT_AT_XY;
-	p.x = H->f.world_w;
+	p.x = H->f.screen.world_w;
 	p.y = 0;
 	kp_t_ok(T, kp_script_flow_point(&H->f, NULL, &p, &x, &y, why, sizeof why) != 0, "a point past the screen's right");
 	kp_t_ok(T, strstr(why, "off the screen") != NULL, "%s", why);
@@ -5058,7 +5064,7 @@ static int run_cond(void *ud, const KpScriptRun *run, const KpScriptRef *ref, ch
 static void run_mouse(Host *H, int event, int32_t x, int32_t y)
 {
 	if (kp_flow_glue_active(&H->f)) kp_glue_input(&H->f.glue, event, x, y);
-	else kp_hud_input(&H->f.hud, event, x, y, H->f.cam_x, H->f.cam_y);
+	else kp_hud_input(&H->f.view.hud, event, x, y, H->f.view.cam_x, H->f.view.cam_y);
 }
 
 static int run_exec(void *ud, KpScriptRun *run, const KpScriptStep *st, char *why, size_t size)
@@ -5070,14 +5076,14 @@ static int run_exec(void *ud, KpScriptRun *run, const KpScriptStep *st, char *wh
 	int r;
 	switch (st->op) {
 	case KP_SCRIPT_KEY:
-		kp_hud_key(H->f.ui, 1, (uint16_t)st->id, 0);
+		kp_hud_key(H->f.view.ui, 1, (uint16_t)st->id, 0);
 		if (st->id >= 'A' && st->id <= 'Z') {
 			text[0] = (char)(st->id - 'A' + 'a');
-			kp_hud_text(H->f.ui, text);
+			kp_hud_text(H->f.view.ui, text);
 		}
-		kp_hud_key(H->f.ui, 0, (uint16_t)st->id, 0);
+		kp_hud_key(H->f.view.ui, 0, (uint16_t)st->id, 0);
 		return 0;
-	case KP_SCRIPT_TEXT: kp_hud_text(H->f.ui, st->text); return 0;
+	case KP_SCRIPT_TEXT: kp_hud_text(H->f.view.ui, st->text); return 0;
 	case KP_SCRIPT_CLICK:
 		if (kp_script_flow_point(&H->f, run, &st->p, &x, &y, why, size) != 0) return -1;
 		run_mouse(H, KP_UI_MOUSE_MOVE, x, y);
@@ -5169,7 +5175,7 @@ static void a_script_walks_the_glues_menus(KpT *T)
 	kp_t_ok(T, !kp_script_flow_cond(&H->f, &cond, why, sizeof why), "not the login");
 	kp_t_eq_str(T, why, "the glue: gluMain", NULL);
 	R = run_script(H, "glue.kps", SCRIPT);
-	kp_t_eq_str(T, H->f.ui->menus.profiles[0].name, "Script", "the new ID");
+	kp_t_eq_str(T, H->f.view.ui->menus.profiles[0].name, "Script", "the new ID");
 	kp_t_ok(T, strstr(R->ui, "== main\n# ui: the glue, the logical screen ") != NULL, "%.200s", R->ui);
 	kp_t_ok(T, strstr(R->ui, "\ndialog gluMain box ") != NULL && strstr(R->ui, " (screen)") != NULL, "the main menu");
 	kp_t_ok(T, strstr(R->ui, "\n  gluMain.3 flic-button at ") != NULL, "Single Player's address and kind");
@@ -5235,7 +5241,7 @@ static void a_script_observes_a_game(KpT *T)
 	ref.id = name.id;
 	ref.arg = 12;
 	kp_t_ok(T, kp_script_flow_value(&H->f, NULL, &ref, &v, why, sizeof why) != 0, "no player 12");
-	ref.arg = H->f.session->g->local_player;
+	ref.arg = H->f.game.session->g->local_player;
 	kp_t_ok(T, kp_script_flow_value(&H->f, NULL, &ref, &v, why, sizeof why) == 0 && v > 0, "the player's own units");
 	kp_t_ok(T, kp_script_flow_name(KP_SCRIPT_NAME_CONTROL, "gamemenu.x", &name) != 0, "DIALOG.ID takes a number");
 	kp_t_ok(T, kp_script_flow_name(KP_SCRIPT_NAME_CONTROL, "nodialog.3", &name) != 0, "and a dialog of the table");
@@ -5290,7 +5296,7 @@ static void script_reads_the_network_lobby(KpT *T)
 	LobbyNet *n;
 	int k;
 	if (!H) return;
-	own = H->f.ui->net;
+	own = H->f.view.ui->net;
 	kp_t_eq(T, flow_value(T, H, "lobby.humans"), 0, "no network game: no humans");
 	kp_t_eq(T, flow_value(T, H, "lobby.distributed"), 0, "and nothing distributed");
 	n = (LobbyNet *)calloc(1, sizeof *n);
@@ -5307,12 +5313,12 @@ static void script_reads_the_network_lobby(KpT *T)
 	n->lobby.slots[3].storm = 1; /* slot 5 is a human's without a Storm ID yet */
 	n->lobby.slots[1].type = KP_CTRL_LOBBY_COMPUTER;
 	n->lobby.host = 1;
-	H->f.ui->net = &n->net;
+	H->f.view.ui->net = &n->net;
 	kp_t_eq(T, flow_value(T, H, "lobby.humans"), 2, "the humans with a Storm ID");
 	kp_t_eq(T, flow_value(T, H, "lobby.distributed"), 0, "a joiner still downloading the host's map");
 	n->lobby.transfer_done = 1;
 	kp_t_eq(T, flow_value(T, H, "lobby.distributed"), 1, "every player holds the map");
-	H->f.ui->net = own;
+	H->f.view.ui->net = own;
 }
 
 /* The network scripts of two programs parse over the flow's names: net_host.kps and net_join.kps, which tools/ci.sh
@@ -5399,8 +5405,9 @@ static void script_acts_over_a_game(KpT *T)
 	/* a pick: the player's unit nearest the view's centre; its point, the ground beside it, its values */
 	s = script_step(KP_SCRIPT_PICK, 0, 0, 0);
 	kp_t_eq(T, kp_script_flow_act(&H->f, &run, &s, why, sizeof why), 0, "pick: %s", why);
-	unit = kp_unit_from_ref(H->f.session->g, run.picks[0]);
-	kp_t_ok(T, unit > 0 && H->f.session->g->u.owner[unit] == H->f.session->g->local_player, "the player's own unit");
+	unit = kp_unit_from_ref(H->f.game.session->g, run.picks[0]);
+	kp_t_ok(T, unit > 0 && H->f.game.session->g->u.owner[unit] == H->f.game.session->g->local_player,
+		"the player's own unit");
 	/* a pick whose record another unit took since (its uniqueness changed) is gone, not that unit */
 	run.picks[1] = run.picks[0] ^ 0x800;
 	gone = moved;
@@ -5413,12 +5420,13 @@ static void script_acts_over_a_game(KpT *T)
 	p.name = 0;
 	p.x = 3;
 	kp_t_ok(T, kp_script_flow_point(&H->f, &run, &p, &x, &y, why, sizeof why) == 0
-		&& x == H->f.session->g->u.x[unit] - H->f.cam_x + 3 && y == H->f.session->g->u.y[unit] - H->f.cam_y,
+		&& x == H->f.game.session->g->u.x[unit] - H->f.view.cam_x + 3
+		&& y == H->f.game.session->g->u.y[unit] - H->f.view.cam_y,
 		"unit u 3 0 at the unit: %s", why);
 	p.kind = KP_SCRIPT_AT_BESIDE;
 	p.x = 40;
 	kp_t_ok(T, kp_script_flow_point(&H->f, &run, &p, &x, &y, why, sizeof why) == 0
-		&& llabs((long long)(x - (H->f.session->g->u.x[unit] - H->f.cam_x))) == 40, "beside u 40: %s", why);
+		&& llabs((long long)(x - (H->f.game.session->g->u.x[unit] - H->f.view.cam_x))) == 40, "beside u 40: %s", why);
 	p.name = 1;
 	kp_t_ok(T, kp_script_flow_point(&H->f, &run, &p, &x, &y, why, sizeof why) != 0, "no second pick");
 	kp_t_ok(T, kp_script_flow_value(&H->f, &run, &moved, &v, why, sizeof why) == 0 && v == 0, "not moved yet");
@@ -5432,31 +5440,31 @@ static void script_acts_over_a_game(KpT *T)
 	s.n = 4;
 	kp_t_eq(T, kp_script_flow_select(&H->f, &s, box, why, sizeof why), 0, "select worker: %s", why);
 	kp_t_ok(T, box[2] - box[0] == 8 && box[3] - box[1] == 8, "a box of radius 4");
-	kp_hud_input(&H->f.hud, KP_UI_LEFT_DOWN, box[0], box[1], H->f.cam_x, H->f.cam_y);
-	kp_hud_input(&H->f.hud, KP_UI_LEFT_UP, box[2], box[3], H->f.cam_x, H->f.cam_y);
+	kp_hud_input(&H->f.view.hud, KP_UI_LEFT_DOWN, box[0], box[1], H->f.view.cam_x, H->f.view.cam_y);
+	kp_hud_input(&H->f.view.hud, KP_UI_LEFT_UP, box[2], box[3], H->f.view.cam_x, H->f.view.cam_y);
 	frames(H, 2);
-	kp_t_ok(T, kp_local_selection_count(H->f.session->g) == 1, "the box took the worker");
-	kp_t_eq(T, H->f.session->g->u.type[H->f.session->g->local_selection[0]], 64, "a Probe");
+	kp_t_ok(T, kp_local_selection_count(H->f.game.session->g) == 1, "the box took the worker");
+	kp_t_eq(T, H->f.game.session->g->u.type[H->f.game.session->g->local_selection[0]], 64, "a Probe");
 	kp_t_ok(T, kp_script_flow_value(&H->f, &run, &has, &v, why, sizeof why) == 0
-		&& v == (H->f.session->g->local_selection[0] == unit), "selection.has:u");
+		&& v == (H->f.game.session->g->local_selection[0] == unit), "selection.has:u");
 	kp_t_ok(T, kp_script_flow_value(&H->f, &run, &first, &v, why, sizeof why) == 0
-		&& v == (H->f.session->g->local_selection[0] == unit), "selection.first:u");
+		&& v == (H->f.game.session->g->local_selection[0] == unit), "selection.first:u");
 
 	/* select group 48: the box over the unit with the most of the player's units around takes more than one */
 	s.id = script_ref(T, KP_SCRIPT_NAME_UNIT, "group", 0).id;
 	s.n = 48;
 	kp_t_eq(T, kp_script_flow_select(&H->f, &s, box, why, sizeof why), 0, "select group: %s", why);
-	kp_hud_input(&H->f.hud, KP_UI_LEFT_DOWN, box[0], box[1], H->f.cam_x, H->f.cam_y);
-	kp_hud_input(&H->f.hud, KP_UI_LEFT_UP, box[2], box[3], H->f.cam_x, H->f.cam_y);
+	kp_hud_input(&H->f.view.hud, KP_UI_LEFT_DOWN, box[0], box[1], H->f.view.cam_x, H->f.view.cam_y);
+	kp_hud_input(&H->f.view.hud, KP_UI_LEFT_UP, box[2], box[3], H->f.view.cam_x, H->f.view.cam_y);
 	frames(H, 2);
-	kp_t_ok(T, kp_local_selection_count(H->f.session->g) >= 2, "the group's box took %d units",
-		kp_local_selection_count(H->f.session->g));
+	kp_t_ok(T, kp_local_selection_count(H->f.game.session->g) >= 2, "the group's box took %d units",
+		kp_local_selection_count(H->f.game.session->g));
 
 	/* a save's name longer than the profile keeps is refused, not cut */
 	s = script_step(KP_SCRIPT_SAVE, 0, 0, 0);
 	memset(s.text, 'x', sizeof s.text - 1);
 	s.text[sizeof s.text - 1] = '\0';
-	kp_t_ok(T, kp_script_flow_act(&H->f, &run, &s, why, sizeof why) != 0 && !H->f.pending_save[0], "a long save name");
+	kp_t_ok(T, kp_script_flow_act(&H->f, &run, &s, why, sizeof why) != 0 && !H->f.pending.save[0], "a long save name");
 	kp_t_ok(T, strstr(why, "bytes at most") != NULL, "%s", why);
 
 	/* the save menu, closed by its Cancel activated; the video options likewise */
@@ -5486,11 +5494,11 @@ static void script_acts_over_a_game(KpT *T)
 	s = script_step(KP_SCRIPT_SAVE, 0, 0, 0);
 	snprintf(s.text, sizeof s.text, "%s", "a script's save");
 	kp_t_eq(T, kp_script_flow_act(&H->f, &run, &s, why, sizeof why), 0, "save: %s", why);
-	kp_t_eq_str(T, H->f.pending_save, "a script's save", "the save asked");
+	kp_t_eq_str(T, H->f.pending.save, "a script's save", "the save asked");
 	s.op = KP_SCRIPT_LOAD;
 	kp_t_eq(T, kp_script_flow_act(&H->f, &run, &s, why, sizeof why), 0, "load: %s", why);
-	kp_t_eq_str(T, H->f.pending_load, "a script's save", "the load asked");
-	H->f.pending_save[0] = H->f.pending_load[0] = '\0';
+	kp_t_eq_str(T, H->f.pending.load, "a script's save", "the load asked");
+	H->f.pending.save[0] = H->f.pending.load[0] = '\0';
 	s = script_step(KP_SCRIPT_END_PLACEMENT, 0, 0, 0);
 	kp_t_eq(T, kp_script_flow_act(&H->f, &run, &s, why, sizeof why), 0, "end-placement: %s", why);
 	s = script_step(KP_SCRIPT_CANCEL_TARGETING, 0, 0, 0);

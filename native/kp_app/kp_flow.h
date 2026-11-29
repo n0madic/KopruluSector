@@ -25,7 +25,7 @@ extern "C" {
 
 #define KP_APP_SEED 0x12345678u
 #define KP_APP_STEP_CINEMATICS 16 /* the cinematic rows a campaign step passes before its mission or its end */
-#define KP_FLOW_CUSTOM (-2) /* KpFlow.current: the custom map's game */
+#define KP_FLOW_CUSTOM (-2) /* KpFlow.game.current: the custom map's game */
 #define KP_FLOW_MAP_PATH 1100 /* a map file's path on the host (the listed folder's bases and a name) */
 #define KP_THROTTLE_FPS 60 /* the frames a second of the speed options' Enable CPU throttling */
 /* The original's cinematic numbers (0x508da8) the main menu's View Intro plays: Blizzard's logo, then the Brood War
@@ -177,104 +177,119 @@ enum { KP_FLOW_PICK_REPLAY = 1, KP_FLOW_PICK_MAP = 2 };
 
 struct KpNetPlay;
 
-typedef struct KpFlow {
-	KpFlowHost host;
-	/* what the product loaded for every game (not owned; set before kp_flow_init): the original data (ADR 0018: the
-	 * missions' catalog, the data set's DAT each game copies, the shared game data, the campaign, the interface's
-	 * data) and the saves' identity */
-	KpAppFlags *flags;
-	const KpData *data;
-	const KpSaveIdentity *identity;
-	/* the language (ADR 0016; ADR 0019, stage C3: kp_flow_init builds it from the data's own files): its texts, the
-	 * glyphs and the speech's sound records, all of it as the interface takes it; the profile's languages (LANG) the data
-	 * holds; another choice of the main menu's to start over in */
+/* The flow's state in groups (KpFlow's members of these types). */
+
+/* The language (ADR 0016; ADR 0019, stage C3: kp_flow_init builds it from the data's own files): its texts, the glyphs
+ * and the speech's sound records, all of it as the interface takes it; the profile's languages (LANG) the data holds;
+ * another choice of the main menu's to start over in. */
+typedef struct {
 	KpUiLocale locale;
 	KpLocale text;
 	KpLocaleGlyphs glyphs;
 	uint8_t *speech_sounds;
-	KpUiLanguages languages;
-	int language_chosen;  /* the flow starts over in it once its files are there */
-	int language_waiting; /* for them (said once) */
-	int language_restart; /* kp_flow_init after start_over: the main menu at once, no title */
-	const uint8_t *console_art; /* console.kpd (kp_ui_set_console_art), or NULL */
-	size_t console_art_size;
-	KpProfile *profile;    /* loaded; the host's save_profile writes it */
-	const char *pref;      /* the preferences' directory with its separator: the saves' files are in it */
-	int exit_to_menu;      /* the glue's Exit and a glue game's Exit Program open the main menu (the web's page goes on) */
-	/* the screen: the drawable and its safe area (the host's, in pixels from the left and bottom), the picture's
-	 * rectangle (kp_flow_picture), the logical screen (kp_layout_screen), the view's top-left map pixel */
+	KpUiLanguages installed;
+	int chosen;  /* the flow starts over in it once its files are there */
+	int waiting; /* for them (said once) */
+	int restart; /* kp_flow_init after start_over: the main menu at once, no title */
+} KpFlowLanguage;
+
+/* The screen: the drawable and its safe area (the host's, in pixels from the left and bottom), the picture's rectangle
+ * (kp_flow_picture), the logical screen (kp_layout_screen). */
+typedef struct {
 	int32_t safe_x, safe_y, safe_w, safe_h;
 	int32_t full_w, full_h;
 	int32_t win_x, win_y, win_w, win_h;
 	int mode;
 	double scale;
 	int32_t world_w, world_h;
-	int fixed_screen;      /* a glue screen keeps the original's 640 x 480 */
-	int64_t cam_x, cam_y;
+	int fixed;              /* a glue screen keeps the original's 640 x 480 */
 	int32_t game_w, game_h; /* the game's last logical screen (0: none): a new size keeps its view's centre */
-	/* the interface: one for the glue and its games */
+} KpFlowScreen;
+
+/* What the player sees of a seat: its interface (the glue's too), its console and its view's top-left map pixel.
+ * KpFlow.view is the shown seat's; --seats keeps each hidden seat's in KpFlow.game.seat_views. */
+typedef struct {
 	KpUi *ui;
-	KpGlue glue;
-	int glue_on;
-	struct KpNetPlay *netplay; /* the multiplayer screens' network (kp_netplay.h; ui->net), NULL none: the web, no glue */
-	KpMapPreview preview;      /* the chat room's preview world (KpNetUi.preview) */
-	uint32_t options_seen; /* the interface's KP_UI_OPTIONS_KEPT as last kept (the profile's, a flag's over them) */
 	KpHud hud;
 	int hud_on;
-	/* the video options: the profile's with the flags' over them (the art, the fog, the water, the text and the lighting
-	 * in flags), the dialog's changes applied each frame */
-	int32_t gamma, portraits;
-	KpVideoSettings video_flags;          /* the art, fog, water, text, lighting the flags gave (kp_profile_commit_video) */
-	uint8_t video_available;              /* KP_VIDEO_HAS_* */
-	uint32_t video_serial; /* the interface's counter last applied */
-	uint32_t video_commits; /* the video options' OKs kept */
-	/* the game's screen palette (the world's tileset's, with its cycles on real time) and a glue screen's */
-	KpPalette screen_palette;
-	int has_screen_palette;
-	double palette_clock;
-	uint8_t glue_rgb[768];
-	/* the game */
+	int64_t cam_x, cam_y;
+} KpFlowView;
+
+/* The game in play: its session and --seats' hidden seats, the host's world, the mission shown and how it goes. */
+typedef struct {
 	KpSession *session;
 	KpSeats seats;         /* --seats: every seat's session over the turn hub, the shown one's the session's */
-	/* --seats: each hidden seat's interface, console and view, kept while another seat is shown (the shown seat's are
-	 * ui, hud and cam_x/cam_y) */
-	struct {
-		KpUi *ui;
-		KpHud hud;
-		int hud_on;
-		int64_t cam_x, cam_y;
-	} seat_views[KP_HUB_SEATS];
+	/* --seats: each hidden seat's interface, console and view, kept while another seat is shown (KpFlow.view) */
+	KpFlowView seat_views[KP_HUB_SEATS];
 	int world;             /* the host's world stands */
 	int64_t loads;         /* the session's loads the world has shown */
-	int current;           /* the mission shown, -1 none, KP_FLOW_CUSTOM the custom map's (custom_entry) */
+	int current;           /* the mission shown, -1 none, KP_FLOW_CUSTOM the custom map's (custom.entry) */
 	int waiting;           /* the mission current waits for its files (host.mission_files) before it starts */
 	int playing;
 	int result;            /* the game's result for the interface's result dialog, 0 none */
 	int glue_room;         /* the ready room's glue state of the game started from the glue, 0 none */
-	/* the network's game (stage N4): the game in play is the chat room's (its turns netplay's KpNetGame), its first
-	 * turn ran (RunGame 0x445310's step 8: the frames run after it), Storm's game left (EndGame 0x443db0) */
-	int net_game, net_running, net_left;
-	/* the viewers (kp_watch.h): the socket (owned, NULL none), the server of the network game this seat hosts (kept
-	 * after the game: its viewers fetch its end), and this program's viewer: the host's address being looked up, the
-	 * address, the viewer, its playback asked for (build_scene takes it), begun, and whether the game in play is it;
-	 * watch_sock_failed: the socket's failure said (once per socket) */
-	struct KpNetSock *watch_sock;
-	int watch_sock_failed;
-	KpWatchServer watch_server;
-	int watch_serving;
-	struct KpNetLookup *watch_lookup;
-	KpNetAddr watch_addr;
-	KpWatchViewer watch_viewer;
-	int watching, watch_known, watch_start, watch_begun, watch_game;
-	int fatal_held;              /* ShowFatalErrorDialog 0x43ec00's modal run: the session's clock paused under it */
-	char pending_save[KP_PROFILE_SAVE_NAME], pending_load[KP_PROFILE_SAVE_NAME], load_on_start[KP_PROFILE_SAVE_NAME];
-	uint32_t pending_save_id; /* the save command's DWORD (a network save's ID, FindMultiplayerSaveById 0x4995e0) */
+	int fatal_held;        /* ShowFatalErrorDialog 0x43ec00's modal run: the session's clock paused under it */
+	double started_at;
+	/* the game RNG's state when the last game ended (0 before the process's first): a custom game's lobby resolves its
+	 * random races from it (SetLocalRaceAndResolve 0x479c90) */
+	uint32_t rng_state;
+} KpFlowGame;
+
+/* The video options: the profile's with the flags' over them (the art, the fog, the water, the text and the lighting in
+ * KpFlow.flags), the dialog's changes applied each frame. */
+typedef struct {
+	int32_t gamma, portraits;
+	KpVideoSettings flags; /* the art, fog, water, text, lighting the flags gave (kp_profile_commit_video) */
+	uint8_t available;     /* KP_VIDEO_HAS_* */
+	uint32_t serial;       /* the interface's counter last applied */
+	uint32_t commits;      /* the video options' OKs kept */
+} KpFlowVideo;
+
+/* The game's screen palette (the world's tileset's, with its cycles on real time) and a glue screen's. */
+typedef struct {
+	KpPalette screen;
+	int has_screen;
+	double clock;
+	uint8_t glue_rgb[768];
+} KpFlowPalette;
+
+/* The network's game (stage N4) and the multiplayer screens' network. */
+typedef struct {
+	struct KpNetPlay *play; /* the multiplayer screens' network (kp_netplay.h; ui->net), NULL none: the web, no glue */
+	KpMapPreview preview;   /* the chat room's preview world (KpNetUi.preview) */
+	/* the game in play is the chat room's (its turns net.play's KpNetGame), its first turn ran (RunGame 0x445310's
+	 * step 8: the frames run after it), Storm's game left (EndGame 0x443db0) */
+	int game, running, left;
 	/* the network save this seat's lobby found (its path; kp_flow_find_save), "" none; a resumed game's start loads it
-	 * before the first turn (net_resume) */
-	char net_load[KP_FLOW_MAP_PATH];
-	int net_resume;
-	double game_started_at;
-	/* the campaign's run */
+	 * before the first turn (resume) */
+	char load[KP_FLOW_MAP_PATH];
+	int resume;
+} KpFlowNet;
+
+/* The viewers (kp_watch.h): the socket (owned, NULL none), the server of the network game this seat hosts (kept after
+ * the game: its viewers fetch its end), and this program's viewer: the host's address being looked up, the address, the
+ * viewer, its playback asked for (build_scene takes it), begun, and whether the game in play is it; sock_failed: the
+ * socket's failure said (once per socket). */
+typedef struct {
+	struct KpNetSock *sock;
+	int sock_failed;
+	KpWatchServer server;
+	int serving;
+	struct KpNetLookup *lookup;
+	KpNetAddr addr;
+	KpWatchViewer viewer;
+	int watching, known, start, begun, game;
+} KpFlowWatch;
+
+/* The saves asked for: the in-game save dialog's and load dialog's names, the save the next game's start loads, and
+ * the save command's DWORD (a network save's ID, FindMultiplayerSaveById 0x4995e0). */
+typedef struct {
+	char save[KP_PROFILE_SAVE_NAME], load[KP_PROFILE_SAVE_NAME], load_on_start[KP_PROFILE_SAVE_NAME];
+	uint32_t save_id;
+} KpFlowPending;
+
+/* The campaign's run. */
+typedef struct {
 	int has_run;
 	KpCampaignRun run;
 	int has_next;
@@ -284,6 +299,8 @@ typedef struct KpFlow {
 	int step_glue;         /* the menu the score screen leads to when no game follows (KP_GLUE_*) */
 	int step_epilog;       /* the campaign ended in the epilog (KP_CAMPAIGN_STEP_EPILOG): it comes before that menu */
 	int step_expansion;    /* the ended run's expansion byte (0x536720): the epilog's text and credits */
+	int step_cinematics[KP_APP_STEP_CINEMATICS], step_cinematic_count; /* the cinematic rows between the finished
+	                                                                      * mission and the next step */
 	KpCarry next_carry;
 	int has_continue;
 	KpCampaignRun continue_run;
@@ -292,50 +309,91 @@ typedef struct KpFlow {
 	int has_start_run;     /* the run the next game starts with when it continues none (a history's cinematic row's:
 	                        * its cached row, not the mission's first row) */
 	KpCampaignRun start_run;
-	/* a game's end, opened once the glue's Sleep is over (kp_glue_sleep): an in-game menu's exit (after_game), or the
-	 * result's score screen (after_score) with what the game's end knew */
-	int after_game, after_exit;
-	KpCarry after_carry;
-	int64_t after_cheats;
-	int after_score, after_result, after_from_save, after_network, after_local;
-	uint32_t after_elapsed;
-	uint8_t after_storm_results[KP_NETGAME_PLAYERS];
-	/* the cinematics the flow queued and what follows them: the mission to start, the main menu to open, or the next
-	 * step after a score screen */
-	struct { int kind; int64_t mission; int state; } cine_then;
-	int step_cinematics[KP_APP_STEP_CINEMATICS], step_cinematic_count; /* the cinematic rows between the finished
-	                                                                      * mission and the next step */
-	/* the recorded game's KPRX tail (owned: what it started from) and whether its LastReplay was written (EndGame
-	 * 0x443db0 writes it once a game that started ends) */
-	KpRepTail *rep_tail;
-	int replay_saved;
-	KpRep *replay_play;  /* Load Replay's file the next game plays (its bytes freed once the session has them) */
-	int playing_replay;  /* the game is a replay's playback (no campaign, no ready room, no LastReplay) */
-	/* the custom map played when current is KP_FLOW_CUSTOM (ADR 0024): its entry (row 0, no catalog, key "maps/<name>"),
-	 * its map (open while a game plays it: its sounds), the load its scenario is read for and the game's setup (a
-	 * replay's comes from its header) */
-	KpDataMission custom_entry;
-	KpDataMap *custom_map;
-	KpChkLoad custom_load;
-	int has_custom_setup;
-	KpGameSetup custom_setup;
+} KpFlowCampaign;
+
+/* A game's end, opened once the glue's Sleep is over (kp_glue_sleep): an in-game menu's exit (game), or the result's
+ * score screen (score) with what the game's end knew. */
+typedef struct {
+	int game, exit;
+	KpCarry carry;
+	int64_t cheats;
+	int score, result, from_save, network, local;
+	uint32_t elapsed;
+	uint8_t storm_results[KP_NETGAME_PLAYERS];
+} KpFlowAfter;
+
+/* The replays: the recorded game's KPRX tail (owned: what it started from) and whether its LastReplay was written
+ * (EndGame 0x443db0 writes it once a game that started ends); Load Replay's file the next game plays (its bytes freed
+ * once the session has them) and whether the game is a replay's playback (no campaign, no ready room, no
+ * LastReplay). */
+typedef struct {
+	KpRepTail *tail;
+	int saved;
+	KpRep *play;
+	int playing;
+} KpFlowReplay;
+
+/* The custom map played when KpFlow.game.current is KP_FLOW_CUSTOM (ADR 0024): its entry (row 0, no catalog, key
+ * "maps/<name>"), its map (open while a game plays it: its sounds), the load its scenario is read for and the game's
+ * setup (a replay's comes from its header). */
+typedef struct {
+	KpDataMission entry;
+	KpDataMap *map;
+	KpChkLoad load;
+	int has_setup;
+	KpGameSetup setup;
 	/* the custom map's file (GetCurrentMapPath 0x46b0b0; "" for a replay's map; a save's resolved again, as
 	 * ResolveGameFile 0x45cb90 does, whether or not it is there), its saves' name ("maps/" and the path below the maps'
 	 * folder, StripKnownDirectoryFromMapPath 0x49a130) and the next scenario its game's triggers named when it ended
 	 * (0x526526, UTF-8; "" none): a Play Custom game's end goes on to it (CreateNextScenarioGame 0x4bb360) */
-	char custom_path[KP_FLOW_MAP_PATH];
-	char custom_key[KP_SAVE_NAME];
-	char custom_next[2 * KP_NEXT_SCENARIO];
-	/* the maps' signature key (kp_data_map_key), read when a template first asks a map's class: 0 not yet, 1 read,
-	 * -1 none */
-	int map_key_state;
-	uint8_t map_key[KP_MAP_KEY_SIZE];
-	/* the gluCustm screen's list: each entry's folder among the listed folder's bases (entry_bases: the user's, then the
-	 * data folders') */
+	char path[KP_FLOW_MAP_PATH];
+	char key[KP_SAVE_NAME];
+	char next[2 * KP_NEXT_SCENARIO];
+} KpFlowCustom;
+
+/* The map lists: the maps' signature key (kp_data_map_key), read when a template first asks a map's class (key_state:
+ * 0 not yet, 1 read, -1 none), and the gluCustm screen's list: each entry's folder among the listed folder's bases
+ * (entry_base: the user's, then the data folders'). */
+typedef struct {
+	int key_state;
+	uint8_t key[KP_MAP_KEY_SIZE];
 	uint8_t entry_base[KP_UI_MAP_ENTRIES];
-	/* the game RNG's state when the last game ended (0 before the process's first): a custom game's lobby resolves its
-	 * random races from it (SetLocalRaceAndResolve 0x479c90) */
-	uint32_t rng_state;
+} KpFlowMaps;
+
+typedef struct KpFlow {
+	KpFlowHost host;
+	/* what the product loaded for every game (not owned; set before kp_flow_init): the original data (ADR 0018: the
+	 * missions' catalog, the data set's DAT each game copies, the shared game data, the campaign, the interface's
+	 * data) and the saves' identity */
+	KpAppFlags *flags;
+	const KpData *data;
+	const KpSaveIdentity *identity;
+	const uint8_t *console_art; /* console.kpd (kp_ui_set_console_art), or NULL */
+	size_t console_art_size;
+	KpProfile *profile;    /* loaded; the host's save_profile writes it */
+	const char *pref;      /* the preferences' directory with its separator: the saves' files are in it */
+	int exit_to_menu;      /* the glue's Exit and a glue game's Exit Program open the main menu (the web's page goes on) */
+	/* the glue's screens (over view.ui, the interface of the glue and its games) */
+	KpGlue glue;
+	int glue_on;
+	uint32_t options_seen; /* the interface's KP_UI_OPTIONS_KEPT as last kept (the profile's, a flag's over them) */
+	KpFlowLanguage language;
+	KpFlowScreen screen;
+	KpFlowView view;
+	KpFlowVideo video;
+	KpFlowPalette palette;
+	KpFlowGame game;
+	/* the cinematics the flow queued and what follows them: the mission to start, the main menu to open, or the next
+	 * step after a score screen */
+	struct { int kind; int64_t mission; int state; } cine_then;
+	KpFlowNet net;
+	KpFlowWatch watch;
+	KpFlowPending pending;
+	KpFlowCampaign campaign;
+	KpFlowAfter after;
+	KpFlowReplay replay;
+	KpFlowCustom custom;
+	KpFlowMaps maps;
 } KpFlow;
 
 /* The flow over its host and data (set in f before): the interface and the video options; --mission's game, or the
@@ -349,7 +407,7 @@ int kp_flow_languages_ready(KpFlow *f);
 void kp_flow_frame(KpFlow *f);
 void kp_flow_free(KpFlow *f);
 int kp_flow_start_mission(KpFlow *f, int index, char *err, size_t err_size);
-/* The custom map's game (custom_map, custom_load, custom_setup set before; ADR 0024): 0, else -1 with err. */
+/* The custom map's game (custom.map, custom.load, custom.setup set before; ADR 0024): 0, else -1 with err. */
 int kp_flow_start_custom(KpFlow *f, char *err, size_t err_size);
 /* --map's game: the map at path under the template named (templates.lst's, ASCII case folded; NULL or "": Melee), the
  * player's slot and every other a melee template's map has a computer, all Random, as Play Custom's screen offers them
@@ -428,7 +486,7 @@ int kp_flow_watch(KpFlow *f, const char *address, char *why, size_t why_size);
  * in FindFirstFileA's order; the first whose header has the ID names the save), LoadSavedGameByName 0x498bd0 (the
  * first file of that name and extension below the folder, in the same order) and ReadSaveHeaderAndGameBlock 0x499c50
  * (KpNetGameHooks.find_save) over Koprulu's network saves (and the original's with KpAppFlags.original_saves): 1 with
- * out read and KpFlow.net_load the file, 0 none. */
+ * out read and KpFlow.net.load the file, 0 none. */
 int kp_flow_find_save(KpFlow *f, uint32_t id, KpNetGameSave *out);
 /* The map transfer's files over the flow's folders (KpNetGameConfig.transfer; its send is the game's): read a disk
  * file, find a local copy of an offered file (FindLocalCopy 0x441080: the user's maps folder, its download folder

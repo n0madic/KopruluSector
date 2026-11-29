@@ -461,7 +461,7 @@ static int choice_group(int16_t id) { return id / KP_VIDEO_GROUP_IDS * KP_VIDEO_
 /* The option a button's group sets now (the portraits' mode for its group). */
 static int choice_value(const KpApp *a, int16_t id)
 {
-	const KpUiVideoOptions *o = &a->flow.ui->video_options;
+	const KpUiVideoOptions *o = &a->flow.view.ui->video_options;
 	switch (choice_group(id)) {
 	case KP_VIDEO_ID_GRAPHICS: return o->graphics;
 	case KP_VIDEO_ID_FOG: return o->fog;
@@ -469,7 +469,7 @@ static int choice_value(const KpApp *a, int16_t id)
 	case KP_VIDEO_ID_FONT: return o->font;
 	case KP_VIDEO_ID_LIGHTING: return o->lighting;
 	case KP_VIDEO_ID_RENDERER: return o->renderer;
-	default: return (int)a->flow.ui->portrait.mode;
+	default: return (int)a->flow.view.ui->portrait.mode;
 	}
 }
 
@@ -485,15 +485,15 @@ static int choose_step(Script *S, const KpScriptRun *run, const KpScriptStep *st
 {
 	KpApp *a = S->a;
 	KpScriptPoint p;
-	int32_t d = a->flow.ui ? a->flow.ui->modeless : -1, c, lx, ly;
+	int32_t d = a->flow.view.ui ? a->flow.view.ui->modeless : -1, c, lx, ly;
 	memset(&p, 0, sizeof p);
 	p.kind = KP_SCRIPT_AT_CONTROL;
 	p.name = kp_script_flow_control("video", (int16_t)st->id);
 	if (kp_script_flow_point(&a->flow, run, &p, &lx, &ly, why, size) != 0) return -1;
-	c = d >= 0 ? kp_ui_find_control(a->flow.ui, d, (int16_t)st->id) : -1;
+	c = d >= 0 ? kp_ui_find_control(a->flow.view.ui, d, (int16_t)st->id) : -1;
 	S->choice = (int16_t)st->id;
 	S->chosen = 1;
-	S->choice_offered = c >= 0 && !(a->flow.ui->controls[c].flags & KP_UI_DISABLED);
+	S->choice_offered = c >= 0 && !(a->flow.view.ui->controls[c].flags & KP_UI_DISABLED);
 	S->choice_before = choice_value(a, S->choice);
 	mouse_at(a, SDL_BUTTON_LEFT, -1, lx, ly);
 	mouse_at(a, SDL_BUTTON_LEFT, 1, lx, ly);
@@ -514,7 +514,7 @@ static int check_video_choice(Script *S, char *why, size_t size)
 	int16_t id = S->choice;
 	int want;
 	why[0] = '\0';
-	if (!S->chosen || !a->flow.ui) {
+	if (!S->chosen || !a->flow.view.ui) {
 		snprintf(why, size, "no choose before it");
 		return -1;
 	}
@@ -541,7 +541,7 @@ static void apply_audit(Script *S)
 	KpApp *a = S->a;
 	if (!S->audit) return;
 	a->flow.glue.canvas.canvas.hd_audit = 1;
-	if (a->flow.hud.canvas) a->flow.hud.canvas->canvas.hd_audit = 1;
+	if (a->flow.view.hud.canvas) a->flow.view.hud.canvas->canvas.hd_audit = 1;
 }
 
 /* The save's file is there; then it goes the player's way, the save dialogs' delete (DeleteSaveFile: the file, the
@@ -556,7 +556,7 @@ static int check_save_file(KpApp *a, const char *name, char *why, size_t size)
 		snprintf(why, size, "no file %s", path);
 		return KP_SCRIPT_CHECK_FAILED;
 	}
-	if (!a->flow.ui || !kp_ui_delete_save(a->flow.ui, name) || SDL_GetPathInfo(path, &info)) {
+	if (!a->flow.view.ui || !kp_ui_delete_save(a->flow.view.ui, name) || SDL_GetPathInfo(path, &info)) {
 		snprintf(why, size, "%s stays (the log says why)", path);
 		return KP_SCRIPT_CHECK_FAILED;
 	}
@@ -599,12 +599,12 @@ static int check_step(Script *S, const KpScriptStep *st, char *why, size_t size)
 		r = kp_dev_check_palette(a, NULL, &checked, &bad);
 		return compared(r, checked, bad, "the palette", why, size);
 	case CHECK_HD:
-		if (!a->flow.ui) {
+		if (!a->flow.view.ui) {
 			snprintf(why, size, "no interface");
 			return -1;
 		}
 		r = kp_dev_check_hd(a, st->text[0] ? st->text : "screen", S->hd_dropped);
-		S->hd_dropped = a->flow.ui->image_log.dropped;
+		S->hd_dropped = a->flow.view.ui->image_log.dropped;
 		if (r < 0) snprintf(why, size, "no HD interface");
 		else if (r > 0) snprintf(why, size, "SD over HD art, or the image log's drops");
 		return r != 0 ? KP_SCRIPT_CHECK_FAILED : 0;
@@ -681,10 +681,10 @@ static void host_aborted(void *ud, const KpScriptRun *run)
 	KpApp *a = S->a;
 	char why[KP_SCRIPT_WHY];
 	(void)shot(S, FAILURE_NAME);
-	if (a->flow.ui && observe(S, FAILURE_NAME, "ui", kp_script_flow_ui, why, sizeof why) != 0) {
+	if (a->flow.view.ui && observe(S, FAILURE_NAME, "ui", kp_script_flow_ui, why, sizeof why) != 0) {
 		kp_dev_line("script %s: %s", run->script->name, why);
 	}
-	if (a->flow.session && a->flow.session->g && observe(S, FAILURE_NAME, "state", kp_script_flow_state, why, sizeof why) != 0) {
+	if (a->flow.game.session && a->flow.game.session->g && observe(S, FAILURE_NAME, "state", kp_script_flow_state, why, sizeof why) != 0) {
 		kp_dev_line("script %s: %s", run->script->name, why);
 	}
 }
@@ -724,7 +724,7 @@ static int host_exec(void *ud, KpScriptRun *run, const KpScriptStep *st, char *w
 	case KP_SCRIPT_AUDIT:
 		S->audit = 1;
 		apply_audit(S);
-		S->hd_dropped = a->flow.ui ? a->flow.ui->image_log.dropped : 0;
+		S->hd_dropped = a->flow.view.ui ? a->flow.view.ui->image_log.dropped : 0;
 		return 0;
 	case KP_SCRIPT_CHECK: return check_step(S, st, why, size);
 	case KP_SCRIPT_HANG:
@@ -1054,9 +1054,9 @@ void kp_app_script_frame(KpApp *a)
 	}
 	apply_audit(S);
 	/* a game that stopped (its step failed) fails the run: no wait would hold again */
-	if (a->flow.session && a->flow.session->failed) {
+	if (a->flow.game.session && a->flow.game.session->failed) {
 		char why[KP_SCRIPT_WHY + 32];
-		snprintf(why, sizeof why, "the game stopped: %s", a->flow.session->error);
+		snprintf(why, sizeof why, "the game stopped: %s", a->flow.game.session->error);
 		host_aborted(S, &S->run);
 		kp_script_abort(&S->run, &S->h, why);
 		a->quit = 1;

@@ -250,25 +250,25 @@ static void window_size(KpApp *a)
 	SDL_Rect safe;
 	SDL_GetWindowSize(a->window, &w, &h);
 	SDL_GetWindowSizeInPixels(a->window, &pw, &ph);
-	a->flow.full_w = pw > 0 ? pw : 1;
-	a->flow.full_h = ph > 0 ? ph : 1;
+	a->flow.screen.full_w = pw > 0 ? pw : 1;
+	a->flow.screen.full_h = ph > 0 ? ph : 1;
 	a->density = w > 0 ? (float)pw / (float)w : 1.0f;
-	a->flow.safe_w = a->flow.full_w;
-	a->flow.safe_h = a->flow.full_h;
-	a->flow.safe_x = a->flow.safe_y = 0;
+	a->flow.screen.safe_w = a->flow.screen.full_w;
+	a->flow.screen.safe_h = a->flow.screen.full_h;
+	a->flow.screen.safe_x = a->flow.screen.safe_y = 0;
 	if (SDL_GetWindowSafeArea(a->window, &safe) && safe.w > 0 && safe.h > 0) {
 		int32_t x0 = (int32_t)((float)safe.x * a->density + 0.5f), y0 = (int32_t)((float)safe.y * a->density + 0.5f);
 		int32_t x1 = (int32_t)((float)(safe.x + safe.w) * a->density + 0.5f);
 		int32_t y1 = (int32_t)((float)(safe.y + safe.h) * a->density + 0.5f);
 		if (x0 < 0) x0 = 0;
 		if (y0 < 0) y0 = 0;
-		if (x1 > a->flow.full_w) x1 = a->flow.full_w;
-		if (y1 > a->flow.full_h) y1 = a->flow.full_h;
+		if (x1 > a->flow.screen.full_w) x1 = a->flow.screen.full_w;
+		if (y1 > a->flow.screen.full_h) y1 = a->flow.screen.full_h;
 		if (x1 > x0 && y1 > y0) {
-			a->flow.safe_w = x1 - x0;
-			a->flow.safe_h = y1 - y0;
-			a->flow.safe_x = x0;
-			a->flow.safe_y = a->flow.full_h - y1;
+			a->flow.screen.safe_w = x1 - x0;
+			a->flow.screen.safe_h = y1 - y0;
+			a->flow.screen.safe_x = x0;
+			a->flow.screen.safe_y = a->flow.screen.full_h - y1;
 		}
 	}
 	kp_flow_picture(&a->flow);
@@ -568,7 +568,7 @@ static int switch_renderer(Main *m)
 	gfx_started(a);
 	/* the new window's picture and the new API's options first: the world's art is chosen by them (art_wanted) */
 	window_size(a);
-	a->flow.video_available = a->flow.host.video_available(a, a->flow.ui);
+	a->flow.video.available = a->flow.host.video_available(a, a->flow.view.ui);
 	if (a->world.active) {
 		kp_world_reload_art(a, 1); /* the HD interface's art and a movie's too */
 	} else {
@@ -698,7 +698,8 @@ static int restore_context(KpApp *a)
 		return -1;
 	}
 	kp_world_upload(a);
-	a->flow.video_available = a->flow.host.video_available(a, a->flow.ui); /* a new context may take other blocks */
+	/* a new context may take other blocks */
+	a->flow.video.available = a->flow.host.video_available(a, a->flow.view.ui);
 	kp_hd_ui_lost(a);
 	kp_app_cine_lost(a);
 	SDL_Log("gfx: the context was restored");
@@ -876,10 +877,12 @@ static void window_event(KpApp *a, int event)
 {
 	/* a network game's clock runs on: the other seats' turns do not wait for this window (the original pauses only a
 	 * single player's game) */
-	if (a->flow.session && !a->flow.net_game) kp_clock_on_window(&a->flow.session->clock, event, KP_AUTOPAUSE);
+	if (a->flow.game.session && !a->flow.net.game) {
+		kp_clock_on_window(&a->flow.game.session->clock, event, KP_AUTOPAUSE);
+	}
 	if (event == KP_WINDOW_FOCUS_LOST || event == KP_WINDOW_FOCUS_GAINED) kp_input_focus(a, event == KP_WINDOW_FOCUS_GAINED);
 	/* without a pause menu of its own the product ends the autopause when the focus returns */
-	if (KP_AUTOPAUSE && event == KP_WINDOW_FOCUS_GAINED && a->flow.session && a->flow.hud_on) kp_session_resume(a->flow.session);
+	if (KP_AUTOPAUSE && event == KP_WINDOW_FOCUS_GAINED && a->flow.game.session && a->flow.view.hud_on) kp_session_resume(a->flow.game.session);
 }
 
 SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)

@@ -939,7 +939,7 @@ static int maps_host_init(MapsHost *h, const KpTraceFile *f, const KpData *d, Kp
 	h->flow->flags = &h->flags;
 	h->flow->data = d;
 	h->flow->pref = h->pref;
-	h->flow->ui = ui;
+	h->flow->view.ui = ui;
 	kp_flow_interface_host(h->flow, ui);
 	return 1;
 }

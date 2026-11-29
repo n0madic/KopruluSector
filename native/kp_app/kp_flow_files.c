@@ -64,7 +64,7 @@ static int remove_save_file(KpFlow *f, const char *owner, const char *name)
 static int delete_save(void *host, const char *name)
 {
 	KpFlow *f = (KpFlow *)host;
-	if (f->net_game) { /* a network game's: its file in maps/save */
+	if (f->net.game) { /* a network game's: its file in maps/save */
 		char path[KP_FLOW_MAP_PATH];
 		if (!kp_flow_net_save_name_ok(name)) return 0;
 		kp_flow_net_save_path(f, name, path, sizeof path);
@@ -72,7 +72,7 @@ static int delete_save(void *host, const char *name)
 			kp_flow_say(f, "save %s: cannot delete %s: %s", name, path, strerror(errno));
 			return 0;
 		}
-		kp_flow_game_saves(f, f->ui);
+		kp_flow_game_saves(f, f->view.ui);
 		return 1;
 	}
 	if (!remove_save_file(f, kp_profile_save_owner(f->profile), name)) return 0;
@@ -143,7 +143,7 @@ static int listed_saves(const KpUiMenus *m) { return m->multiplayer; }
 static int read_net_save(const KpFlow *f, const uint8_t *bytes, size_t size, const char *file, KpNetGameHeader *h,
 	char *name, KpNetGameSave *out)
 {
-	int expansion = f->ui && f->ui->menus.expansion, rc;
+	int expansion = f->view.ui && f->view.ui->menus.expansion, rc;
 	if (kp_netsave_koprulu(bytes, size)) {
 		KpNetGameSave s;
 		KpError e;
@@ -236,10 +236,10 @@ static void replay_map_name(const KpRep *rep, char *out, size_t size)
 
 void kp_flow_custom_close(KpFlow *f)
 {
-	if (f->custom_map) kp_data_map_close(f->custom_map);
-	free(f->custom_map);
-	f->custom_map = NULL;
-	f->has_custom_setup = 0;
+	if (f->custom.map) kp_data_map_close(f->custom.map);
+	free(f->custom.map);
+	f->custom.map = NULL;
+	f->custom.has_setup = 0;
 }
 
 /* The last part of a path or a URI after '/', '\\' or ':' (an Android document's "primary:Download/x.rep"). */
@@ -442,23 +442,23 @@ static int custom_from_chk(KpFlow *f, uint8_t *chk, size_t size, const char *nam
 {
 	KpError e;
 	kp_flow_custom_close(f);
-	if (!(f->custom_map = (KpDataMap *)calloc(1, sizeof *f->custom_map))) {
+	if (!(f->custom.map = (KpDataMap *)calloc(1, sizeof *f->custom.map))) {
 		free(chk);
 		snprintf(why, why_size, "out of memory");
 		return -1;
 	}
-	if (kp_data_map_from_chk(f->custom_map, &f->data->files, chk, size, name, &e) != 0) {
-		free(f->custom_map);
-		f->custom_map = NULL;
+	if (kp_data_map_from_chk(f->custom.map, &f->data->files, chk, size, name, &e) != 0) {
+		free(f->custom.map);
+		f->custom.map = NULL;
 		snprintf(why, why_size, "%s", e.msg);
 		return -1;
 	}
-	memset(&f->custom_entry, 0, sizeof f->custom_entry);
-	snprintf(f->custom_entry.name, sizeof f->custom_entry.name, "%s", name);
-	snprintf(f->custom_entry.key, sizeof f->custom_entry.key, "maps/%s", name);
-	f->custom_load = load;
-	f->custom_path[0] = 0;
-	snprintf(f->custom_key, sizeof f->custom_key, MAP_DIR "/%s", name);
+	memset(&f->custom.entry, 0, sizeof f->custom.entry);
+	snprintf(f->custom.entry.name, sizeof f->custom.entry.name, "%s", name);
+	snprintf(f->custom.entry.key, sizeof f->custom.entry.key, "maps/%s", name);
+	f->custom.load = load;
+	f->custom.path[0] = 0;
+	snprintf(f->custom.key, sizeof f->custom.key, MAP_DIR "/%s", name);
 	return 0;
 }
 
@@ -484,22 +484,22 @@ int kp_flow_custom_from_file(KpFlow *f, const char *path, const char *name, KpCh
 {
 	KpError e;
 	kp_flow_custom_close(f);
-	if (!(f->custom_map = (KpDataMap *)calloc(1, sizeof *f->custom_map))) {
+	if (!(f->custom.map = (KpDataMap *)calloc(1, sizeof *f->custom.map))) {
 		snprintf(why, why_size, "out of memory");
 		return -1;
 	}
-	if (kp_data_map_open(f->custom_map, &f->data->files, path, &e) != 0) {
-		free(f->custom_map);
-		f->custom_map = NULL;
+	if (kp_data_map_open(f->custom.map, &f->data->files, path, &e) != 0) {
+		free(f->custom.map);
+		f->custom.map = NULL;
 		snprintf(why, why_size, "%s", e.msg);
 		return -1;
 	}
-	memset(&f->custom_entry, 0, sizeof f->custom_entry);
-	snprintf(f->custom_entry.name, sizeof f->custom_entry.name, "%s", name);
-	snprintf(f->custom_entry.key, sizeof f->custom_entry.key, "maps/%s", name);
-	f->custom_load = load;
-	snprintf(f->custom_path, sizeof f->custom_path, "%s", path);
-	map_save_name(f, path, f->custom_key, sizeof f->custom_key);
+	memset(&f->custom.entry, 0, sizeof f->custom.entry);
+	snprintf(f->custom.entry.name, sizeof f->custom.entry.name, "%s", name);
+	snprintf(f->custom.entry.key, sizeof f->custom.entry.key, "maps/%s", name);
+	f->custom.load = load;
+	snprintf(f->custom.path, sizeof f->custom.path, "%s", path);
+	map_save_name(f, path, f->custom.key, sizeof f->custom.key);
 	return 0;
 }
 
@@ -516,7 +516,7 @@ int kp_flow_custom_from_save(KpFlow *f, const char *mission, KpSaveMap *map, cha
 	KpError e;
 	map_saved_path(f, rest, path, sizeof path);
 	if (kp_flow_custom_from_file(f, path, kp_flow_last_part(rest), map->load, why, why_size) == 0
-		&& (chk = kp_data_map_chk(f->custom_map, &size, &e)) != NULL && size == map->chk_size
+		&& (chk = kp_data_map_chk(f->custom.map, &size, &e)) != NULL && size == map->chk_size
 		&& memcmp(chk, map->chk, size) == 0) {
 		free(chk);
 		free(map->chk);
@@ -528,9 +528,9 @@ int kp_flow_custom_from_save(KpFlow *f, const char *mission, KpSaveMap *map, cha
 			return -1;
 		}
 		map->chk = NULL;
-		snprintf(f->custom_path, sizeof f->custom_path, "%s", path);
+		snprintf(f->custom.path, sizeof f->custom.path, "%s", path);
 	}
-	snprintf(f->custom_key, sizeof f->custom_key, "%s", mission);
+	snprintf(f->custom.key, sizeof f->custom.key, "%s", mission);
 	return 0;
 }
 
@@ -610,8 +610,8 @@ int kp_flow_entry_path(const KpFlow *f, const KpUiMenus *m, int index, char *out
 	int n;
 	if (index < 0 || index >= m->entry_count) return 0;
 	n = entry_bases(f, m, bases);
-	if (f->entry_base[index] >= n) return 0;
-	return snprintf(out, size, "%s/%s", bases[f->entry_base[index]], m->entries[index].file) < (int)size;
+	if (f->maps.entry_base[index] >= n) return 0;
+	return snprintf(out, size, "%s/%s", bases[f->maps.entry_base[index]], m->entries[index].file) < (int)size;
 }
 
 /* A name found in a base: the first base's of a name (the user's: InsertMapEntrySorted 0x45b3f0's table keeps the
@@ -728,7 +728,7 @@ static int list_entries(void *host, KpUi *ui)
 	if (nn > 1) qsort(files, (size_t)nn, sizeof *files, compare_listed_files);
 	if (m->map_dir[0] != 0) {
 		memset(&m->entries[0], 0, sizeof m->entries[0]);
-		f->entry_base[0] = 0;
+		f->maps.entry_base[0] = 0;
 		m->entries[m->entry_count++].kind = KP_UI_ENTRY_UP;
 	}
 	for (k = 0; k < nf && m->entry_count < KP_UI_MAP_ENTRIES; k++) {
@@ -737,14 +737,14 @@ static int list_entries(void *host, KpUi *ui)
 		memset(e, 0, sizeof *e);
 		e->kind = KP_UI_ENTRY_FOLDER;
 		snprintf(e->file, sizeof e->file, "%s", folders[k].name);
-		f->entry_base[m->entry_count++] = folders[k].base;
+		f->maps.entry_base[m->entry_count++] = folders[k].base;
 	}
 	for (k = 0; k < nn && m->entry_count < KP_UI_MAP_ENTRIES; k++) {
 		KpUiMapEntry *e = &m->entries[m->entry_count];
 		if (!listable(files[k].name, sizeof e->file)) continue;
 		memset(e, 0, sizeof *e);
 		snprintf(e->file, sizeof e->file, "%s", files[k].name);
-		f->entry_base[m->entry_count] = files[k].base;
+		f->maps.entry_base[m->entry_count] = files[k].base;
 		e->kind = has_replay_ext(e->file) ? KP_UI_ENTRY_REPLAY
 			: saves && kp_ascii_ends_with(e->file, save_ext(m)) ? KP_UI_ENTRY_SAVE : KP_UI_ENTRY_MAP;
 		e->first_human = -1;
@@ -782,7 +782,7 @@ static int map_header_at(KpFlow *f, const char *path, KpMapHeader *h, char *why,
 		kp_data_map_close(&map);
 		return -1;
 	}
-	rc = kp_map_header(h, chk, size, f->data->files.profile, f->ui->menus.expansion, why, why_size);
+	rc = kp_map_header(h, chk, size, f->data->files.profile, f->view.ui->menus.expansion, why, why_size);
 	free(chk);
 	kp_data_map_close(&map);
 	return rc;
@@ -900,7 +900,7 @@ static void load_entry(void *host, KpUi *ui, int index)
 
 int kp_flow_entry_map(KpFlow *f, int index, KpMapHeader *h, char *path, size_t size)
 {
-	const KpUiMenus *m = &f->ui->menus;
+	const KpUiMenus *m = &f->view.ui->menus;
 	char why[KP_ERROR_SIZE];
 	if (index < 0 || index >= m->entry_count || m->entries[index].kind != KP_UI_ENTRY_MAP) return 0;
 	if (!kp_flow_entry_path(f, m, index, path, size)) return 0;
@@ -913,7 +913,7 @@ int kp_flow_entry_map(KpFlow *f, int index, KpMapHeader *h, char *path, size_t s
 
 int kp_flow_entry_save(KpFlow *f, int index, KpNetGameHeader *h)
 {
-	const KpUiMenus *m = &f->ui->menus;
+	const KpUiMenus *m = &f->view.ui->menus;
 	char path[ENTRY_PATH], file[KP_UI_MAP_FILE];
 	uint8_t *bytes;
 	size_t size = 0;
@@ -930,7 +930,7 @@ static uint16_t check_replay(void *host, int index);
 
 int kp_flow_entry_replay(KpFlow *f, int index, KpNetReplayEntry *out)
 {
-	const KpUiMenus *m = &f->ui->menus;
+	const KpUiMenus *m = &f->view.ui->menus;
 	char why[KP_ERROR_SIZE];
 	uint16_t refusal = 0;
 	KpRep rep;
@@ -949,7 +949,7 @@ int kp_flow_entry_replay(KpFlow *f, int index, KpNetReplayEntry *out)
 	}
 	memcpy(out->game, rep.header + KP_REP_GAME, KP_REP_GAME_SIZE);
 	memcpy(out->seed_record, rep.header + KP_REP_SEED_RECORD, sizeof out->seed_record);
-	ok = kp_map_header(&out->map, rep.chk, rep.chk_size, f->data->files.profile, f->ui->menus.expansion, why,
+	ok = kp_map_header(&out->map, rep.chk, rep.chk_size, f->data->files.profile, f->view.ui->menus.expansion, why,
 		sizeof why) == 0;
 	if (!ok) kp_flow_say(f, "replay %s: %s", m->entries[index].file, why);
 	kp_rep_free(&rep);
@@ -991,13 +991,13 @@ static int save_name_match(void *ctx, const char *path, const char *name)
 
 int kp_flow_find_save(KpFlow *f, uint32_t id, KpNetGameSave *out)
 {
-	const KpUiMenus *m = &f->ui->menus;
+	const KpUiMenus *m = &f->view.ui->menus;
 	SaveMatch match;
 	char dir[ENTRY_PATH], path[ENTRY_PATH], target[KP_NETSAVE_NAME + 8];
 	uint8_t *bytes;
 	size_t size = 0;
 	int ok;
-	f->net_load[0] = 0;
+	f->net.load[0] = 0;
 	if (!listed_saves(m)) return 0;
 	memset(&match, 0, sizeof match);
 	match.f = f;
@@ -1019,7 +1019,7 @@ int kp_flow_find_save(KpFlow *f, uint32_t id, KpNetGameSave *out)
 	ok = read_net_save(f, bytes, size, target, NULL, NULL, out) == KP_NETSAVE_VALID;
 	free(bytes);
 	if (!ok) kp_flow_say(f, "network: the saved game %s does not read", path);
-	else snprintf(f->net_load, sizeof f->net_load, "%s", path); /* the file the game loads (0x6a5e34 kept open) */
+	else snprintf(f->net.load, sizeof f->net.load, "%s", path); /* the file the game loads (0x6a5e34 kept open) */
 	return ok;
 }
 
@@ -1027,12 +1027,12 @@ int kp_flow_find_save(KpFlow *f, uint32_t id, KpNetGameSave *out)
  * there is none said once), NULL without one. */
 static const uint8_t *map_key(KpFlow *f)
 {
-	if (f->map_key_state == 0) {
+	if (f->maps.key_state == 0) {
 		char why[KP_ERROR_SIZE];
-		f->map_key_state = kp_data_map_key(f->data, f->map_key, why, sizeof why) ? 1 : -1;
-		if (f->map_key_state < 0 && why[0]) kp_flow_say(f, "maps' class: no signature key: %s", why);
+		f->maps.key_state = kp_data_map_key(f->data, f->maps.key, why, sizeof why) ? 1 : -1;
+		if (f->maps.key_state < 0 && why[0]) kp_flow_say(f, "maps' class: no signature key: %s", why);
 	}
-	return f->map_key_state > 0 ? f->map_key : NULL;
+	return f->maps.key_state > 0 ? f->maps.key : NULL;
 }
 
 /* OpenMapArchive 0x469de0's class of map entry index (a signed map's certificate, kp_map_class.h), asked by the
@@ -1051,7 +1051,7 @@ static uint32_t map_class(void *host, KpUi *ui, int index)
 static uint16_t check_map(void *host, int index, int *local_slot)
 {
 	KpFlow *f = (KpFlow *)host;
-	const KpUiMenus *m = &f->ui->menus;
+	const KpUiMenus *m = &f->view.ui->menus;
 	KpMapHeader h;
 	KpDataMap map;
 	KpMission mission;
@@ -1089,7 +1089,7 @@ static uint16_t check_map(void *host, int index, int *local_slot)
 static uint16_t check_replay(void *host, int index)
 {
 	KpFlow *f = (KpFlow *)host;
-	const KpUiMenus *m = &f->ui->menus;
+	const KpUiMenus *m = &f->view.ui->menus;
 	KpRep rep;
 	KpSessionStart st;
 	uint16_t refusal = 0;
@@ -1204,7 +1204,7 @@ void kp_flow_replay_import_name(const char *source, char *out, size_t size)
  * "replays", the replays folder), else root's. 0, or -1. */
 static int import_dir(KpFlow *f, int custom, const char *root, char *dir, size_t size)
 {
-	const KpUiMenus *m = f->ui ? &f->ui->menus : NULL;
+	const KpUiMenus *m = f->view.ui ? &f->view.ui->menus : NULL;
 	size_t k, pref = strlen(f->pref);
 	int ok = 1;
 	if (m && (m->state == KP_GLUE_PLAY_CUSTOM) == custom) {
@@ -1252,20 +1252,20 @@ int kp_flow_import_replay(KpFlow *f, const char *name, const uint8_t *bytes, siz
 	if (kp_rep_read(&rep, bytes, size, &why, &err) != 0) {
 		kp_rep_free(&rep);
 		kp_flow_say(f, "replay import %s: refused: %s", name, err.msg);
-		if (f->ui) kp_ui_file_imported(f->ui, NULL, why == KP_REP_EXPANSION ? STR_EXPANSION : STR_DAMAGED);
+		if (f->view.ui) kp_ui_file_imported(f->view.ui, NULL, why == KP_REP_EXPANSION ? STR_EXPANSION : STR_DAMAGED);
 		return -1;
 	}
 	kp_rep_free(&rep);
 	(void)import_stem(name, REPLAY_EXTS, 1, IMPORT_REPLAY_DEFAULT, stem, sizeof stem);
 	if (import_dir(f, 0, REPLAY_DIR, dir, sizeof dir) != 0
 		|| import_copy(f, "replay", name, dir, stem, REPLAY_EXT, bytes, size, file, sizeof file, path, sizeof path) != 0) {
-		if (f->ui) kp_ui_file_imported(f->ui, NULL, STR_NOT_VALID);
+		if (f->view.ui) kp_ui_file_imported(f->view.ui, NULL, STR_NOT_VALID);
 		return -1;
 	}
 	f->host.sync_files(f->host.ctx);
 	kp_flow_say(f, "replay import %s: %s", name, path);
 	if (out) snprintf(out, out_size, "%s", file);
-	if (f->ui) kp_ui_file_imported(f->ui, file, 0);
+	if (f->view.ui) kp_ui_file_imported(f->view.ui, file, 0);
 	return 0;
 }
 
@@ -1277,25 +1277,25 @@ int kp_flow_import_map(KpFlow *f, const char *name, const uint8_t *bytes, size_t
 	KpMapHeader h;
 	int at;
 	if (out && out_size) out[0] = 0;
-	if (!f->ui) return -1; /* the screen's expansion byte reads the header */
+	if (!f->view.ui) return -1; /* the screen's expansion byte reads the header */
 	at = import_stem(name, MAP_EXTS, 2, IMPORT_MAP_DEFAULT, stem, sizeof stem);
-	ext = at >= 0 ? MAP_EXTS[at] : f->ui->menus.expansion ? MAP_EXPANSION_EXT : MAP_EXT;
+	ext = at >= 0 ? MAP_EXTS[at] : f->view.ui->menus.expansion ? MAP_EXPANSION_EXT : MAP_EXT;
 	if (import_dir(f, 1, MAP_DIR, dir, sizeof dir) != 0
 		|| import_copy(f, "map", name, dir, stem, ext, bytes, size, file, sizeof file, path, sizeof path) != 0) {
-		kp_ui_file_imported(f->ui, NULL, STR_NOT_VALID);
+		kp_ui_file_imported(f->view.ui, NULL, STR_NOT_VALID);
 		return -1;
 	}
 	/* read as the list reads it (LoadMapEntryInfo 0x45d870): a file that is no map of the screen's goes again */
 	if (map_header_at(f, path, &h, why, sizeof why) != 0) {
 		kp_flow_say(f, "map import %s: refused: %s", name, why);
 		(void)remove(path);
-		kp_ui_file_imported(f->ui, NULL, h.version > MAP_ORIGINAL_VERSION ? STR_EXPANSION : STR_DAMAGED);
+		kp_ui_file_imported(f->view.ui, NULL, h.version > MAP_ORIGINAL_VERSION ? STR_EXPANSION : STR_DAMAGED);
 		return -1;
 	}
 	f->host.sync_files(f->host.ctx);
 	kp_flow_say(f, "map import %s: %s", name, path);
 	if (out) snprintf(out, out_size, "%s", file);
-	kp_ui_file_imported(f->ui, file, 0);
+	kp_ui_file_imported(f->view.ui, file, 0);
 	return 0;
 }
 
@@ -1303,14 +1303,14 @@ int kp_flow_import_map(KpFlow *f, const char *name, const uint8_t *bytes, size_t
 static void import_file(void *host)
 {
 	KpFlow *f = (KpFlow *)host;
-	int custom = f->ui && f->ui->menus.state == KP_GLUE_PLAY_CUSTOM;
+	int custom = f->view.ui && f->view.ui->menus.state == KP_GLUE_PLAY_CUSTOM;
 	if (f->host.pick_file) f->host.pick_file(f->host.ctx, custom ? KP_FLOW_PICK_MAP : KP_FLOW_PICK_REPLAY);
 }
 
 static void export_replay(void *host, int index)
 {
 	KpFlow *f = (KpFlow *)host;
-	const KpUiMenus *m = &f->ui->menus;
+	const KpUiMenus *m = &f->view.ui->menus;
 	char path[ENTRY_PATH];
 	uint8_t *bytes;
 	size_t size;
@@ -1320,7 +1320,7 @@ static void export_replay(void *host, int index)
 	}
 	if (!(bytes = kp_read_file(path, &size))) {
 		kp_flow_say(f, "replay export %s: cannot be read", path);
-		kp_ui_file_imported(f->ui, NULL, STR_DAMAGED);
+		kp_ui_file_imported(f->view.ui, NULL, STR_DAMAGED);
 		return;
 	}
 	f->host.export_replay(f->host.ctx, m->entries[index].file, bytes, size);
@@ -1336,7 +1336,7 @@ static void export_replay(void *host, int index)
 static uint16_t check_save(void *host, int index)
 {
 	KpFlow *f = (KpFlow *)host;
-	const KpUiMenus *m = &f->ui->menus;
+	const KpUiMenus *m = &f->view.ui->menus;
 	uint8_t *bytes;
 	size_t size;
 	KpError err;
@@ -1494,6 +1494,6 @@ int kp_flow_net_save_name_ok(const char *name)
 void kp_flow_net_save_path(const KpFlow *f, const char *name, char *out, size_t size)
 {
 	char rel[ENTRY_PATH];
-	snprintf(rel, sizeof rel, NET_SAVE_DIR "/%s%s", name, save_ext(&f->ui->menus));
+	snprintf(rel, sizeof rel, NET_SAVE_DIR "/%s%s", name, save_ext(&f->view.ui->menus));
 	pref_path(f, rel, out, size);
 }

@@ -41,7 +41,7 @@ Until phase M the native core played the campaign and nothing else.
    - the player records.
 
    A replay of campaign row 0 is a custom map's game: Load Replay plays it from its own CHK, read for its template's load (Use Map Settings or melee), with the setup from its header. A map its game does not load is refused at Ok (gluAll 51). `KP_REP_NOT_CAMPAIGN` is gone. A network game's commands (0x57, 0x5c) are still refused until stage M5.
-7. **The flow plays a custom map as an entry of its own** (`KP_FLOW_CUSTOM`, `custom_entry`, `custom_map`). Its key is `maps/<name>`. It has no campaign run and no files to wait for.
+7. **The flow plays a custom map as an entry of its own** (`KP_FLOW_CUSTOM`, `KpFlow.custom.entry`, `custom.map`). Its key is `maps/<name>`. It has no campaign run and no files to wait for.
 8. **A game that does not start tells the player.** The load screen shows gluAll 66 and Load Replay gluAll 51 in an OK popup once the screen slid in (`kp_ui_menus_refused`). This closes ADR 0023's TODO at `KP_GLUE_LOAD`.
 
 ### Stage M2: the melee start and victory

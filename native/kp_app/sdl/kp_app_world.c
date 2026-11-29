@@ -428,13 +428,13 @@ const char *kp_app_hd_variant(const KpApp *a, int k)
 {
 	int g = a->flags.graphics;
 	if (g == KP_GRAPHICS_ORIGINAL) return NULL;
-	if (g == KP_VIDEO_AUTO && a->flow.scale < KP_HD_AUTO_SCALE) return NULL;
+	if (g == KP_VIDEO_AUTO && a->flow.screen.scale < KP_HD_AUTO_SCALE) return NULL;
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS) || defined(__EMSCRIPTEN__)
 	return k == 0 ? "hd2" : NULL; /* a phone's memory: HD2 only; the web serves HD2 only */
 #else
 	{
 		static const char *const VARIANTS[2] = { "hd", "hd2" };
-		int first = g == KP_GRAPHICS_HD || (g == KP_VIDEO_AUTO && a->flow.scale > KP_HD_X4_SCALE) ? 0 : 1;
+		int first = g == KP_GRAPHICS_HD || (g == KP_VIDEO_AUTO && a->flow.screen.scale > KP_HD_X4_SCALE) ? 0 : 1;
 		if (g == KP_GRAPHICS_HD2) return k == 0 ? VARIANTS[1] : NULL;
 		return k < 2 ? VARIANTS[(first + k) % 2] : NULL;
 	}
@@ -483,7 +483,7 @@ static int load_hd(KpApp *a, const KpGrpMeta *grp, const KpPack *const *packs, c
 
 int kp_app_hd_variant_available(const KpApp *a, const char *variant)
 {
-	return (a->flow.video_available & (strcmp(variant, "hd") == 0 ? KP_VIDEO_HAS_HD : KP_VIDEO_HAS_HD2)) != 0;
+	return (a->flow.video.available & (strcmp(variant, "hd") == 0 ? KP_VIDEO_HAS_HD : KP_VIDEO_HAS_HD2)) != 0;
 }
 
 /* The HD variant the options' art comes to: the first they ask for that the player imported and this context draws
@@ -536,7 +536,7 @@ void kp_world_reload_art(KpApp *a, int attached)
 		packs[k] = &w->packs[k].pack;
 		names[k] = w->packs[k].name;
 	}
-	load_art(a, kp_session_grp(a->flow.session), packs, names);
+	load_art(a, kp_session_grp(a->flow.game.session), packs, names);
 	if (!attached && kp_gfx_reset(a->gfx, err, sizeof err) != 0) {
 		SDL_Log("%s (nothing is drawn any more)", err);
 		return;
@@ -588,9 +588,9 @@ static void sheet_edges(KpAppWorld *w)
 static int build(KpApp *a, char *err, size_t err_size)
 {
 	KpAppWorld *w = &a->world;
-	const KpDataMission *entry = &a->data.missions[a->flow.current];
-	KpGame *g = a->flow.session->g;
-	const KpGrpMeta *grp = kp_session_grp(a->flow.session);
+	const KpDataMission *entry = &a->data.missions[a->flow.game.current];
+	KpGame *g = a->flow.game.session->g;
+	const KpGrpMeta *grp = kp_session_grp(a->flow.game.session);
 	const KpPack *packs[KP_APP_PACKS];
 	const char *names[KP_APP_PACKS];
 	KpError e;
@@ -601,7 +601,7 @@ static int build(KpApp *a, char *err, size_t err_size)
 	memset(w, 0, sizeof *w);
 	w->active = 1;
 	/* the session's mission; its tileset built from the tileset's files (ADR 0018, stage D5) */
-	w->mission = kp_session_mission(a->flow.session);
+	w->mission = kp_session_mission(a->flow.game.session);
 	if (kp_tileset_from_files(&w->tileset, &a->data.files, (int)(w->mission->tileset & 7), &e) != 0) {
 		return fail(err, err_size, "%s", e.msg);
 	}
@@ -683,12 +683,12 @@ static int build(KpApp *a, char *err, size_t err_size)
 	kp_world_upload(a);
 	/* the screen palette: the tileset's with its cycles, in the gamma option */
 	{
-		kp_palette_init(&a->flow.screen_palette, w->tileset.rgb, &w->tileset.cycles);
-		kp_palette_set_brightness(&a->flow.screen_palette, a->flow.gamma);
-		a->flow.has_screen_palette = 1;
-		a->flow.palette_clock = kp_app_now(a);
+		kp_palette_init(&a->flow.palette.screen, w->tileset.rgb, &w->tileset.cycles);
+		kp_palette_set_brightness(&a->flow.palette.screen, a->flow.video.gamma);
+		a->flow.palette.has_screen = 1;
+		a->flow.palette.clock = kp_app_now(a);
 		/* a glue's game shows it when its console starts (a ready room keeps the glue's) */
-		if (!a->flow.glue_on) kp_gfx_palette(a->gfx, kp_palette_rgb(&a->flow.screen_palette));
+		if (!a->flow.glue_on) kp_gfx_palette(a->gfx, kp_palette_rgb(&a->flow.palette.screen));
 	}
 	return 0;
 }
@@ -833,10 +833,10 @@ void kp_world_upload(KpApp *a)
 KpRect kp_world_view(const KpApp *a)
 {
 	KpRect v;
-	v.left = (int32_t)a->flow.cam_x;
-	v.top = (int32_t)a->flow.cam_y;
-	v.right = (int32_t)a->flow.cam_x + a->flow.world_w;
-	v.bottom = (int32_t)a->flow.cam_y + a->flow.world_h;
+	v.left = (int32_t)a->flow.view.cam_x;
+	v.top = (int32_t)a->flow.view.cam_y;
+	v.right = (int32_t)a->flow.view.cam_x + a->flow.screen.world_w;
+	v.bottom = (int32_t)a->flow.view.cam_y + a->flow.screen.world_h;
 	return v;
 }
 
@@ -899,8 +899,8 @@ static void stream_hd(KpApp *a, int changed)
 static void sync_terrain(KpApp *a)
 {
 	KpAppWorld *w = &a->world;
-	const uint16_t *shown = a->flow.session->g->terrain.megatiles;
-	const uint8_t *borders = a->flow.session->g->terrain.creep_border;
+	const uint16_t *shown = a->flow.game.session->g->terrain.megatiles;
+	const uint8_t *borders = a->flow.game.session->g->terrain.creep_border;
 	int32_t n = (int32_t)w->mission->width * (int32_t)w->mission->height, i;
 	int changed = 0, cells_changed = 0;
 	KpError e;
@@ -947,8 +947,8 @@ void kp_world_frame(KpApp *a, int ticks, double fraction)
 	}
 	{ /* the minimap's colour mode 2 draws the sprites in the viewer's, the allies' and the others' colours (0x41d740) */
 		uint8_t rows[KP_UI_PLAYER_ROWS];
-		int team = a->flow.ui != NULL && kp_ui_team_rows(a->flow.ui, rows);
-		int moved = kp_lookups_set_colour_rows(&w->lookups, a->flow.ui != NULL ? a->flow.ui->minimap.colour_rows : NULL);
+		int team = a->flow.view.ui != NULL && kp_ui_team_rows(a->flow.view.ui, rows);
+		int moved = kp_lookups_set_colour_rows(&w->lookups, a->flow.view.ui != NULL ? a->flow.view.ui->minimap.colour_rows : NULL);
 		if ((kp_lookups_set_player_rows(&w->lookups, team ? rows : NULL) | moved) && ticks == 0) {
 			kp_presenter_sync(&w->presenter, &w->data, &view, 1, 0);
 		}
@@ -966,10 +966,10 @@ void kp_world_frame(KpApp *a, int ticks, double fraction)
 	kp_gfx_bar_slots(a->gfx, &w->bars);
 	w->bars.dirty_lo = w->bars.dirty_hi = 0;
 	/* a frame without a step leaves the terrain as it was unless the view's refresh or a load changed it */
-	if (ticks > 0 || !w->terrain_synced || a->flow.session->g->minimap_terrain != w->terrain_serial) {
+	if (ticks > 0 || !w->terrain_synced || a->flow.game.session->g->minimap_terrain != w->terrain_serial) {
 		sync_terrain(a);
 		w->terrain_synced = 1;
-		w->terrain_serial = a->flow.session->g->minimap_terrain;
+		w->terrain_serial = a->flow.game.session->g->minimap_terrain;
 	}
 	if (w->hd_fetches[0]) { /* the HD tileset arrived (the web): the world drawn in HD from here */
 		int done = hd_finish(a);
@@ -984,24 +984,24 @@ void kp_world_draw(KpApp *a)
 {
 	KpGfxFrame f;
 	memset(&f, 0, sizeof f);
-	f.win_w = a->flow.win_w;
-	f.win_h = a->flow.win_h;
-	f.win_x = a->flow.win_x;
-	f.win_y = a->flow.win_y;
-	f.full_w = a->flow.full_w;
-	f.full_h = a->flow.full_h;
-	f.mode = a->flow.mode;
-	f.scale = a->flow.scale;
-	f.world_w = a->flow.world_w;
-	f.world_h = a->flow.world_h;
-	f.cam_x = a->flow.cam_x;
-	f.cam_y = a->flow.cam_y;
+	f.win_w = a->flow.screen.win_w;
+	f.win_h = a->flow.screen.win_h;
+	f.win_x = a->flow.screen.win_x;
+	f.win_y = a->flow.screen.win_y;
+	f.full_w = a->flow.screen.full_w;
+	f.full_h = a->flow.screen.full_h;
+	f.mode = a->flow.screen.mode;
+	f.scale = a->flow.screen.scale;
+	f.world_w = a->flow.screen.world_w;
+	f.world_h = a->flow.screen.world_h;
+	f.cam_x = a->flow.view.cam_x;
+	f.cam_y = a->flow.view.cam_y;
 	f.interp = a->world.active ? a->interp : 1;
 	f.plan = a->world.active ? &a->world.data.plan : NULL;
 	f.world_only = a->flags.world_only;
 	f.time = a->world.active && (a->world.hd_scale || a->world.fx) ? kp_app_now(a) - a->world.hd_clock : 0;
 	if (a->world.active && a->world.fx) { /* the original's art at the whole screen scale, KP_FX_SCALE_MAX at most */
-		int32_t s = (int32_t)(a->flow.scale + 1e-6);
+		int32_t s = (int32_t)(a->flow.screen.scale + 1e-6);
 		kp_gfx_effects(a->gfx, s < 1 ? 1 : s > KP_FX_SCALE_MAX ? KP_FX_SCALE_MAX : s, fx_smooth(a), fx_water(a));
 	} else {
 		kp_gfx_effects(a->gfx, 0, 1, a->world.active ? fx_water(a) : 1);

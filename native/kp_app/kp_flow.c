@@ -56,7 +56,7 @@ static const char MISSIONS[] = "missions/"; /* a campaign mission's key: "missio
 static void mission_text(KpFlow *f, const KpDataMission *entry)
 {
 	const char *id = f->flags->locale, *name = entry->key + sizeof MISSIONS - 1;
-	KpHostGame *hg = &f->session->host;
+	KpHostGame *hg = &f->game.session->host;
 	KpLocaleFound found;
 	uint8_t *strs = NULL;
 	size_t size = 0;
@@ -84,7 +84,7 @@ static void mission_speech(KpFlow *f, const KpDataMission *entry)
 	KpError e;
 	int rc;
 	if (id[0] == 0 || strcmp(id, KP_LOCALE_BASE) == 0 || strncmp(entry->key, MISSIONS, sizeof MISSIONS - 1) != 0) return;
-	if ((rc = kp_host_game_speech(&f->session->host, &f->data->raw, id, name, &sp, &e)) < 0) {
+	if ((rc = kp_host_game_speech(&f->game.session->host, &f->data->raw, id, name, &sp, &e)) < 0) {
 		kp_flow_say(f, "speech %s: %s; the mission's own triggers", id, e.msg);
 		return;
 	}
@@ -106,8 +106,8 @@ static uint32_t now_ms(KpFlow *f) { return (uint32_t)(uint64_t)(now(f) * 1000); 
 /* The mission shown: a catalog mission or test scenario, or the custom map's (KP_FLOW_CUSTOM); NULL none. */
 static const KpDataMission *current_entry(const KpFlow *f)
 {
-	if (f->current == KP_FLOW_CUSTOM) return &f->custom_entry;
-	return f->current >= 0 ? &f->data->missions[f->current] : NULL;
+	if (f->game.current == KP_FLOW_CUSTOM) return &f->custom.entry;
+	return f->game.current >= 0 ? &f->data->missions[f->game.current] : NULL;
 }
 
 static const char *current_name(const KpFlow *f)
@@ -125,13 +125,13 @@ static void stop(KpFlow *f, const char *what)
 
 void kp_flow_picture(KpFlow *f)
 {
-	const int32_t safe[4] = { f->safe_x, f->safe_y, f->safe_w, f->safe_h };
+	const int32_t safe[4] = { f->screen.safe_x, f->screen.safe_y, f->screen.safe_w, f->screen.safe_h };
 	int32_t p[4];
-	kp_layout_picture(f->fixed_screen, f->full_w, f->full_h, safe, p);
-	f->win_x = p[0];
-	f->win_y = p[1];
-	f->win_w = p[2];
-	f->win_h = p[3];
+	kp_layout_picture(f->screen.fixed, f->screen.full_w, f->screen.full_h, safe, p);
+	f->screen.win_x = p[0];
+	f->screen.win_y = p[1];
+	f->screen.win_w = p[2];
+	f->screen.win_h = p[3];
 }
 
 /* The console's pieces of an interface (none: the original's console on every screen). */
@@ -149,18 +149,19 @@ static void layout(KpFlow *f)
 {
 	int32_t min_w, min_h;
 	kp_flow_picture(f);
-	kp_layout_minimum(f->win_w, f->win_h, f->fixed_screen, &min_w, &min_h);
-	kp_layout_screen(f->win_w, f->win_h, f->flags->scale_mode, f->fixed_screen, min_w, min_h, &f->mode, &f->scale,
-		&f->world_w, &f->world_h);
+	kp_layout_minimum(f->screen.win_w, f->screen.win_h, f->screen.fixed, &min_w, &min_h);
+	kp_layout_screen(f->screen.win_w, f->screen.win_h, f->flags->scale_mode, f->screen.fixed, min_w, min_h,
+		&f->screen.mode, &f->screen.scale, &f->screen.world_w, &f->screen.world_h);
 	/* a game's view keeps its centre when its screen changes size (a rotation, a fold, split screen) */
-	if (f->fixed_screen || !(f->playing && f->hud_on)) {
-		f->game_w = f->game_h = 0;
+	if (f->screen.fixed || !(f->game.playing && f->view.hud_on)) {
+		f->screen.game_w = f->screen.game_h = 0;
 	} else {
-		if (f->game_w > 0 && (f->game_w != f->world_w || f->game_h != f->world_h)) {
-			kp_hud_keep_focus(f->game_w, f->game_h, f->world_w, f->world_h, &f->cam_x, &f->cam_y);
+		if (f->screen.game_w > 0 && (f->screen.game_w != f->screen.world_w || f->screen.game_h != f->screen.world_h)) {
+			kp_hud_keep_focus(f->screen.game_w, f->screen.game_h, f->screen.world_w, f->screen.world_h, &f->view.cam_x,
+				&f->view.cam_y);
 		}
-		f->game_w = f->world_w;
-		f->game_h = f->world_h;
+		f->screen.game_w = f->screen.world_w;
+		f->screen.game_h = f->screen.world_h;
 	}
 }
 
@@ -168,13 +169,13 @@ static void layout(KpFlow *f)
 static void clamp_view(const KpFlow *f, const KpMission *m, int console, int64_t *x, int64_t *y)
 {
 	int64_t max_x, max_y, mw = m->width, mh = m->height;
-	max_x = mw * KP_WORLD_TILE - f->world_w;
-	max_y = mh * KP_WORLD_TILE - f->world_h;
+	max_x = mw * KP_WORLD_TILE - f->screen.world_w;
+	max_y = mh * KP_WORLD_TILE - f->screen.world_h;
 	if (console) {
 		/* the interface's view limits (InitScreenScroll's (W - 20) * 32 and (H - 12) * 32 + 8 for the original's
 		 * 640 x 400 view, kept for a wider view of the same height), on its 8-pixel grid */
 		int32_t vw, vh;
-		kp_hud_view_size(f->world_w, f->world_h, &vw, &vh);
+		kp_hud_view_size(f->screen.world_w, f->screen.world_h, &vw, &vh);
 		max_x = mw * KP_WORLD_TILE - vw;
 		max_y = (mh - 12) * KP_WORLD_TILE + 8 - (vh - VIEW_ROWS_ORIGINAL);
 		if (max_x < 0) max_x = 0;
@@ -192,8 +193,9 @@ static void clamp_view(const KpFlow *f, const KpMission *m, int console, int64_t
 
 void kp_flow_clamp_camera(KpFlow *f)
 {
-	if (!f->world) return;
-	clamp_view(f, kp_session_mission(f->session), f->playing && f->hud_on, &f->cam_x, &f->cam_y);
+	if (!f->game.world) return;
+	clamp_view(f, kp_session_mission(f->game.session), f->game.playing && f->view.hud_on, &f->view.cam_x,
+		&f->view.cam_y);
 }
 
 /* --- the scene --- */
@@ -202,8 +204,8 @@ int kp_flow_glue_active(const KpFlow *f) { return f->glue_on && f->glue.screen !
 
 static void end_hud(KpFlow *f)
 {
-	if (f->hud_on) kp_hud_free(&f->hud);
-	f->hud_on = 0;
+	if (f->view.hud_on) kp_hud_free(&f->view.hud);
+	f->view.hud_on = 0;
 }
 
 /* A game that goes without its menus' end (an in-game load of another mission's save, the program's end): the
@@ -213,7 +215,7 @@ static void end_game(void *ui) { kp_ui_end_game((KpUi *)ui); }
 
 static void end_console(KpFlow *f)
 {
-	if (kp_session_guard(f->session, end_game, f->ui) != 0) kp_flow_say(f, "play: the console's end failed: %s", f->session->error);
+	if (kp_session_guard(f->game.session, end_game, f->view.ui) != 0) kp_flow_say(f, "play: the console's end failed: %s", f->game.session->error);
 }
 
 /* --- the replay of a game (atlas P28; docs/formats/rep.md) ---
@@ -240,15 +242,15 @@ static void legacy_name(const char *text, char *out, size_t size)
  * setup's, kp_session_replay_game) and its header the game's name; and its tail: what the game started from. */
 static void replay_start(KpFlow *f, const KpSessionStart *st)
 {
-	KpSession *s = f->session;
+	KpSession *s = f->game.session;
 	KpRepGame game;
 	char player[KP_REP_GAME_NAME_SIZE];
-	int p, network = f->net_game && f->netplay && f->netplay->game_on;
-	f->replay_saved = 0;
+	int p, network = f->net.game && f->net.play && f->net.play->game_on;
+	f->replay.saved = 0;
 	if (!s->rec) return;
 	kp_session_replay_game(s, st->seed, &game);
 	if (network) {
-		snprintf(player, sizeof player, "%s", f->netplay->game.header.name);
+		snprintf(player, sizeof player, "%s", f->net.play->game.header.name);
 		game.player_name = player;
 	} else if (f->profile && f->profile->name[0]) {
 		legacy_name(f->profile->name, player, sizeof player);
@@ -261,21 +263,21 @@ static void replay_start(KpFlow *f, const KpSessionStart *st)
 		} else if (r->type == KP_CTRL_HUMAN) {
 			snprintf(r->name, sizeof r->name, "%s", game.player_name);
 		} else {
-			legacy_name(kp_ui_default_player_name(f->ui, (int)s->g->expansion, st->mission_index, p,
+			legacy_name(kp_ui_default_player_name(f->view.ui, (int)s->g->expansion, st->mission_index, p,
 				(int)s->g->setup.color[p], r->type, r->race), r->name, sizeof r->name);
 		}
 	}
 	kp_session_replay_header(s, &game);
-	if (!f->rep_tail && !(f->rep_tail = (KpRepTail *)malloc(sizeof *f->rep_tail))) return;
-	memset(f->rep_tail, 0, sizeof *f->rep_tail);
-	f->rep_tail->version = KP_REP_TAIL_VERSION;
-	f->rep_tail->sim_revision = KP_REP_SIM_REVISION;
-	if (f->identity) memcpy(f->rep_tail->data_hash, f->identity->source_hash, sizeof f->rep_tail->data_hash);
-	f->rep_tail->has_carry = st->has_carry;
-	if (st->has_carry) f->rep_tail->carry = st->carry;
-	f->rep_tail->cheats = st->cheats;
-	f->rep_tail->objective_count = st->objective_count;
-	for (p = 0; p < 8; p++) f->rep_tail->objectives[p] = st->objectives[p];
+	if (!f->replay.tail && !(f->replay.tail = (KpRepTail *)malloc(sizeof *f->replay.tail))) return;
+	memset(f->replay.tail, 0, sizeof *f->replay.tail);
+	f->replay.tail->version = KP_REP_TAIL_VERSION;
+	f->replay.tail->sim_revision = KP_REP_SIM_REVISION;
+	if (f->identity) memcpy(f->replay.tail->data_hash, f->identity->source_hash, sizeof f->replay.tail->data_hash);
+	f->replay.tail->has_carry = st->has_carry;
+	if (st->has_carry) f->replay.tail->carry = st->carry;
+	f->replay.tail->cheats = st->cheats;
+	f->replay.tail->objective_count = st->objective_count;
+	for (p = 0; p < 8; p++) f->replay.tail->objectives[p] = st->objectives[p];
 }
 
 /* EndGame 0x443db0's LastReplay of a game that started and was recorded, once: <pref>replays/LastReplay.rep. The
@@ -283,19 +285,20 @@ static void replay_start(KpFlow *f, const KpSessionStart *st)
  * (the briefing cancelled, or the program left there) writes none and keeps the last game's file. */
 static void save_last_replay(KpFlow *f)
 {
-	KpSession *s = f->seats.count ? f->seats.session[0] : f->session; /* --seats: the player's seat records it */
+	/* --seats: the player's seat records it */
+	KpSession *s = f->game.seats.count ? f->game.seats.session[0] : f->game.session;
 	KpRep rep;
 	KpError err;
 	uint8_t *bytes = NULL;
 	size_t size;
 	char dir[1100], path[1100];
-	if (f->replay_saved || !f->hud_on || !s || !s->g || s->failed || !s->rec || !s->rec->recording) return;
-	f->replay_saved = 1;
-	if (f->rep_tail) {
-		f->rep_tail->loads = s->rec_loads;
-		f->rep_tail->lost = s->rec_lost;
+	if (f->replay.saved || !f->view.hud_on || !s || !s->g || s->failed || !s->rec || !s->rec->recording) return;
+	f->replay.saved = 1;
+	if (f->replay.tail) {
+		f->replay.tail->loads = s->rec_loads;
+		f->replay.tail->lost = s->rec_lost;
 	}
-	if (kp_session_replay_file(s, f->rep_tail, &rep, &err) != 0 || kp_rep_write(&rep, &bytes, &size, &err) != 0) {
+	if (kp_session_replay_file(s, f->replay.tail, &rep, &err) != 0 || kp_rep_write(&rep, &bytes, &size, &err) != 0) {
 		kp_rep_free(&rep);
 		kp_flow_say(f, "replay: %s", err.msg);
 		return;
@@ -328,15 +331,15 @@ static KpNetSock *watch_socket(KpFlow *f, int port)
 {
 	KpNetSockConfig c;
 	char why[256];
-	if (f->watch_sock) return f->watch_sock;
+	if (f->watch.sock) return f->watch.sock;
 	memset(&c, 0, sizeof c);
 	c.single = 1;
 	c.port = (uint16_t)port;
 	c.map_self = -1;
-	f->watch_sock_failed = 0;
-	if (!(f->watch_sock = kp_net_sock_open(&c, why, sizeof why))) kp_flow_say(f, "watch: no socket: %s", why);
-	else kp_flow_say(f, "watch: UDP port %u", (unsigned)kp_net_sock_port(f->watch_sock, KP_NET_SOCKET_LIST));
-	return f->watch_sock;
+	f->watch.sock_failed = 0;
+	if (!(f->watch.sock = kp_net_sock_open(&c, why, sizeof why))) kp_flow_say(f, "watch: no socket: %s", why);
+	else kp_flow_say(f, "watch: UDP port %u", (unsigned)kp_net_sock_port(f->watch.sock, KP_NET_SOCKET_LIST));
+	return f->watch.sock;
 }
 
 /* The network game this seat created served to its viewers from its start (a resumed game's once its save loaded):
@@ -344,7 +347,7 @@ static KpNetSock *watch_socket(KpFlow *f, int port)
  * --watch-delay seconds before. */
 static void watch_serve(KpFlow *f)
 {
-	KpSession *s = f->session;
+	KpSession *s = f->game.session;
 	KpRep rep;
 	KpError err;
 	uint8_t *bytes = NULL;
@@ -359,9 +362,9 @@ static void watch_serve(KpFlow *f)
 		return;
 	}
 	if (!watch_socket(f, port)) return;
-	if (kp_net_sock_port(f->watch_sock, KP_NET_SOCKET_LIST) != port) /* the socket a viewer of this program opened */
-		kp_flow_say(f, "watch: served on UDP port %u, not %d", (unsigned)kp_net_sock_port(f->watch_sock, KP_NET_SOCKET_LIST), port);
-	if (kp_session_replay_file(s, f->rep_tail, &rep, &err) != 0) {
+	if (kp_net_sock_port(f->watch.sock, KP_NET_SOCKET_LIST) != port) /* the socket a viewer of this program opened */
+		kp_flow_say(f, "watch: served on UDP port %u, not %d", (unsigned)kp_net_sock_port(f->watch.sock, KP_NET_SOCKET_LIST), port);
+	if (kp_session_replay_file(s, f->replay.tail, &rep, &err) != 0) {
 		kp_flow_say(f, "watch: %s", err.msg);
 		return;
 	}
@@ -372,12 +375,12 @@ static void watch_serve(KpFlow *f)
 		return;
 	}
 	kp_rep_free(&rep);
-	if (f->watch_serving) kp_watch_server_free(&f->watch_server);
-	f->watch_serving = 0;
+	if (f->watch.serving) kp_watch_server_free(&f->watch.server);
+	f->watch.serving = 0;
 	delay = kp_watch_delay_frames(seconds, kp_clock_step_ms(&s->clock));
-	if (kp_watch_server_init(&f->watch_server, f->netplay->game.seed ^ now_ms(f), bytes, size, delay) == 0) {
-		f->watch_serving = 1;
-		s->watch_server = &f->watch_server;
+	if (kp_watch_server_init(&f->watch.server, f->net.play->game.seed ^ now_ms(f), bytes, size, delay) == 0) {
+		f->watch.serving = 1;
+		s->watch_server = &f->watch.server;
 		kp_flow_say(f, "watch: serving the game, %u frames behind", (unsigned)delay);
 	} else {
 		kp_flow_say(f, "watch: out of memory");
@@ -388,7 +391,7 @@ static void watch_serve(KpFlow *f)
 /* The served game's end (its session freed): the whole record published, final; the server answers on. */
 static void watch_serve_end(KpFlow *f)
 {
-	KpSession *s = f->session;
+	KpSession *s = f->game.session;
 	if (!s || !s->watch_server) return;
 	if (kp_watch_server_end(s->watch_server, s->rec, s->g ? (uint32_t)kp_scalar(s->g, KP_FRAME) : 0) != 0)
 		kp_flow_say(f, "watch: out of memory at the game's end");
@@ -403,7 +406,7 @@ typedef struct {
 static void watch_send(void *ud, const uint8_t *data, size_t size)
 {
 	WatchReply *r = (WatchReply *)ud;
-	KpNetIo io = kp_net_sock_io(r->f->watch_sock);
+	KpNetIo io = kp_net_sock_io(r->f->watch.sock);
 	io.send(io.ud, KP_NET_SOCKET_LIST, &r->to, data, size);
 }
 
@@ -415,79 +418,80 @@ static void watch_arrived(void *ud, int socket, const KpNetAddr *from, const uin
 	if (size <= KP_WATCH_AT_TYPE) return;
 	r.f = f;
 	r.to = *from;
-	if (data[KP_WATCH_AT_TYPE] == KP_WATCH_REQUEST && f->watch_serving)
-		kp_watch_server_receive(&f->watch_server, data, size, watch_send, &r);
-	else if (data[KP_WATCH_AT_TYPE] == KP_WATCH_DATA && f->watching && f->watch_known && kp_net_addr_eq(from, &f->watch_addr))
-		kp_watch_viewer_receive(&f->watch_viewer, data, size, now_ms(f));
+	if (data[KP_WATCH_AT_TYPE] == KP_WATCH_REQUEST && f->watch.serving)
+		kp_watch_server_receive(&f->watch.server, data, size, watch_send, &r);
+	else if (data[KP_WATCH_AT_TYPE] == KP_WATCH_DATA && f->watch.watching && f->watch.known && kp_net_addr_eq(from, &f->watch.addr))
+		kp_watch_viewer_receive(&f->watch.viewer, data, size, now_ms(f));
 }
 
 static void watch_stop(KpFlow *f, const char *why)
 {
 	kp_flow_say(f, "watch: %s", why);
-	f->watching = 0;
-	kp_net_lookup_free(f->watch_lookup);
-	f->watch_lookup = NULL;
-	kp_watch_viewer_free(&f->watch_viewer);
+	f->watch.watching = 0;
+	kp_net_lookup_free(f->watch.lookup);
+	f->watch.lookup = NULL;
+	kp_watch_viewer_free(&f->watch.viewer);
 }
 
 /* The viewer's frame: the host's address looked up, the requests, the playback started once the start file came and
  * its record grown */
 static void watch_view(KpFlow *f)
 {
-	KpWatchViewer *v = &f->watch_viewer;
+	KpWatchViewer *v = &f->watch.viewer;
 	const uint8_t *bytes;
 	size_t size;
 	uint32_t frames;
 	int whole;
 	char why[KP_ERROR_SIZE];
-	if (f->watch_lookup) {
-		int r = kp_net_lookup_poll(f->watch_lookup, &f->watch_addr, why, sizeof why);
+	if (f->watch.lookup) {
+		int r = kp_net_lookup_poll(f->watch.lookup, &f->watch.addr, why, sizeof why);
 		if (r < 0) return;
-		kp_net_lookup_free(f->watch_lookup);
-		f->watch_lookup = NULL;
+		kp_net_lookup_free(f->watch.lookup);
+		f->watch.lookup = NULL;
 		if (r == 0) {
 			watch_stop(f, why);
 			f->host.quit(f->host.ctx); /* nothing else to show: the viewer runs without the glue */
 			return;
 		}
-		f->watch_known = 1;
+		f->watch.known = 1;
 		kp_watch_viewer_init(v, now_ms(f));
-		kp_flow_say(f, "watch: asking %s", kp_net_addr_text(&f->watch_addr, why, sizeof why));
+		kp_flow_say(f, "watch: asking %s", kp_net_addr_text(&f->watch.addr, why, sizeof why));
 	}
 	{
 		WatchReply r;
 		r.f = f;
-		r.to = f->watch_addr;
+		r.to = f->watch.addr;
 		kp_watch_viewer_poll(v, now_ms(f), watch_send, &r);
 	}
 	if (v->status == KP_WATCH_FAILED) {
 		watch_stop(f, "no game from the host");
-		if (!f->watch_game) f->host.quit(f->host.ctx);
+		if (!f->watch.game) f->host.quit(f->host.ctx);
 		return;
 	}
-	if (f->watch_begun && !f->watch_game) { /* the playback ended before the record did (the player left it) */
+	if (f->watch.begun && !f->watch.game) { /* the playback ended before the record did (the player left it) */
 		watch_stop(f, "the playback ended");
 		return;
 	}
-	if (!f->watch_begun && (bytes = kp_watch_viewer_start(v, &size)) != NULL) {
+	if (!f->watch.begun && (bytes = kp_watch_viewer_start(v, &size)) != NULL) {
 		KpError err;
 		int r = replay_room(f, why, sizeof why);
-		f->watch_begun = 1;
-		f->watch_start = 1;
-		if (r == 0 && kp_rep_read(f->replay_play, bytes, size, NULL, &err) != 0) {
+		f->watch.begun = 1;
+		f->watch.start = 1;
+		if (r == 0 && kp_rep_read(f->replay.play, bytes, size, NULL, &err) != 0) {
 			snprintf(why, sizeof why, "the start of the replay: %s", err.msg);
 			r = -1;
 		}
 		if (r != 0 || start_replay(f, "of the network game", why, sizeof why) != 0) {
-			f->watch_start = 0;
+			f->watch.start = 0;
 			watch_stop(f, why);
 			f->host.quit(f->host.ctx);
 			return;
 		}
 	}
-	if (f->watch_game && f->session && f->session->g && kp_watch_viewer_take(v, &bytes, &size, &frames, &whole)) {
-		if (kp_session_watch_grow(f->session, bytes, size, frames, whole) != 0) {
-			watch_stop(f, f->session->error);
+	if (f->watch.game && f->game.session && f->game.session->g
+		&& kp_watch_viewer_take(v, &bytes, &size, &frames, &whole)) {
+		if (kp_session_watch_grow(f->game.session, bytes, size, frames, whole) != 0) {
+			watch_stop(f, f->game.session->error);
 			return;
 		}
 		if (whole) watch_stop(f, v->oversize ? "the record grew past what a replay holds: the game ends where it came to"
@@ -499,26 +503,26 @@ static void watch_view(KpFlow *f)
 static void watch_frame(KpFlow *f)
 {
 	/* a failed socket is said once: a viewer then times out (KP_WATCH_TIMEOUT_MS), a server answers no more */
-	if (f->watch_sock && kp_net_sock_wait(f->watch_sock, 0, watch_arrived, f) < 0 && !f->watch_sock_failed) {
-		f->watch_sock_failed = 1;
+	if (f->watch.sock && kp_net_sock_wait(f->watch.sock, 0, watch_arrived, f) < 0 && !f->watch.sock_failed) {
+		f->watch.sock_failed = 1;
 		kp_flow_say(f, "watch: the socket failed");
 	}
-	if (f->watching) watch_view(f);
+	if (f->watch.watching) watch_view(f);
 }
 
 static void watch_free(KpFlow *f)
 {
-	if (f->watching) watch_stop(f, "closed");
-	if (f->watch_serving) kp_watch_server_free(&f->watch_server);
-	f->watch_serving = 0;
-	kp_net_sock_close(f->watch_sock);
-	f->watch_sock = NULL;
+	if (f->watch.watching) watch_stop(f, "closed");
+	if (f->watch.serving) kp_watch_server_free(&f->watch.server);
+	f->watch.serving = 0;
+	kp_net_sock_close(f->watch.sock);
+	f->watch.sock = NULL;
 }
 
 int kp_flow_watch(KpFlow *f, const char *address, char *why, size_t why_size)
 {
 	char text[KP_NET_HOST + 8];
-	if (f->watching || f->watch_game) {
+	if (f->watch.watching || f->watch.game) {
 		snprintf(why, why_size, "a viewer already");
 		return -1;
 	}
@@ -532,13 +536,13 @@ int kp_flow_watch(KpFlow *f, const char *address, char *why, size_t why_size)
 	}
 	/* the viewers' port when the address names none ("[" an IPv6 form is not taken: Storm's addresses are IPv4) */
 	snprintf(text, sizeof text, strchr(address, ':') ? "%s" : "%s:%u", address, (unsigned)KP_WATCH_PORT);
-	if (!(f->watch_lookup = kp_net_lookup_start(text))) {
+	if (!(f->watch.lookup = kp_net_lookup_start(text))) {
 		snprintf(why, why_size, "out of memory");
 		return -1;
 	}
-	f->watching = 1;
-	f->watch_known = f->watch_begun = 0;
-	memset(&f->watch_viewer, 0, sizeof f->watch_viewer);
+	f->watch.watching = 1;
+	f->watch.known = f->watch.begun = 0;
+	memset(&f->watch.viewer, 0, sizeof f->watch.viewer);
 	kp_flow_say(f, "watch: %s", text);
 	return 0;
 }
@@ -547,22 +551,22 @@ int kp_flow_watch(KpFlow *f, const char *address, char *why, size_t why_size)
  * game's rebuild frees only these). */
 static void free_scene(KpFlow *f)
 {
-	if (f->hud_on && f->session && f->session->g) end_console(f);
+	if (f->view.hud_on && f->game.session && f->game.session->g) end_console(f);
 	end_hud(f);
 	/* only a world that stands (a build that fails frees its own): a flow freed before its host was set has none */
-	if (f->world) f->host.world_free(f->host.ctx);
-	f->world = 0;
-	if (f->session) {
+	if (f->game.world) f->host.world_free(f->host.ctx);
+	f->game.world = 0;
+	if (f->game.session) {
 		watch_serve_end(f);
-		if (f->session->g && f->session->g->rng) f->rng_state = f->session->g->rng->state; /* the next lobby's (0x479c90) */
-		kp_session_free(f->session);
-		free(f->session);
-		f->session = NULL;
+		if (f->game.session->g && f->game.session->g->rng) f->game.rng_state = f->game.session->g->rng->state; /* the next lobby's (0x479c90) */
+		kp_session_free(f->game.session);
+		free(f->game.session);
+		f->game.session = NULL;
 	}
 	free_seat_views(f);
-	kp_seats_free(&f->seats); /* the hidden seats' sessions and the turn hub */
-	if (f->ui) f->ui->game = NULL; /* a ready room's game too */
-	f->result = 0;
+	kp_seats_free(&f->game.seats); /* the hidden seats' sessions and the turn hub */
+	if (f->view.ui) f->view.ui->game = NULL; /* a ready room's game too */
+	f->game.result = 0;
 }
 
 /* What a scene's end ends besides the scene (its LastReplay, Storm's game, its console, world, session and seats). */
@@ -582,46 +586,46 @@ enum {
 static void leave_scene(KpFlow *f, unsigned what)
 {
 	save_last_replay(f);
-	f->watch_game = 0;
-	if (f->session) net_game_end(f);
+	f->watch.game = 0;
+	if (f->game.session) net_game_end(f);
 	free_scene(f);
 	if (what & LEAVE_CUSTOM) kp_flow_custom_close(f);
-	if (what & LEAVE_PLAYING) f->playing = 0;
-	if (what & LEAVE_REPLAY) f->playing_replay = 0;
-	if (what & LEAVE_NET) f->net_game = 0;
+	if (what & LEAVE_PLAYING) f->game.playing = 0;
+	if (what & LEAVE_REPLAY) f->replay.playing = 0;
+	if (what & LEAVE_NET) f->net.game = 0;
 	if (what & LEAVE_START) {
-		f->load_on_start[0] = 0;
-		f->net_resume = 0;
+		f->pending.load_on_start[0] = 0;
+		f->net.resume = 0;
 	}
 	if (what & LEAVE_RUN) {
-		f->has_continue = 0;
-		f->has_start_run = 0;
+		f->campaign.has_continue = 0;
+		f->campaign.has_start_run = 0;
 	}
 }
 
-/* The replay's room (f->replay_play) emptied for the next one. -1 out of memory. */
+/* The replay's room (f->replay.play) emptied for the next one. -1 out of memory. */
 static int replay_room(KpFlow *f, char *why, size_t why_size)
 {
-	if (!f->replay_play && !(f->replay_play = (KpRep *)calloc(1, sizeof *f->replay_play))) {
+	if (!f->replay.play && !(f->replay.play = (KpRep *)calloc(1, sizeof *f->replay.play))) {
 		snprintf(why, why_size, "out of memory");
 		return -1;
 	}
-	kp_rep_free(f->replay_play);
+	kp_rep_free(f->replay.play);
 	return 0;
 }
 
-/* f->replay_play's mission without a ready room, played from its record (name: the replay's, said) */
+/* f->replay.play's mission without a ready room, played from its record (name: the replay's, said) */
 static int start_replay(KpFlow *f, const char *name, char *why, size_t why_size)
 {
-	int k = kp_flow_replay_mission(f, f->replay_play);
+	int k = kp_flow_replay_mission(f, f->replay.play);
 	if (k == -1) {
 		snprintf(why, why_size, "replay %s: cannot be played", name);
 		return -1;
 	}
-	if (k == KP_FLOW_CUSTOM && kp_flow_custom_from_replay(f, f->replay_play, why, why_size) != 0) return -1;
-	kp_flow_say(f, "replay %s: %u frames", name, (unsigned)kp_rep_frames(f->replay_play));
-	f->glue_room = 0;
-	f->playing_replay = 1;
+	if (k == KP_FLOW_CUSTOM && kp_flow_custom_from_replay(f, f->replay.play, why, why_size) != 0) return -1;
+	kp_flow_say(f, "replay %s: %u frames", name, (unsigned)kp_rep_frames(f->replay.play));
+	f->game.glue_room = 0;
+	f->replay.playing = 1;
 	return k == KP_FLOW_CUSTOM ? kp_flow_start_custom(f, why, why_size) : kp_flow_start_mission(f, k, why, why_size);
 }
 
@@ -630,7 +634,7 @@ static int start_replay_file(KpFlow *f, const char *file, char *why, size_t why_
 {
 	uint16_t refusal;
 	if (replay_room(f, why, why_size) != 0) return -1;
-	if (kp_flow_read_replay_at(file, f->replay_play, &refusal) != 0) {
+	if (kp_flow_read_replay_at(file, f->replay.play, &refusal) != 0) {
 		snprintf(why, why_size, "replay %s: cannot be played", file);
 		return -1;
 	}
@@ -639,7 +643,7 @@ static int start_replay_file(KpFlow *f, const char *file, char *why, size_t why_
 
 static int start_replay_game(KpFlow *f, int index, char *why, size_t why_size)
 {
-	const KpUiMenus *m = &f->ui->menus;
+	const KpUiMenus *m = &f->view.ui->menus;
 	char path[ENTRY_PATH];
 	if (index < 0 || index >= m->entry_count || m->entries[index].kind != KP_UI_ENTRY_REPLAY
 		|| !kp_flow_entry_path(f, m, index, path, sizeof path)) {
@@ -672,7 +676,7 @@ int kp_flow_scripted(const KpAppFlags *fl) { return fl->script[0] || fl->script_
 
 int kp_flow_software_gpu(const KpAppFlags *fl)
 {
-	/* the flow copies the profile's renderer into the flags (video_flags): only the given bit tells the flag's */
+	/* the flow copies the profile's renderer into the flags (video.flags): only the given bit tells the flag's */
 	return (fl->video_given & KP_VIDEO_GIVEN_RENDERER) && fl->renderer == KP_RENDERER_GPU;
 }
 
@@ -689,7 +693,8 @@ int kp_flow_frame_cap(const KpFlow *f)
 {
 	if (f->flags->frame_cap > 0) return f->flags->frame_cap;
 	/* a script's frames are its time (its waits count them): the profile's throttle would only slow it */
-	return !keeps_originals(f) && !kp_flow_scripted(f->flags) && f->ui && f->ui->cpu_throttle ? KP_THROTTLE_FPS : 0;
+	return !keeps_originals(f) && !kp_flow_scripted(f->flags) && f->view.ui && f->view.ui->cpu_throttle
+		? KP_THROTTLE_FPS : 0;
 }
 
 /* The run's check boxes (options_seen) and the profile's options of the sound and speed dialogs and the tips into an
@@ -715,7 +720,7 @@ static void sounds(KpFlow *f);
 /* A new interface over the data's (ADR 0018). */
 static KpUi *new_interface(KpFlow *f, char *why, size_t why_size)
 {
-	return kp_interface_new_data(&f->data->ui, &f->locale, why, why_size);
+	return kp_interface_new_data(&f->data->ui, &f->language.locale, why, why_size);
 }
 
 /* The logical screen a game gets on this window (a game may narrow where a glue screen keeps 640 x 480). */
@@ -724,8 +729,8 @@ static void console_screen(const KpFlow *f, int32_t *w, int32_t *h)
 	int32_t min_w, min_h;
 	double scale;
 	int mode;
-	kp_layout_minimum(f->safe_w, f->safe_h, 0, &min_w, &min_h);
-	kp_layout_screen(f->safe_w, f->safe_h, f->flags->scale_mode, 0, min_w, min_h, &mode, &scale, w, h);
+	kp_layout_minimum(f->screen.safe_w, f->screen.safe_h, 0, &min_w, &min_h);
+	kp_layout_screen(f->screen.safe_w, f->screen.safe_h, f->flags->scale_mode, 0, min_w, min_h, &mode, &scale, w, h);
 }
 
 /* A game's own interface (without the glue each game's console has one): the console's art, the host's calls, the
@@ -768,30 +773,30 @@ static int seat_consoles(KpFlow *f, int from_save, char *err, size_t err_size);
 
 static int start_hud(KpFlow *f, int from_save, char *err, size_t err_size)
 {
-	f->fatal_held = 0; /* the new console has no fatal dialog */
+	f->game.fatal_held = 0; /* the new console has no fatal dialog */
 	if (!f->glue_on) { /* without the glue each game's console has an interface of its own */
 		KpUi *ui = game_interface(f, err, err_size);
 		if (!ui) return -1;
 		f->host.interface(f->host.ctx, ui);
-		if (f->ui) sounds(f); /* the old interface's last commands (its music's stop at the game's end) before it goes */
-		kp_ui_free(f->ui);
-		f->ui = ui;
+		if (f->view.ui) sounds(f); /* the old interface's last commands (its music's stop at the game's end) before it goes */
+		kp_ui_free(f->view.ui);
+		f->view.ui = ui;
 	}
-	if (console_init(f, &f->hud, f->ui, f->glue_on ? &f->glue.canvas : NULL, f->session->g, from_save, err, err_size)
-		!= 0) {
+	if (console_init(f, &f->view.hud, f->view.ui, f->glue_on ? &f->glue.canvas : NULL, f->game.session->g, from_save,
+		err, err_size) != 0) {
 		return -1;
 	}
-	f->hud_on = 1;
+	f->view.hud_on = 1;
 	/* the game's palette from its console's first frame (a glue screen's stays until then) */
-	if (f->has_screen_palette) f->host.palette(f->host.ctx, kp_palette_rgb(&f->screen_palette));
-	f->game_started_at = now(f);
-	return f->seats.count ? seat_consoles(f, from_save, err, err_size) : 0;
+	if (f->palette.has_screen) f->host.palette(f->host.ctx, kp_palette_rgb(&f->palette.screen));
+	f->game.started_at = now(f);
+	return f->game.seats.count ? seat_consoles(f, from_save, err, err_size) : 0;
 }
 
 /* The name a game's saves carry (their native save's mission): a custom map's, else the mission's key. */
 static const char *save_name(const KpFlow *f, const KpDataMission *entry)
 {
-	return entry == &f->custom_entry ? f->custom_key : entry->key;
+	return entry == &f->custom.entry ? f->custom.key : entry->key;
 }
 
 /* The session of a mission (ADR 0018): its mission built from its files (kp_data_mission: a campaign mission's
@@ -805,12 +810,12 @@ static KpSession *new_session(KpFlow *f, const KpDataMission *entry, char *err, 
 	uint8_t *chk = NULL;
 	size_t chk_size = 0;
 	const KpFiles *files = &f->data->files;
-	if (entry == &f->custom_entry) {
-		if (!f->custom_map || kp_data_map_mission(f->custom_map, f->custom_load, &m, &e) != 0) {
-			snprintf(err, err_size, "map %s: %s", entry->name, f->custom_map ? e.msg : "none");
+	if (entry == &f->custom.entry) {
+		if (!f->custom.map || kp_data_map_mission(f->custom.map, f->custom.load, &m, &e) != 0) {
+			snprintf(err, err_size, "map %s: %s", entry->name, f->custom.map ? e.msg : "none");
 			return NULL;
 		}
-		files = &f->custom_map->files;
+		files = &f->custom.map->files;
 	} else if (!entry->directory[0]) {
 		char path[160];
 		snprintf(path, sizeof path, KP_DATA_SCENARIOS "%s.chk", entry->key + sizeof "scenarios/" - 1);
@@ -819,7 +824,7 @@ static KpSession *new_session(KpFlow *f, const KpDataMission *entry, char *err, 
 			return NULL;
 		}
 	}
-	if (entry != &f->custom_entry && kp_data_mission(f->data, entry, chk, chk_size, &m, &e) != 0) { /* the CHK taken */
+	if (entry != &f->custom.entry && kp_data_mission(f->data, entry, chk, chk_size, &m, &e) != 0) { /* the CHK taken */
 		snprintf(err, err_size, "mission %s: %s", entry->name, e.msg);
 		return NULL;
 	}
@@ -842,7 +847,7 @@ static KpSession *new_session(KpFlow *f, const KpDataMission *entry, char *err, 
 /* Before the player's seat starts: the lobby's computers made the other seats, the hub its start joins. */
 static int seats_prepare(KpFlow *f, KpSessionStart *st, char *err, size_t err_size)
 {
-	KpSeats *s = &f->seats;
+	KpSeats *s = &f->game.seats;
 	int n = f->flags->seats;
 	if (!st->has_setup) {
 		snprintf(err, err_size, "seats: no lobby to seat");
@@ -855,7 +860,7 @@ static int seats_prepare(KpFlow *f, KpSessionStart *st, char *err, size_t err_si
 	}
 	s->count = n;
 	s->shown = 0;
-	s->session[0] = f->session;
+	s->session[0] = f->game.session;
 	st->hub = s->hub;
 	st->seat = 0;
 	st->local_storm = 0;
@@ -866,9 +871,10 @@ static int seats_prepare(KpFlow *f, KpSessionStart *st, char *err, size_t err_si
  * recording), the hub's frames a turn at the game's speed (SetSpeedTable 0x445110), the first turns. */
 static int seats_start(KpFlow *f, const KpDataMission *entry, const KpSessionStart *st, char *err, size_t err_size)
 {
-	KpSeats *s = &f->seats;
+	KpSeats *s = &f->game.seats;
 	int k;
-	s->hub->frames_per_turn = kp_hub_frames_per_turn((int)kp_scalar(f->session->g, KP_SPEED), KP_HUB_TURNS_PER_SECOND);
+	s->hub->frames_per_turn = kp_hub_frames_per_turn((int)kp_scalar(f->game.session->g, KP_SPEED),
+		KP_HUB_TURNS_PER_SECOND);
 	for (k = 1; k < s->count; k++) {
 		KpSessionStart other = *st;
 		other.seat = k;
@@ -893,8 +899,8 @@ static int seats_start(KpFlow *f, const KpDataMission *entry, const KpSessionSta
 static void view_terrain(const KpFlow *f, KpGame *g, int64_t cam_x, int64_t cam_y)
 {
 	int64_t x0 = cam_x / KP_WORLD_TILE, y0 = cam_y / KP_WORLD_TILE;
-	kp_refresh_terrain_onscreen(g, x0, y0, (cam_x + f->world_w + KP_WORLD_TILE - 1) / KP_WORLD_TILE - x0,
-		(cam_y + f->world_h + KP_WORLD_TILE - 1) / KP_WORLD_TILE - y0);
+	kp_refresh_terrain_onscreen(g, x0, y0, (cam_x + f->screen.world_w + KP_WORLD_TILE - 1) / KP_WORLD_TILE - x0,
+		(cam_y + f->screen.world_h + KP_WORLD_TILE - 1) / KP_WORLD_TILE - y0);
 }
 
 typedef struct {
@@ -919,24 +925,26 @@ static void seat_frame_call(void *ud)
 {
 	SeatFrame *s = (SeatFrame *)ud;
 	KpFlow *f = s->f;
-	KpGame *g = f->seats.session[s->seat]->g;
+	KpFlowView *v = &f->game.seat_views[s->seat];
+	KpGame *g = f->game.seats.session[s->seat]->g;
 	KpEvent e;
-	view_terrain(f, g, f->seat_views[s->seat].cam_x, f->seat_views[s->seat].cam_y);
+	view_terrain(f, g, v->cam_x, v->cam_y);
 	tell_dropped(f, g, "a hidden seat's");
-	while (kp_event_take(g, &e)) kp_hud_event(&f->seat_views[s->seat].hud, &e);
+	while (kp_event_take(g, &e)) kp_hud_event(&v->hud, &e);
 	if (s->steps > 0) kp_images_refresh_bounds(g->w);
-	kp_hud_frame(&f->seat_views[s->seat].hud, f->world_w, f->world_h, now_ms(f), s->steps, KP_HUD_POINTER_NONE, 0, 0,
-		&f->seat_views[s->seat].cam_x, &f->seat_views[s->seat].cam_y, &s->moved, &s->released);
+	kp_hud_frame(&v->hud, f->screen.world_w, f->screen.world_h, now_ms(f), s->steps, KP_HUD_POINTER_NONE, 0, 0,
+		&v->cam_x, &v->cam_y, &s->moved, &s->released);
 }
 
 /* kp_seats_frame's frame of hidden seat after its steps; a failure stops the seats. */
 static void seat_frame(void *ud, int seat, int steps)
 {
 	KpFlow *f = (KpFlow *)ud;
-	KpSession *ss = f->seats.session[seat];
+	KpFlowView *v = &f->game.seat_views[seat];
+	KpSession *ss = f->game.seats.session[seat];
 	KpUiSoundCommand c[KP_UI_SOUND_COMMANDS];
 	SeatFrame s;
-	if (!f->seat_views[seat].hud_on) { /* no console yet (the game's start waits for it): nothing to tell */
+	if (!v->hud_on) { /* no console yet (the game's start waits for it): nothing to tell */
 		KpEvent e;
 		while (kp_event_take(ss->g, &e)) {
 		}
@@ -947,10 +955,10 @@ static void seat_frame(void *ud, int seat, int steps)
 	s.seat = seat;
 	s.steps = steps;
 	if (kp_session_guard(ss, seat_frame_call, &s) != 0) return;
-	if (s.moved) clamp_view(f, kp_session_mission(ss), 1, &f->seat_views[seat].cam_x, &f->seat_views[seat].cam_y);
+	if (s.moved) clamp_view(f, kp_session_mission(ss), 1, &v->cam_x, &v->cam_y);
 	if (s.released) kp_session_release_wait(ss);
-	kp_hud_take_commands(f->seat_views[seat].ui, ss);
-	while (kp_ui_take_sound_commands(f->seat_views[seat].ui, c, KP_UI_SOUND_COMMANDS) != 0) {
+	kp_hud_take_commands(v->ui, ss);
+	while (kp_ui_take_sound_commands(v->ui, c, KP_UI_SOUND_COMMANDS) != 0) {
 	} /* a hidden seat is not heard */
 }
 
@@ -959,18 +967,17 @@ static void seat_frame(void *ud, int seat, int steps)
 static int seat_consoles(KpFlow *f, int from_save, char *err, size_t err_size)
 {
 	int k;
-	for (k = 0; k < f->seats.count; k++) {
-		if (k == f->seats.shown || f->seat_views[k].ui) continue;
-		f->seat_views[k].ui = game_interface(f, err, err_size);
-		if (!f->seat_views[k].ui) return -1;
-		if (console_init(f, &f->seat_views[k].hud, f->seat_views[k].ui, NULL, f->seats.session[k]->g, from_save, err,
-			err_size) != 0) {
+	for (k = 0; k < f->game.seats.count; k++) {
+		KpFlowView *v = &f->game.seat_views[k];
+		if (k == f->game.seats.shown || v->ui) continue;
+		if (!(v->ui = game_interface(f, err, err_size))) return -1;
+		if (console_init(f, &v->hud, v->ui, NULL, f->game.seats.session[k]->g, from_save, err, err_size) != 0) {
 			return -1;
 		}
-		f->seat_views[k].hud_on = 1;
+		v->hud_on = 1;
 	}
-	f->seats.hidden = seat_frame;
-	f->seats.hidden_ud = f;
+	f->game.seats.hidden = seat_frame;
+	f->game.seats.hidden_ud = f;
 	return 0;
 }
 
@@ -979,25 +986,26 @@ static void free_seat_views(KpFlow *f)
 {
 	int k;
 	for (k = 0; k < KP_HUB_SEATS; k++) {
-		KpSession *ss = f->seats.session[k];
-		if (f->seat_views[k].hud_on) {
-			if (ss && ss->g && kp_session_guard(ss, end_game, f->seat_views[k].ui) != 0) {
+		KpFlowView *v = &f->game.seat_views[k];
+		KpSession *ss = f->game.seats.session[k];
+		if (v->hud_on) {
+			if (ss && ss->g && kp_session_guard(ss, end_game, v->ui) != 0) {
 				kp_flow_say(f, "seats: seat %d's console end failed: %s", k, ss->error);
 			}
-			kp_hud_free(&f->seat_views[k].hud);
+			kp_hud_free(&v->hud);
 		}
-		kp_ui_free(f->seat_views[k].ui);
-		memset(&f->seat_views[k], 0, sizeof f->seat_views[k]);
+		kp_ui_free(v->ui);
+		memset(v, 0, sizeof *v);
 	}
 }
 
 /* After the shown seat's steps: the others to its frame and the shared hashes compared; a difference stops the game. */
 static void seats_frame(KpFlow *f)
 {
-	KpSession *s = f->session;
-	if (f->seats.stopped || kp_seats_frame(&f->seats) == 0) return;
+	KpSession *s = f->game.session;
+	if (f->game.seats.stopped || kp_seats_frame(&f->game.seats) == 0) return;
 	s->failed = 1;
-	snprintf(s->error, sizeof s->error, "%s", f->seats.report);
+	snprintf(s->error, sizeof s->error, "%s", f->game.seats.report);
 	stop(f, s->error);
 }
 
@@ -1006,58 +1014,59 @@ static void seats_frame(KpFlow *f)
 static int build_scene(KpFlow *f, char *err, size_t err_size)
 {
 	const KpDataMission *entry = current_entry(f);
-	int custom = entry == &f->custom_entry;
+	int custom = entry == &f->custom.entry;
 	KpSessionStart st;
-	int continued = f->has_continue, started = f->has_start_run;
+	int continued = f->campaign.has_continue, started = f->campaign.has_start_run;
 	leave_scene(f, 0);
-	f->has_next = 0;
-	f->has_continue = 0; /* a start that fails leaves no continuation for the next one */
-	f->has_start_run = 0;
+	f->campaign.has_next = 0;
+	f->campaign.has_continue = 0; /* a start that fails leaves no continuation for the next one */
+	f->campaign.has_start_run = 0;
 	if (continued) {
-		f->has_run = 1;
-		f->run = f->continue_run;
-	} else if (started && f->start_run.mission == entry->index) {
-		f->has_run = 1;
-		f->run = f->start_run;
+		f->campaign.has_run = 1;
+		f->campaign.run = f->campaign.continue_run;
+	} else if (started && f->campaign.start_run.mission == entry->index) {
+		f->campaign.has_run = 1;
+		f->campaign.run = f->campaign.start_run;
 	} else {
-		f->has_run = entry->catalog && kp_campaign_run_of_mission(&f->data->campaign, entry->index, &f->run);
+		f->campaign.has_run = entry->catalog
+			&& kp_campaign_run_of_mission(&f->data->campaign, entry->index, &f->campaign.run);
 	}
-	if (f->playing_replay) f->has_run = 0; /* a replay is no game of the player's campaign */
-	if (!(f->session = new_session(f, entry, err, err_size))) return -1;
+	if (f->replay.playing) f->campaign.has_run = 0; /* a replay is no game of the player's campaign */
+	if (!(f->game.session = new_session(f, entry, err, err_size))) return -1;
 	mission_text(f, entry);
 	mission_speech(f, entry);
 	kp_session_start_defaults(&st);
-	if (f->playing_replay) { /* Load Replay's game (StartGame 0x443f40 from the file) */
-		const KpMission *m = &f->session->host.data.mission;
-		if (!f->replay_play || kp_session_replay_start(&st, f->replay_play) != 0) {
+	if (f->replay.playing) { /* Load Replay's game (StartGame 0x443f40 from the file) */
+		const KpMission *m = &f->game.session->host.data.mission;
+		if (!f->replay.play || kp_session_replay_start(&st, f->replay.play) != 0) {
 			snprintf(err, err_size, "replay: outside version 1");
 			return -1;
 		}
-		if (!custom && (m->chk_size != f->replay_play->chk_size || memcmp(m->blob, f->replay_play->chk, m->chk_size) != 0)) {
+		if (!custom && (m->chk_size != f->replay.play->chk_size || memcmp(m->blob, f->replay.play->chk, m->chk_size) != 0)) {
 			snprintf(err, err_size, "replay: its map is not %s's", entry->name);
 			return -1;
 		}
-		if (f->net_game) { /* a hosted replay: the network's turns beside the record (kp_turns_net_replay) */
-			st.local_storm = f->netplay->game.local_storm;
-			st.net = &f->netplay->game;
+		if (f->net.game) { /* a hosted replay: the network's turns beside the record (kp_turns_net_replay) */
+			st.local_storm = f->net.play->game.local_storm;
+			st.net = &f->net.play->game;
 		}
-		st.watch = f->watch_game = f->watch_start; /* a viewer's: the record grows (kp_watch.h) */
-		f->watch_start = 0;
+		st.watch = f->watch.game = f->watch.start; /* a viewer's: the record grows (kp_watch.h) */
+		f->watch.start = 0;
 	} else {
 		st.seed = KP_APP_SEED;
 		st.mission_index = entry->index;
-		st.expansion = f->has_run ? f->run.expansion : 0;
+		st.expansion = f->campaign.has_run ? f->campaign.run.expansion : 0;
 		/* the player's speed starts each game (0x4bb360 passes 0x6d3130) */
 		if (!keeps_originals(f)) st.speed = (int)f->profile->settings.game_speed + 1;
 		st.record = 1; /* every game's commands for its LastReplay */
 		if (custom) { /* a custom map's game: row 0, the lobby's setup, the glue's expansion byte (0x457510) */
 			st.mission_index = 0;
-			st.expansion = f->ui && f->ui->menus.expansion;
-			st.has_setup = f->has_custom_setup;
-			if (st.has_setup) st.setup = f->custom_setup;
+			st.expansion = f->view.ui && f->view.ui->menus.expansion;
+			st.has_setup = f->custom.has_setup;
+			if (st.has_setup) st.setup = f->custom.setup;
 		}
-		if (custom && f->net_game) { /* the chat room's game: the host's seed (0x48) and speed, its turns the network's */
-			KpNetGame *ng = &f->netplay->game;
+		if (custom && f->net.game) { /* the chat room's game: the host's seed (0x48) and speed, its turns the network's */
+			KpNetGame *ng = &f->net.play->game;
 			st.seed = ng->seed;
 			st.speed = ng->header.speed + 1;
 			st.local_storm = ng->local_storm;
@@ -1065,45 +1074,47 @@ static int build_scene(KpFlow *f, char *err, size_t err_size)
 		}
 		if (continued) {
 			st.has_carry = 1;
-			st.carry = f->continue_carry;
-			st.cheats = f->continue_cheats;
+			st.carry = f->campaign.continue_carry;
+			st.cheats = f->campaign.continue_cheats;
 		}
 		if (custom && f->flags->seats && seats_prepare(f, &st, err, err_size) != 0) return -1;
 	}
-	if (kp_session_start(f->session, &st) != 0) {
-		snprintf(err, err_size, "play %s: %s", entry->name, f->session->error);
+	if (kp_session_start(f->game.session, &st) != 0) {
+		snprintf(err, err_size, "play %s: %s", entry->name, f->game.session->error);
 		return -1;
 	}
-	if (f->seats.count && seats_start(f, entry, &st, err, err_size) != 0) return -1;
-	if (f->playing_replay) {
+	if (f->game.seats.count && seats_start(f, entry, &st, err, err_size) != 0) return -1;
+	if (f->replay.playing) {
 		int p;
 		for (p = 0; p < KP_UI_SLOT_NAMES; p++) { /* the player records' names (0x6726c8), the vision dialog's rows */
 			KpRepPlayer r;
-			kp_rep_player(f->replay_play, p, &r);
+			kp_rep_player(f->replay.play, p, &r);
 			/* the header's windows-1252 as the interface's UTF-8 (legacy_name made it from UTF-8) */
-			(void)kp_text_from_legacy(r.name, (char *)f->ui->slot_names[p], sizeof f->ui->slot_names[p]);
+			(void)kp_text_from_legacy(r.name, (char *)f->view.ui->slot_names[p], sizeof f->view.ui->slot_names[p]);
 		}
-		kp_rep_free(f->replay_play); /* the session has the record */
+		kp_rep_free(f->replay.play); /* the session has the record */
 	} else {
 		replay_start(f, &st);
 		/* a resumed game is served once its save loaded (its header and record are the save's) */
-		if (custom && f->net_game && f->netplay->game.host && !f->seats.count && !f->net_resume) watch_serve(f);
+		if (custom && f->net.game && f->net.play->game.host && !f->game.seats.count && !f->net.resume) watch_serve(f);
 	}
 	layout(f); /* the scale the world's art is chosen by (a game started before the first frame has none yet) */
 	if (f->host.world_build(f->host.ctx, err, err_size) != 0) return -1;
-	f->world = 1;
-	f->loads = f->session->loads;
-	f->cam_x = f->cam_y = 0;
-	if (f->load_on_start[0] || f->net_resume) { /* a saved game: the console at once, the save loaded next */
-		if (f->load_on_start[0]) snprintf(f->pending_load, sizeof f->pending_load, "%s", f->load_on_start);
-		f->load_on_start[0] = 0;
+	f->game.world = 1;
+	f->game.loads = f->game.session->loads;
+	f->view.cam_x = f->view.cam_y = 0;
+	if (f->pending.load_on_start[0] || f->net.resume) { /* a saved game: the console at once, the save loaded next */
+		if (f->pending.load_on_start[0]) {
+			snprintf(f->pending.load, sizeof f->pending.load, "%s", f->pending.load_on_start);
+		}
+		f->pending.load_on_start[0] = 0;
 		if (start_hud(f, 1, err, err_size) != 0) return -1;
-	} else if (f->playing_replay) { /* a replay starts at once (RunCreateGameScreen 0x455550: 0x6662b8 = 1) */
+	} else if (f->replay.playing) { /* a replay starts at once (RunCreateGameScreen 0x455550: 0x6662b8 = 1) */
 		if (start_hud(f, 0, err, err_size) != 0) return -1;
-	} else if (f->glue_on && f->glue_room != 0) { /* the game waits for its ready room's Start (the console comes then) */
-		kp_session_pause(f->session);
-		if (kp_glue_room(&f->glue, f->session->g, f->glue_room) != 0) {
-			snprintf(err, err_size, "the ready room: %s", f->ui->error);
+	} else if (f->glue_on && f->game.glue_room != 0) { /* the game waits for its ready room's Start (the console comes then) */
+		kp_session_pause(f->game.session);
+		if (kp_glue_room(&f->glue, f->game.session->g, f->game.glue_room) != 0) {
+			snprintf(err, err_size, "the ready room: %s", f->view.ui->error);
 			return -1;
 		}
 	} else if (start_hud(f, 0, err, err_size) != 0) {
@@ -1117,8 +1128,8 @@ static int build_scene(KpFlow *f, char *err, size_t err_size)
  * game that did not start left: no session, no world, no console, no save waiting for it. */
 static int start_current(KpFlow *f, int ready, char *err, size_t err_size)
 {
-	f->waiting = 0;
-	f->playing = 1;
+	f->game.waiting = 0;
+	f->game.playing = 1;
 	if (ready > 0 && build_scene(f, err, err_size) == 0) return 0;
 	leave_scene(f, LEAVE_PLAYING | LEAVE_REPLAY | LEAVE_START);
 	return -1;
@@ -1126,23 +1137,23 @@ static int start_current(KpFlow *f, int ready, char *err, size_t err_size)
 
 int kp_flow_start_custom(KpFlow *f, char *err, size_t err_size)
 {
-	if (!f->custom_map) {
+	if (!f->custom.map) {
 		snprintf(err, err_size, "no custom map");
 		return -1;
 	}
-	f->current = KP_FLOW_CUSTOM;
-	f->waiting = 0;
+	f->game.current = KP_FLOW_CUSTOM;
+	f->game.waiting = 0;
 	return start_current(f, 1, err, err_size); /* the map's scenario is in memory: nothing to wait for */
 }
 
 int kp_flow_start_mission(KpFlow *f, int index, char *err, size_t err_size)
 {
 	int ready = 1;
-	f->current = index;
-	f->waiting = 0;
+	f->game.current = index;
+	f->game.waiting = 0;
 	if (f->host.mission_files && (ready = f->host.mission_files(f->host.ctx, &f->data->missions[index], err, err_size)) == 0) {
 		kp_flow_say(f, "play %s: waiting for its files", f->data->missions[index].name);
-		f->waiting = 1;
+		f->game.waiting = 1;
 		return 0;
 	}
 	return start_current(f, ready, err, err_size);
@@ -1153,9 +1164,9 @@ int kp_flow_start_mission(KpFlow *f, int index, char *err, size_t err_size)
 static void mission_wait(KpFlow *f)
 {
 	char err[512];
-	int ready = f->host.mission_files(f->host.ctx, &f->data->missions[f->current], err, sizeof err);
+	int ready = f->host.mission_files(f->host.ctx, &f->data->missions[f->game.current], err, sizeof err);
 	if (ready == 0 || start_current(f, ready, err, sizeof err) == 0) return;
-	kp_flow_say(f, "play %s: %s", f->data->missions[f->current].name, err);
+	kp_flow_say(f, "play %s: %s", f->data->missions[f->game.current].name, err);
 	if (f->glue_on) kp_glue_menus(&f->glue, KP_GLUE_MAIN);
 	else f->host.quit(f->host.ctx);
 }
@@ -1176,20 +1187,22 @@ static int save_game_to(KpFlow *f, const char *path, int campaign, const char *f
 	int camera, k;
 	memset(&camp, 0, sizeof camp);
 	memset(&pres, 0, sizeof pres);
-	if (campaign && f->has_run) {
+	if (campaign && f->campaign.has_run) {
 		camp.present = 1;
-		camp.run = f->run;
+		camp.run = f->campaign.run;
 		kp_profile_words(kp_profile_progress(f->profile), camp.progress);
 	}
 	/* the view (LoadGameFromSave 0x499890 reads the raw screen position back), and the interface's pending ends of the
 	 * trigger waits as a save's milliseconds left */
-	kp_save_pres_set(&pres, "camera_x", f->cam_x);
-	kp_save_pres_set(&pres, "camera_y", f->cam_y);
-	if (f->hud_on) {
-		if (kp_ui_pending_releases(f->ui, &portrait_ms, &camera)) kp_save_pres_set(&pres, "portrait_ms", portrait_ms);
+	kp_save_pres_set(&pres, "camera_x", f->view.cam_x);
+	kp_save_pres_set(&pres, "camera_y", f->view.cam_y);
+	if (f->view.hud_on) {
+		if (kp_ui_pending_releases(f->view.ui, &portrait_ms, &camera)) {
+			kp_save_pres_set(&pres, "portrait_ms", portrait_ms);
+		}
 		if (camera) kp_save_pres_set(&pres, "camera_ms", 0);
 	}
-	if (kp_save_encode_with(f->session, f->identity, camp.present ? &camp : NULL, &pres, fourcc, extra, extra_size,
+	if (kp_save_encode_with(f->game.session, f->identity, camp.present ? &camp : NULL, &pres, fourcc, extra, extra_size,
 			&bytes, &size, &err) != 0) {
 		snprintf(why, why_size, "%s", err.msg);
 		return -1;
@@ -1209,7 +1222,7 @@ static int save_game(KpFlow *f, const char *file, char *why, size_t why_size)
 }
 
 /* Whether the game in play is a network game still in Storm's game: its saves are the network's (kp_netsave.h). */
-static int net_saves(const KpFlow *f) { return f->net_game && !f->net_left && f->netplay && f->netplay->game_on; }
+static int net_saves(const KpFlow *f) { return f->net.game && !f->net.left && f->net.play && f->net.play->game_on; }
 
 /* SaveGame 0x498d20 in a network game: every seat writes its own file (kp_flow_net_save_path), the game's save with NETG
  * (kp_netsave.h: the save command's DWORD as the save's ID, kp_netgame_save_record). 0, or -1 with why. */
@@ -1230,8 +1243,8 @@ static int save_net_game(KpFlow *f, const char *name, uint32_t id, char *why, si
 		snprintf(why, why_size, "cannot make %s: %s", dir, strerror(errno));
 		return -1;
 	}
-	kp_netgame_save_record(&f->netplay->game, f->session->g, id, &rec);
-	kp_netsave_netg_write(&rec, f->ui->menus.expansion, name, netg);
+	kp_netgame_save_record(&f->net.play->game, f->game.session->g, id, &rec);
+	kp_netsave_netg_write(&rec, f->view.ui->menus.expansion, name, netg);
 	kp_flow_net_save_path(f, utf8, path, sizeof path);
 	return save_game_to(f, path, 0, KP_NETSAVE_NETG, netg, sizeof netg, why, why_size);
 }
@@ -1257,7 +1270,7 @@ void kp_flow_game_saves(KpFlow *f, KpUi *ui)
 	NetSaveName found[KP_UI_SAVES];
 	char **files;
 	int count = 0, n = 0, k;
-	if (!f->net_game) {
+	if (!f->net.game) {
 		kp_glue_saves(ui, f->profile);
 		return;
 	}
@@ -1289,7 +1302,7 @@ static int load_game_bytes(KpFlow *f, uint8_t *bytes, size_t size, int campaign,
 	KpSaveCampaign camp;
 	KpSavePresentation pres;
 	KpError err;
-	int k = kp_save_load(f->session, bytes, size, f->identity, &camp, &pres, &err);
+	int k = kp_save_load(f->game.session, bytes, size, f->identity, &camp, &pres, &err);
 	free(bytes);
 	if (k != 0) {
 		snprintf(why, why_size, "%s", err.msg);
@@ -1299,24 +1312,24 @@ static int load_game_bytes(KpFlow *f, uint8_t *bytes, size_t size, int campaign,
 	if (campaign && camp.present) {
 		KpCampaignProfile p;
 		kp_profile_from_words(&p, camp.progress);
-		f->has_run = 1;
-		f->run = camp.run;
+		f->campaign.has_run = 1;
+		f->campaign.run = camp.run;
 		kp_profile_merge(kp_profile_progress(f->profile), &p);
 		f->host.save_profile(f->host.ctx);
 	}
-	f->has_next = 0;
-	if (f->hud_on) {
+	f->campaign.has_next = 0;
+	if (f->view.hud_on) {
 		int64_t x = kp_save_pres_get(&pres, "camera_x", -1), y = kp_save_pres_get(&pres, "camera_y", -1);
 		int64_t portrait_ms = kp_save_pres_get(&pres, "portrait_ms", -1);
-		kp_ui_game_loaded(f->ui);
+		kp_ui_game_loaded(f->view.ui);
 		/* the waits the saved game's interface would have ended (the game keeps them waiting) */
-		kp_ui_restore_releases(f->ui, portrait_ms >= 0, portrait_ms >= 0 ? (uint32_t)portrait_ms : 0,
+		kp_ui_restore_releases(f->view.ui, portrait_ms >= 0, portrait_ms >= 0 ? (uint32_t)portrait_ms : 0,
 			kp_save_pres_get(&pres, "camera_ms", -1) >= 0);
 		/* the saved view from this frame on (a save without one keeps the view shown) */
 		if (x >= 0 && y >= 0) {
-			kp_hud_place_camera(&f->hud, &x, &y);
-			f->cam_x = x;
-			f->cam_y = y;
+			kp_hud_place_camera(&f->view.hud, &x, &y);
+			f->view.cam_x = x;
+			f->view.cam_y = y;
 		}
 	}
 	return 0;
@@ -1335,19 +1348,19 @@ static int load_game(KpFlow *f, const char *file, char *why, size_t why_size)
 	return load_game_bytes(f, bytes, size, 1, why, why_size);
 }
 
-/* LoadGameFromSave 0x499890 of a resumed network game (the file the lobby found, f->net_load): the save's state over
+/* LoadGameFromSave 0x499890 of a resumed network game (the file the lobby found, f->net.load): the save's state over
  * the game its start made, then the lobby's players back in their records (RestoreMultiplayerSaveSlots 0x4790b0: the
  * load brought back the saved ones). 0, or -1 with why. */
 static int load_net_game(KpFlow *f, char *why, size_t why_size)
 {
 	uint8_t *bytes;
 	size_t size;
-	if (!f->netplay || !f->netplay->game_on || !(bytes = kp_flow_read_save_file(f->net_load, &size))) {
+	if (!f->net.play || !f->net.play->game_on || !(bytes = kp_flow_read_save_file(f->net.load, &size))) {
 		snprintf(why, why_size, "no save");
 		return -1;
 	}
 	if (load_game_bytes(f, bytes, size, 0, why, why_size) != 0) return -1;
-	kp_netgame_restore_slots(&f->netplay->game, &f->session->g->setup);
+	kp_netgame_restore_slots(&f->net.play->game, &f->game.session->g->setup);
 	return 0;
 }
 
@@ -1380,16 +1393,16 @@ static int start_saved_game(KpFlow *f, const char *name, int other_only, char *w
 	}
 	if (rc == 1) { /* a custom map's game: its map from the save, started as it started, the save loaded then */
 		if (kp_flow_custom_from_save(f, mission, &map, why, why_size) != 0) return -1;
-		f->has_custom_setup = 1;
-		f->custom_setup = map.setup;
-		snprintf(f->load_on_start, sizeof f->load_on_start, "%s", name);
-		f->glue_room = 0;
+		f->custom.has_setup = 1;
+		f->custom.setup = map.setup;
+		snprintf(f->pending.load_on_start, sizeof f->pending.load_on_start, "%s", name);
+		f->game.glue_room = 0;
 		return kp_flow_start_custom(f, why, why_size);
 	}
 	for (k = 0; k < f->data->mission_count; k++) {
 		if (strcmp(f->data->missions[k].key, mission) == 0) {
-			snprintf(f->load_on_start, sizeof f->load_on_start, "%s", name);
-			f->glue_room = 0;
+			snprintf(f->pending.load_on_start, sizeof f->pending.load_on_start, "%s", name);
+			f->game.glue_room = 0;
 			return kp_flow_start_mission(f, k, why, why_size);
 		}
 	}
@@ -1419,20 +1432,20 @@ static int custom_lobby(KpFlow *f, const char *path, const char *name, const uin
 	char player[KP_PLAYER_NAME];
 	int rc;
 	if (kp_flow_custom_from_file(f, path, name, load, why, why_size) != 0) return -1;
-	if (kp_data_map_mission(f->custom_map, load, &mission, &e) != 0) {
+	if (kp_data_map_mission(f->custom.map, load, &mission, &e) != 0) {
 		snprintf(why, why_size, "%s", e.msg);
 		kp_flow_custom_close(f);
 		return -1;
 	}
 	legacy_name(f->profile ? f->profile->name : NULL, player, sizeof player);
-	rc = kp_setup_lobby(&f->custom_setup, &mission, record, player, local_race, races, f->rng_state);
+	rc = kp_setup_lobby(&f->custom.setup, &mission, record, player, local_race, races, f->game.rng_state);
 	kp_mission_free(&mission);
 	if (rc != 0) {
 		snprintf(why, why_size, "map %s: no open slot", name);
 		kp_flow_custom_close(f);
 		return -1;
 	}
-	f->has_custom_setup = 1;
+	f->custom.has_setup = 1;
 	return 0;
 }
 
@@ -1442,7 +1455,7 @@ static int custom_lobby(KpFlow *f, const char *path, const char *name, const uin
  * (*back). 0, or -1 with why. */
 static int start_custom_game(KpFlow *f, int index, int *back, char *why, size_t why_size)
 {
-	const KpUiMenus *m = &f->ui->menus;
+	const KpUiMenus *m = &f->view.ui->menus;
 	const KpUiCreate *c = &m->create;
 	char path[ENTRY_PATH];
 	int room;
@@ -1456,14 +1469,14 @@ static int start_custom_game(KpFlow *f, int index, int *back, char *why, size_t 
 			why_size) != 0) {
 		return -1;
 	}
-	room = c->at_once ? 0 : custom_room(&f->custom_setup);
+	room = c->at_once ? 0 : custom_room(&f->custom.setup);
 	if (!c->at_once && room == 0) { /* RunCreateGameScreen's other race: the screen again */
 		kp_flow_custom_close(f);
 		*back = 1;
 		return 0;
 	}
 	kp_flow_say(f, "custom %s: %s", m->entries[index].file, room ? "the ready room" : "at once");
-	f->glue_room = room;
+	f->game.glue_room = room;
 	return kp_flow_start_custom(f, why, why_size);
 }
 
@@ -1472,10 +1485,10 @@ static int start_custom_game(KpFlow *f, int index, int *back, char *why, size_t 
 /* EndGame 0x443db0's network side, once: Storm's game left (LeaveStormGame 0x477e50 with 0x40000001) */
 static void net_game_end(KpFlow *f)
 {
-	if (!f->net_game || f->net_left) return;
-	f->net_left = 1;
-	f->net_running = 0;
-	if (f->netplay && f->netplay->game_on) kp_netgame_game_end(&f->netplay->game);
+	if (!f->net.game || f->net.left) return;
+	f->net.left = 1;
+	f->net.running = 0;
+	if (f->net.play && f->net.play->game_on) kp_netgame_game_end(&f->net.play->game);
 }
 
 /* A network game whose session failed (a core refusal, a turn that does not split, its resumed save's load): Storm's
@@ -1483,15 +1496,17 @@ static void net_game_end(KpFlow *f)
  * told with network.tbl's network error. Koprulu's: the original has no refusal. */
 static void net_failed(KpFlow *f, const KpSession *s)
 {
-	if (!f->net_game || f->net_left) return;
+	if (!f->net.game || f->net.left) return;
 	kp_flow_say(f, "network: the game stopped, Storm's game left: %s", s->error);
 	net_game_end(f);
-	if (f->ui && f->hud_on) kp_ui_error_line(f->ui, kp_ui_tbl(f->ui, KP_UI_NETWORK, KP_NETTBL_NETWORK_ERROR));
+	if (f->view.ui && f->view.hud_on) {
+		kp_ui_error_line(f->view.ui, kp_ui_tbl(f->view.ui, KP_UI_NETWORK, KP_NETTBL_NETWORK_ERROR));
+	}
 }
 
 /* A resumed network game's map and setup (StartGame 0x443f40 with a save open): the scenario and the started records of
  * the file the lobby found (its MAPC, kp_flow_custom_from_save), the lobby's players in their saved records
- * (kp_netgame_restore_slots), its state loaded before the first turn (net_resume). 0, or -1 with why. */
+ * (kp_netgame_restore_slots), its state loaded before the first turn (net.resume). 0, or -1 with why. */
 static int resumed_game(KpFlow *f, const KpNetGame *ng, char *why, size_t why_size)
 {
 	char mission[256];
@@ -1500,7 +1515,7 @@ static int resumed_game(KpFlow *f, const KpNetGame *ng, char *why, size_t why_si
 	KpError err;
 	KpSaveMap map;
 	int rc;
-	if (!f->net_load[0] || !(bytes = kp_flow_read_save_file(f->net_load, &size))) {
+	if (!f->net.load[0] || !(bytes = kp_flow_read_save_file(f->net.load, &size))) {
 		snprintf(why, why_size, "the saved game's file does not read");
 		return -1;
 	}
@@ -1514,8 +1529,8 @@ static int resumed_game(KpFlow *f, const KpNetGame *ng, char *why, size_t why_si
 	}
 	if (kp_flow_custom_from_save(f, mission, &map, why, why_size) != 0) return -1;
 	kp_netgame_restore_slots(ng, &map.setup);
-	f->custom_setup = map.setup;
-	f->net_resume = 1;
+	f->custom.setup = map.setup;
+	f->net.resume = 1;
 	return 0;
 }
 
@@ -1527,16 +1542,16 @@ static int start_network_game(KpFlow *f, int state, char *why, size_t why_size)
 {
 	KpNetGame *ng;
 	const char *path;
-	if (!f->netplay || !f->netplay->game_on) {
+	if (!f->net.play || !f->net.play->game_on) {
 		snprintf(why, why_size, "no network");
 		return -1;
 	}
-	ng = &f->netplay->game;
+	ng = &f->net.play->game;
 	path = kp_netgame_map_path(ng);
-	f->net_game = 1;
-	f->net_left = 0;
-	f->net_running = 0;
-	f->net_resume = 0;
+	f->net.game = 1;
+	f->net.left = 0;
+	f->net.running = 0;
+	f->net.resume = 0;
 	if (ng->config.replay) {
 		/* a hosted replay (StartGame 0x443f40 with 0x67cc90: the host's file or the one it received), at once, its
 		 * record fed beside the network's turns */
@@ -1553,7 +1568,7 @@ static int start_network_game(KpFlow *f, int state, char *why, size_t why_size)
 	}
 	if (kp_netgame_resumes(ng)) {
 		if (resumed_game(f, ng, why, why_size) != 0) return -1;
-		path = f->net_load;
+		path = f->net.load;
 	} else {
 		if (!path[0]) {
 			snprintf(why, why_size, "no map");
@@ -1561,15 +1576,15 @@ static int start_network_game(KpFlow *f, int state, char *why, size_t why_size)
 		}
 		if (kp_flow_custom_from_file(f, path, kp_flow_last_part(path), kp_flow_custom_load_of(ng->header.template_record), why, why_size) != 0)
 			return -1;
-		kp_netgame_game_setup(ng, &f->custom_setup);
+		kp_netgame_game_setup(ng, &f->custom.setup);
 	}
-	f->has_custom_setup = 1;
+	f->custom.has_setup = 1;
 	if (kp_netgame_game_caps(ng) != 0) {
 		snprintf(why, why_size, "the provider's caps");
 		return -1;
 	}
-	f->glue_room = state == GLUE_CHAT_STATE ? 0 : state;
-	kp_flow_say(f, "network %s: %s (Storm ID %d, seed %08x)", kp_flow_last_part(path), f->glue_room ? "the ready room" : "at once",
+	f->game.glue_room = state == GLUE_CHAT_STATE ? 0 : state;
+	kp_flow_say(f, "network %s: %s (Storm ID %d, seed %08x)", kp_flow_last_part(path), f->game.glue_room ? "the ready room" : "at once",
 		ng->local_storm, (unsigned)ng->seed);
 	return kp_flow_start_custom(f, why, why_size);
 }
@@ -1581,13 +1596,13 @@ static int start_network_game(KpFlow *f, int state, char *why, size_t why_size)
 static int rebuild_network_game(KpFlow *f, int *rc, char *why, size_t why_size)
 {
 	KpNetGame *ng;
-	if (!f->net_game || f->net_left || !f->netplay || !f->netplay->game_on || f->net_resume) return 0;
-	ng = &f->netplay->game;
-	if (!kp_netgame_setup_changed(ng, &f->custom_setup)) return 0;
+	if (!f->net.game || f->net.left || !f->net.play || !f->net.play->game_on || f->net.resume) return 0;
+	ng = &f->net.play->game;
+	if (!kp_netgame_setup_changed(ng, &f->custom.setup)) return 0;
 	kp_flow_say(f, "network: the lobby's records changed in the ready room, the game built again");
 	free_scene(f);
-	kp_netgame_game_setup(ng, &f->custom_setup);
-	f->glue_room = 0;
+	kp_netgame_game_setup(ng, &f->custom.setup);
+	f->game.glue_room = 0;
 	*rc = kp_flow_start_custom(f, why, why_size);
 	return 1;
 }
@@ -1598,17 +1613,17 @@ static int rebuild_network_game(KpFlow *f, int *rc, char *why, size_t why_size)
 static int net_frame(KpFlow *f, KpSession *s)
 {
 	int ran = 1;
-	if (!f->net_running) {
+	if (!f->net.running) {
 		int r = kp_session_net_begin(s);
 		if (r < 0) return 0; /* failed (the session's error) */
 		if (r == 1) {
-			f->net_running = 1;
+			f->net.running = 1;
 			kp_clock_reset(&s->clock);
 		}
 		ran = r;
 	}
 	kp_session_net_messages(s);
-	if (f->ui) kp_ui_net_wait(f->ui);
+	if (f->view.ui) kp_ui_net_wait(f->view.ui);
 	return ran && !s->failed;
 }
 
@@ -1634,7 +1649,7 @@ int kp_flow_play_map(KpFlow *f, const char *path, const char *template_name, cha
 		return -1;
 	}
 	kp_flow_say(f, "custom %s: %s at once", file, t->name);
-	f->glue_room = 0;
+	f->game.glue_room = 0;
 	return kp_flow_start_custom(f, err, err_size);
 }
 
@@ -1645,11 +1660,9 @@ int kp_flow_load_saved(KpFlow *f, const char *name, char *why, size_t why_size)
 
 int kp_flow_show_seat(KpFlow *f, int seat, char *why, size_t why_size)
 {
-	KpSeats *s = &f->seats;
-	KpSession *old = f->session;
-	KpHud hud;
-	KpUi *ui;
-	int64_t x, y;
+	KpSeats *s = &f->game.seats;
+	KpSession *old = f->game.session;
+	KpFlowView shown;
 	if (!s->count) {
 		snprintf(why, why_size, "no seats (--seats)");
 		return -1;
@@ -1658,48 +1671,40 @@ int kp_flow_show_seat(KpFlow *f, int seat, char *why, size_t why_size)
 		snprintf(why, why_size, "no seat %d of %d", seat, s->count);
 		return -1;
 	}
-	if (!f->world || !f->hud_on || !old || !old->g) {
+	if (!f->game.world || !f->view.hud_on || !old || !old->g) {
 		snprintf(why, why_size, "no game in play");
 		return -1;
 	}
 	if (seat == s->shown) return 0;
-	if (!f->seat_views[seat].hud_on) {
+	if (!f->game.seat_views[seat].hud_on) {
 		snprintf(why, why_size, "seat %d has no console", seat);
 		return -1;
 	}
-	kp_hud_take_commands(f->ui, old); /* the seat's commands its interface still holds */
-	sounds(f);                        /* and its last sounds */
+	kp_hud_take_commands(f->view.ui, old); /* the seat's commands its interface still holds */
+	sounds(f);                             /* and its last sounds */
 	f->host.world_free(f->host.ctx);
-	f->world = 0;
-	/* each seat keeps its interface, console and view: the one hidden goes on with them (seat_frame) */
-	ui = f->seat_views[seat].ui;
-	hud = f->seat_views[seat].hud;
-	x = f->seat_views[seat].cam_x;
-	y = f->seat_views[seat].cam_y;
-	f->seat_views[s->shown].ui = f->ui;
-	f->seat_views[s->shown].hud = f->hud;
-	f->seat_views[s->shown].hud_on = 1;
-	f->seat_views[s->shown].cam_x = f->cam_x;
-	f->seat_views[s->shown].cam_y = f->cam_y;
-	memset(&f->seat_views[seat], 0, sizeof f->seat_views[seat]);
-	f->ui = ui;
-	f->hud = hud;
-	f->cam_x = x;
-	f->cam_y = y;
+	f->game.world = 0;
+	/* each seat keeps its interface, console and view: the one hidden goes on with them (seat_frame); both have their
+	 * consoles (hud_on, checked above) */
+	shown = f->game.seat_views[seat];
+	f->game.seat_views[s->shown] = f->view;
+	memset(&f->game.seat_views[seat], 0, sizeof f->game.seat_views[seat]);
+	f->view = shown;
 	s->shown = seat;
-	f->session = s->session[seat];
-	f->loads = f->session->loads;
+	f->game.session = s->session[seat];
+	f->game.loads = f->game.session->loads;
 	/* its clock from now, paused as the seat's before was (a hidden seat's stepped without it) */
-	kp_session_resume(f->session);
-	if (old->clock.paused) kp_session_pause(f->session);
-	f->host.interface(f->host.ctx, ui);
-	kp_flow_video_to_ui(f, ui); /* the options as they are now (a hidden console's dialogs changed none) */
-	options_to_ui(f, ui);
-	kp_glue_saves(ui, f->profile); /* and the profile's saves, which another seat's saves changed (save_requests) */
-	kp_hud_shown(&f->hud);
+	kp_session_resume(f->game.session);
+	if (old->clock.paused) kp_session_pause(f->game.session);
+	f->host.interface(f->host.ctx, f->view.ui);
+	kp_flow_video_to_ui(f, f->view.ui); /* the options as they are now (a hidden console's dialogs changed none) */
+	options_to_ui(f, f->view.ui);
+	/* and the profile's saves, which another seat's saves changed (save_requests) */
+	kp_glue_saves(f->view.ui, f->profile);
+	kp_hud_shown(&f->view.hud);
 	layout(f);
 	if (f->host.world_build(f->host.ctx, why, why_size) != 0) return -1;
-	f->world = 1;
+	f->game.world = 1;
 	kp_flow_say(f, "seats: seat %d shown", seat);
 	return 0;
 }
@@ -1707,30 +1712,30 @@ int kp_flow_show_seat(KpFlow *f, int seat, char *why, size_t why_size)
 /* The glue state of the run's campaign menu: the expansion's or the original's. */
 static int run_campaign(const KpFlow *f)
 {
-	if (!f->has_run) return f->ui && f->ui->menus.expansion ? KP_GLUE_EXPANSION_CAMPAIGN : KP_GLUE_CAMPAIGN; /* a custom game's */
-	return f->run.expansion != 0 ? KP_GLUE_EXPANSION_CAMPAIGN : KP_GLUE_CAMPAIGN;
+	if (!f->campaign.has_run) return f->view.ui && f->view.ui->menus.expansion ? KP_GLUE_EXPANSION_CAMPAIGN : KP_GLUE_CAMPAIGN; /* a custom game's */
+	return f->campaign.run.expansion != 0 ? KP_GLUE_EXPANSION_CAMPAIGN : KP_GLUE_CAMPAIGN;
 }
 
 /* The menu a game the glue started goes back to: a network game's the provider's game list (the score screen's and the
  * ready room's leave in multiplayer), else its campaign's. */
 static int after_game_menu(const KpFlow *f)
 {
-	return f->net_game ? kp_ui_menus_provider_state(f->ui) : run_campaign(f);
+	return f->net.game ? kp_ui_menus_provider_state(f->view.ui) : run_campaign(f);
 }
 
 static void save_requests(KpFlow *f)
 {
 	char why[256];
-	if (f->pending_save[0]) {
+	if (f->pending.save[0]) {
 		char file[KP_SAVE_FILE_NAME], name[KP_PROFILE_SAVE_NAME], shown[KP_PROFILE_SAVE_NAME * KP_TEXT_UTF8_MAX];
 		int rc;
-		snprintf(name, sizeof name, "%s", f->pending_save);
+		snprintf(name, sizeof name, "%s", f->pending.save);
 		snprintf(shown, sizeof shown, "%s", name);
-		f->pending_save[0] = 0;
+		f->pending.save[0] = 0;
 		if (net_saves(f)) { /* the save command's windows-1252 name (kp_ui_saveload.c, or a 1.17 seat's) */
 			(void)kp_text_from_legacy(name, shown, sizeof shown);
-			rc = save_net_game(f, name, f->pending_save_id, why, sizeof why);
-		} else if (f->net_game) { /* the network game ended before its save was written: never the profile's */
+			rc = save_net_game(f, name, f->pending.save_id, why, sizeof why);
+		} else if (f->net.game) { /* the network game ended before its save was written: never the profile's */
 			snprintf(why, sizeof why, "the network game has ended");
 			rc = -1;
 		} else {
@@ -1741,39 +1746,40 @@ static void save_requests(KpFlow *f)
 			}
 		}
 		if (rc == 0) {
-			kp_flow_game_saves(f, f->ui);
+			kp_flow_game_saves(f, f->view.ui);
 			kp_flow_say(f, "saved %s", shown);
 		} else {
 			kp_flow_say(f, "save failed: %s", why);
 		}
 	}
 	/* a resumed network game's save, before its first turn (kp_netgame_game_begin reads the restored records) */
-	if (f->net_resume && f->playing && f->session && f->session->g) {
-		f->net_resume = 0;
+	if (f->net.resume && f->game.playing && f->game.session && f->game.session->g) {
+		f->net.resume = 0;
 		if (load_net_game(f, why, sizeof why) != 0) {
-			kp_flow_say(f, "network: the saved game %s does not load: %s", f->net_load, why);
-			f->session->failed = 1;
-			snprintf(f->session->error, sizeof f->session->error, "the saved game does not load: %s", why);
-			stop(f, f->session->error);
+			kp_flow_say(f, "network: the saved game %s does not load: %s", f->net.load, why);
+			f->game.session->failed = 1;
+			snprintf(f->game.session->error, sizeof f->game.session->error, "the saved game does not load: %s", why);
+			stop(f, f->game.session->error);
 		} else {
-			kp_flow_say(f, "network: resumed %s", f->net_load);
-			if (f->net_game && f->netplay && f->netplay->game.host && !f->seats.count) watch_serve(f);
+			kp_flow_say(f, "network: resumed %s", f->net.load);
+			if (f->net.game && f->net.play && f->net.play->game.host && !f->game.seats.count) watch_serve(f);
 		}
 	}
 	/* a save of another mission starts its game, which asks for the save again: loaded at once too */
-	while (f->pending_load[0] && f->playing && f->session && f->session->g) {
+	while (f->pending.load[0] && f->game.playing && f->game.session && f->game.session->g) {
 		char file[KP_SAVE_FILE_NAME], name[KP_PROFILE_SAVE_NAME];
 		int menu = run_campaign(f); /* the campaign played, before another mission's start replaces its run */
-		snprintf(name, sizeof name, "%s", f->pending_load);
-		f->pending_load[0] = 0;
+		snprintf(name, sizeof name, "%s", f->pending.load);
+		f->pending.load[0] = 0;
 		kp_flow_save_file(f, name, file, sizeof file);
 		if (load_game(f, file, why, sizeof why) != 0) {
 			char why2[256];
 			/* another mission's save: its game */
 			if (start_saved_game(f, name, 1, why2, sizeof why2) == 0) continue;
 			kp_flow_say(f, "load failed: %s", why);
-			if (f->playing && f->hud_on) kp_ui_load_failed(f->ui); /* the player is told (check_save let it through) */
-			if (!f->playing) { /* the game went with the other mission's failed start: its campaign's menu */
+			/* the player is told (check_save let it through) */
+			if (f->game.playing && f->view.hud_on) kp_ui_load_failed(f->view.ui);
+			if (!f->game.playing) { /* the game went with the other mission's failed start: its campaign's menu */
 				kp_flow_say(f, "load: %s", why2);
 				if (f->glue_on) kp_glue_menus(&f->glue, menu);
 				else f->host.quit(f->host.ctx);
@@ -1798,7 +1804,7 @@ static int step_menu(const KpCampaignStep *step)
  * map's game that is no replay's playback, whose end goes to CreateNextScenarioGame 0x4bb360. */
 static int custom_mode(const KpFlow *f)
 {
-	return f->current == KP_FLOW_CUSTOM && !f->playing_replay;
+	return f->game.current == KP_FLOW_CUSTOM && !f->replay.playing;
 }
 
 static void campaign_after_game(KpFlow *f, int result)
@@ -1806,33 +1812,33 @@ static void campaign_after_game(KpFlow *f, int result)
 	KpCampaignStep step;
 	int64_t cinematics[KP_APP_STEP_CINEMATICS];
 	int count = 0, k;
-	f->step_cinematic_count = 0;
-	f->step_glue = KP_GLUE_MAIN; /* a game without a run has no step: not the step of the game before */
-	f->step_epilog = 0;
-	f->custom_next[0] = 0;
+	f->campaign.step_cinematic_count = 0;
+	f->campaign.step_glue = KP_GLUE_MAIN; /* a game without a run has no step: not the step of the game before */
+	f->campaign.step_epilog = 0;
+	f->custom.next[0] = 0;
 	if (custom_mode(f)) {
-		(void)kp_text_from_legacy((const char *)f->session->g->trig.next_scenario, f->custom_next, sizeof f->custom_next);
-		kp_flow_say(f, "custom %s: %s%s", current_name(f), f->custom_next[0] ? "the next scenario " : "the campaign menu",
-			f->custom_next);
+		(void)kp_text_from_legacy((const char *)f->game.session->g->trig.next_scenario, f->custom.next, sizeof f->custom.next);
+		kp_flow_say(f, "custom %s: %s%s", current_name(f), f->custom.next[0] ? "the next scenario " : "the campaign menu",
+			f->custom.next);
 	}
-	if (!f->has_run) return;
-	kp_campaign_after_game(&f->data->campaign, &f->run, kp_profile_progress(f->profile), result,
-		(const char *)f->session->g->trig.next_scenario, &step, cinematics, &count, KP_APP_STEP_CINEMATICS);
-	for (k = 0; k < count; k++) f->step_cinematics[k] = (int)cinematics[k];
-	f->step_cinematic_count = count;
+	if (!f->campaign.has_run) return;
+	kp_campaign_after_game(&f->data->campaign, &f->campaign.run, kp_profile_progress(f->profile), result,
+		(const char *)f->game.session->g->trig.next_scenario, &step, cinematics, &count, KP_APP_STEP_CINEMATICS);
+	for (k = 0; k < count; k++) f->campaign.step_cinematics[k] = (int)cinematics[k];
+	f->campaign.step_cinematic_count = count;
 	f->host.save_profile(f->host.ctx);
-	f->has_next = step.kind == KP_CAMPAIGN_STEP_MISSION || step.kind == KP_CAMPAIGN_STEP_RESTART;
-	f->step_glue = step_menu(&step);
-	f->step_epilog = step.kind == KP_CAMPAIGN_STEP_EPILOG;
-	f->step_expansion = f->run.expansion;
-	if (f->has_next) {
-		f->next_mission = step.kind == KP_CAMPAIGN_STEP_MISSION ? step.mission : f->run.mission;
-		f->next_glue = step.kind == KP_CAMPAIGN_STEP_MISSION ? (int)step.glue : 0;
-		f->next_run = f->run;
-		kp_carry_take(f->session->g, &f->next_carry);
-		f->next_cheats = kp_cheats(f->session->g);
+	f->campaign.has_next = step.kind == KP_CAMPAIGN_STEP_MISSION || step.kind == KP_CAMPAIGN_STEP_RESTART;
+	f->campaign.step_glue = step_menu(&step);
+	f->campaign.step_epilog = step.kind == KP_CAMPAIGN_STEP_EPILOG;
+	f->campaign.step_expansion = f->campaign.run.expansion;
+	if (f->campaign.has_next) {
+		f->campaign.next_mission = step.kind == KP_CAMPAIGN_STEP_MISSION ? step.mission : f->campaign.run.mission;
+		f->campaign.next_glue = step.kind == KP_CAMPAIGN_STEP_MISSION ? (int)step.glue : 0;
+		f->campaign.next_run = f->campaign.run;
+		kp_carry_take(f->game.session->g, &f->campaign.next_carry);
+		f->campaign.next_cheats = kp_cheats(f->game.session->g);
 	}
-	kp_flow_say(f, "campaign %s: %s", current_name(f), f->has_next ? "the next game" : "the campaign ends");
+	kp_flow_say(f, "campaign %s: %s", current_name(f), f->campaign.has_next ? "the next game" : "the campaign ends");
 }
 
 static void start_glue_game(KpFlow *f, int64_t key, int state)
@@ -1841,7 +1847,7 @@ static void start_glue_game(KpFlow *f, int64_t key, int state)
 	int k;
 	for (k = 0; k < f->data->mission_count; k++) {
 		if (f->data->missions[k].catalog && f->data->missions[k].index == key) {
-			f->glue_room = state;
+			f->game.glue_room = state;
 			if (kp_flow_start_mission(f, k, err, sizeof err) != 0) {
 				kp_flow_say(f, "glue: %s", err);
 				kp_glue_menus(&f->glue, KP_GLUE_MAIN);
@@ -1865,10 +1871,10 @@ static void leave_glue_game(KpFlow *f, int state)
 
 static void continue_with_next(KpFlow *f)
 {
-	f->has_continue = 1;
-	f->continue_run = f->next_run;
-	f->continue_carry = f->next_carry;
-	f->continue_cheats = f->next_cheats;
+	f->campaign.has_continue = 1;
+	f->campaign.continue_run = f->campaign.next_run;
+	f->campaign.continue_carry = f->campaign.next_carry;
+	f->campaign.continue_cheats = f->campaign.next_cheats;
 }
 
 /* What the score screen leads to: the next game, or the campaign's end: the epilog (mode 9) or the menu its step
@@ -1882,24 +1888,24 @@ static void continue_with_next(KpFlow *f)
 static void custom_next(KpFlow *f)
 {
 	char path[ENTRY_PATH], why[KP_ERROR_SIZE];
-	const char *slash = strrchr(f->custom_path, '/');
+	const char *slash = strrchr(f->custom.path, '/');
 	int menu = run_campaign(f), room;
 	leave_scene(f, LEAVE_GAME);
-	if (!f->custom_next[0]) {
+	if (!f->custom.next[0]) {
 		kp_glue_menus(&f->glue, menu);
 		return;
 	}
 	why[0] = 0;
 	if (slash == NULL
-		|| snprintf(path, sizeof path, "%.*s/%s", (int)(slash - f->custom_path), f->custom_path, f->custom_next)
+		|| snprintf(path, sizeof path, "%.*s/%s", (int)(slash - f->custom.path), f->custom.path, f->custom.next)
 			>= (int)sizeof path) {
 		snprintf(why, sizeof why, "no folder of the map");
-	} else if (!kp_flow_file_name_ok(f->custom_next)) {
+	} else if (!kp_flow_file_name_ok(f->custom.next)) {
 		snprintf(why, sizeof why, "no file of the map's folder");
-	} else if (custom_lobby(f, path, f->custom_next, KP_TEMPLATE_UMS, KP_RACE_NONE, NULL, why, sizeof why) == 0) {
-		if ((room = custom_room(&f->custom_setup)) != 0) {
-			kp_flow_say(f, "custom %s: the next scenario's ready room", f->custom_next);
-			f->glue_room = room;
+	} else if (custom_lobby(f, path, f->custom.next, KP_TEMPLATE_UMS, KP_RACE_NONE, NULL, why, sizeof why) == 0) {
+		if ((room = custom_room(&f->custom.setup)) != 0) {
+			kp_flow_say(f, "custom %s: the next scenario's ready room", f->custom.next);
+			f->game.glue_room = room;
 			if (kp_flow_start_custom(f, why, sizeof why) == 0) return;
 			leave_scene(f, LEAVE_PLAYING);
 		} else {
@@ -1907,28 +1913,28 @@ static void custom_next(KpFlow *f)
 			kp_flow_custom_close(f);
 		}
 	}
-	kp_flow_say(f, "custom %s: %s", f->custom_next, why);
-	kp_ui_menus_net_error(f->ui, NET_NEXT_SCENARIO);
+	kp_flow_say(f, "custom %s: %s", f->custom.next, why);
+	kp_ui_menus_net_error(f->view.ui, NET_NEXT_SCENARIO);
 	kp_glue_menus(&f->glue, menu);
 }
 
 static void score_next(KpFlow *f)
 {
-	if (f->net_game) {
+	if (f->net.game) {
 		/* RunScoreScreen 0x461940 in multiplayer: OK goes back by the provider (SetGlueStateFromProvider 0x457e50),
 		 * any other result (the glue's exit) to the main menu */
-		leave_glue_game(f, f->ui->score.result == KP_UI_SCORE_OK ? after_game_menu(f) : KP_GLUE_MAIN);
+		leave_glue_game(f, f->view.ui->score.result == KP_UI_SCORE_OK ? after_game_menu(f) : KP_GLUE_MAIN);
 	} else if (custom_mode(f)) {
 		custom_next(f);
-	} else if (f->has_next) {
-		int state = f->next_glue ? f->next_glue : f->glue_room;
+	} else if (f->campaign.has_next) {
+		int state = f->campaign.next_glue ? f->campaign.next_glue : f->game.glue_room;
 		continue_with_next(f);
-		start_glue_game(f, f->next_mission, state);
-	} else if (f->step_epilog) {
+		start_glue_game(f, f->campaign.next_mission, state);
+	} else if (f->campaign.step_epilog) {
 		leave_scene(f, LEAVE_GAME);
-		kp_glue_epilog(&f->glue, f->step_expansion);
+		kp_glue_epilog(&f->glue, f->campaign.step_expansion);
 	} else {
-		leave_glue_game(f, f->step_glue);
+		leave_glue_game(f, f->campaign.step_glue);
 	}
 }
 
@@ -1998,11 +2004,11 @@ static void history_cinematic(KpFlow *f, const KpGlueEvent *ev)
 	for (k = 0; k < count; k++) ids[n++] = (int)more[k];
 	f->host.save_profile(f->host.ctx);
 	if (step.kind == KP_CAMPAIGN_STEP_MISSION) {
-		kp_ui_menus_mission_draws(f->ui); /* CreateCampaignMissionGame's, which the glue left to the campaign */
+		kp_ui_menus_mission_draws(f->view.ui); /* CreateCampaignMissionGame's, which the glue left to the campaign */
 		/* the game goes on from the row the cinematic's advanced to (the original's cached row 0x6ca718), not the
 		 * mission's first row */
-		f->has_start_run = 1;
-		f->start_run = run;
+		f->campaign.has_start_run = 1;
+		f->campaign.start_run = run;
 		cine_then(f, ids, n, 1, THEN_MISSION, step.mission, (int)step.glue);
 		return;
 	}
@@ -2023,18 +2029,18 @@ static int exit_ends_program(const KpFlow *f, int exit)
  * menu, Restart plays the mission again from its ready room. */
 static void glue_after_game(KpFlow *f)
 {
-	int exit = f->after_exit, glue_exit = kp_ui_menus_glue_exit(f->ui, 1);
-	f->after_game = 0;
+	int exit = f->after.exit, glue_exit = kp_ui_menus_glue_exit(f->view.ui, 1);
+	f->after.game = 0;
 	if (exit == KP_UI_EXIT_PROGRAM || glue_exit) {
 		/* a fatal network report in the game: RequestGameExit 0x444e00(4), then the glue's exit (state 25) to the
 		 * main menu, which shows the deferred report */
 		leave_glue_game(f, KP_GLUE_MAIN);
-	} else if (exit == KP_UI_EXIT_RESTART && f->has_run) {
-		f->has_continue = 1;
-		f->continue_run = f->run;
-		f->continue_carry = f->after_carry;
-		f->continue_cheats = f->after_cheats;
-		start_glue_game(f, f->run.mission, f->glue_room);
+	} else if (exit == KP_UI_EXIT_RESTART && f->campaign.has_run) {
+		f->campaign.has_continue = 1;
+		f->campaign.continue_run = f->campaign.run;
+		f->campaign.continue_carry = f->after.carry;
+		f->campaign.continue_cheats = f->after.cheats;
+		start_glue_game(f, f->campaign.run.mission, f->game.glue_room);
 	} else {
 		leave_glue_game(f, after_game_menu(f));
 	}
@@ -2045,19 +2051,19 @@ static void glue_after_game(KpFlow *f)
 static void game_events(KpFlow *f)
 {
 	KpEvent e;
-	tell_dropped(f, f->session->g, "the game's");
-	while (kp_event_take(f->session->g, &e)) {
-		if (f->hud_on) kp_hud_event(&f->hud, &e);
+	tell_dropped(f, f->game.session->g, "the game's");
+	while (kp_event_take(f->game.session->g, &e)) {
+		if (f->view.hud_on) kp_hud_event(&f->view.hud, &e);
 		if (e.kind == KP_EVENT_SAVE_GAME && e.text) {
 			/* a multiplayer game's command names it in windows-1252 (kp_ui_saveload.c dispatched_name): a network
 			 * game's file takes that name (save_requests), --seats' profile file its UTF-8 */
-			if (f->session->g->setup.multiplayer && !f->net_game)
-				(void)kp_text_from_legacy(e.text, f->pending_save, sizeof f->pending_save);
-			else snprintf(f->pending_save, sizeof f->pending_save, "%s", e.text);
-			f->pending_save_id = (uint32_t)e.a;
+			if (f->game.session->g->setup.multiplayer && !f->net.game)
+				(void)kp_text_from_legacy(e.text, f->pending.save, sizeof f->pending.save);
+			else snprintf(f->pending.save, sizeof f->pending.save, "%s", e.text);
+			f->pending.save_id = (uint32_t)e.a;
 		}
-		else if (e.kind == KP_EVENT_LOAD_GAME && e.text) snprintf(f->pending_load, sizeof f->pending_load, "%s", e.text);
-		else if (e.kind == KP_EVENT_GAME_RESULT) f->result = (int)e.a;
+		else if (e.kind == KP_EVENT_LOAD_GAME && e.text) snprintf(f->pending.load, sizeof f->pending.load, "%s", e.text);
+		else if (e.kind == KP_EVENT_GAME_RESULT) f->game.result = (int)e.a;
 	}
 }
 
@@ -2065,7 +2071,7 @@ static void sounds(KpFlow *f)
 {
 	KpUiSoundCommand c[KP_UI_SOUND_COMMANDS];
 	size_t n;
-	while ((n = kp_ui_take_sound_commands(f->ui, c, KP_UI_SOUND_COMMANDS)) != 0) f->host.sounds(f->host.ctx, c, n);
+	while ((n = kp_ui_take_sound_commands(f->view.ui, c, KP_UI_SOUND_COMMANDS)) != 0) f->host.sounds(f->host.ctx, c, n);
 }
 
 /* --- the video options (the dialog koprulu\video.bin, the profile's VOPT) --- */
@@ -2073,9 +2079,9 @@ static void sounds(KpFlow *f)
 /* The gamma on the screen: the game's palette and the host's HD interface art (a glue screen's palette at its upload). */
 static void apply_gamma(KpFlow *f)
 {
-	kp_palette_set_brightness(&f->screen_palette, f->gamma);
-	f->host.gamma(f->host.ctx, f->gamma);
-	if (f->has_screen_palette && !kp_flow_glue_active(f)) f->host.palette(f->host.ctx, kp_palette_rgb(&f->screen_palette));
+	kp_palette_set_brightness(&f->palette.screen, f->video.gamma);
+	f->host.gamma(f->host.ctx, f->video.gamma);
+	if (f->palette.has_screen && !kp_flow_glue_active(f)) f->host.palette(f->host.ctx, kp_palette_rgb(&f->palette.screen));
 }
 
 /* At the start: the profile's options under the flags given (the development checks keep the originals'). */
@@ -2084,19 +2090,19 @@ static void video_from_profile(KpFlow *f)
 	const KpVideoSettings *v = &f->profile->video;
 	KpAppFlags *fl = f->flags;
 	int given = fl->video_given;
-	f->video_available = f->host.video_available(f->host.ctx, f->ui);
-	f->video_flags.graphics = fl->graphics;
-	f->video_flags.fog = fl->fog_style;
-	f->video_flags.water = fl->water;
-	f->video_flags.font = fl->font_mode;
-	f->video_flags.lighting = fl->lighting;
-	f->video_flags.renderer = fl->renderer;
+	f->video.available = f->host.video_available(f->host.ctx, f->view.ui);
+	f->video.flags.graphics = fl->graphics;
+	f->video.flags.fog = fl->fog_style;
+	f->video.flags.water = fl->water;
+	f->video.flags.font = fl->font_mode;
+	f->video.flags.lighting = fl->lighting;
+	f->video.flags.renderer = fl->renderer;
 	if (dev_checks(f)) {
-		f->gamma = KP_UI_GAMMA_DEFAULT;
-		f->portraits = KP_UI_PORTRAITS_ANIMATED;
+		f->video.gamma = KP_UI_GAMMA_DEFAULT;
+		f->video.portraits = KP_UI_PORTRAITS_ANIMATED;
 	} else {
-		f->gamma = v->gamma;
-		f->portraits = v->portraits;
+		f->video.gamma = v->gamma;
+		f->video.portraits = v->portraits;
 		if (!(given & KP_VIDEO_GIVEN_GRAPHICS)) fl->graphics = v->graphics;
 		if (!(given & KP_VIDEO_GIVEN_FOG)) fl->fog_style = v->fog;
 		if (!(given & KP_VIDEO_GIVEN_WATER)) fl->water = v->water;
@@ -2111,35 +2117,35 @@ static void video_from_profile(KpFlow *f)
 void kp_flow_video_to_ui(KpFlow *f, KpUi *ui)
 {
 	KpUiVideoOptions *o = &ui->video_options;
-	ui->gamma = (uint32_t)f->gamma;
-	kp_ui_portrait_set_mode(ui, (uint32_t)f->portraits);
+	ui->gamma = (uint32_t)f->video.gamma;
+	kp_ui_portrait_set_mode(ui, (uint32_t)f->video.portraits);
 	o->graphics = (int8_t)f->flags->graphics;
 	o->fog = (int8_t)f->flags->fog_style;
 	o->water = (int8_t)f->flags->water;
 	o->font = (int8_t)f->flags->font_mode;
 	o->lighting = (int8_t)f->flags->lighting;
 	o->renderer = (int8_t)f->flags->renderer;
-	o->available = f->video_available;
+	o->available = f->video.available;
 	o->gpu_name = f->host.gpu_name;
-	f->video_serial = o->serial;
+	f->video.serial = o->serial;
 }
 
 /* The dialog's changes (each frame): applied at once (the world's art at its next frame, kp_world_frame). */
 static void video_options(KpFlow *f)
 {
-	const KpUiVideoOptions *o = &f->ui->video_options;
+	const KpUiVideoOptions *o = &f->view.ui->video_options;
 	KpAppFlags *fl = f->flags;
-	if (o->serial != f->video_serial) {
-		f->video_serial = o->serial;
+	if (o->serial != f->video.serial) {
+		f->video.serial = o->serial;
 		fl->graphics = o->graphics;
 		fl->fog_style = o->fog;
 		fl->water = o->water;
 		fl->font_mode = o->font;
 		fl->lighting = o->lighting;
 		fl->renderer = o->renderer; /* the host takes it at the OK (committed_options), not at each choice */
-		f->portraits = (int32_t)f->ui->portrait.mode;
-		if (f->gamma != (int32_t)f->ui->gamma) {
-			f->gamma = (int32_t)f->ui->gamma;
+		f->video.portraits = (int32_t)f->view.ui->portrait.mode;
+		if (f->video.gamma != (int32_t)f->view.ui->gamma) {
+			f->video.gamma = (int32_t)f->view.ui->gamma;
 			apply_gamma(f);
 		}
 	}
@@ -2150,26 +2156,26 @@ static void keep_video(KpFlow *f)
 {
 	const KpAppFlags *fl = f->flags;
 	KpVideoSettings run;
-	run.gamma = f->gamma;
-	run.portraits = f->portraits;
+	run.gamma = f->video.gamma;
+	run.portraits = f->video.portraits;
 	run.graphics = fl->graphics;
 	run.fog = fl->fog_style;
 	run.water = fl->water;
 	run.font = fl->font_mode;
 	run.lighting = fl->lighting;
 	run.renderer = fl->renderer;
-	kp_profile_commit_video(&f->profile->video, &run, &f->video_flags, fl->video_given);
+	kp_profile_commit_video(&f->profile->video, &run, &f->video.flags, fl->video_given);
 }
 
 /* The given check boxes, where the player changed them, into the profile: 1 when it changed (the caller writes it). A
  * bit a flag gave keeps the profile's until the player changes it. */
 static int keep_options(KpFlow *f, uint32_t boxes)
 {
-	uint32_t changed = (f->ui->options ^ f->options_seen) & boxes;
+	uint32_t changed = (f->view.ui->options ^ f->options_seen) & boxes;
 	if (!changed) return 0;
 	f->options_seen ^= changed;
 	if (keeps_originals(f)) return 0;
-	f->profile->options = (f->profile->options & ~changed) | (f->ui->options & changed);
+	f->profile->options = (f->profile->options & ~changed) | (f->view.ui->options & changed);
 	return 1;
 }
 
@@ -2185,7 +2191,7 @@ static int keep_setting(uint32_t *kept, uint32_t value)
 static int keep_settings(KpFlow *f, uint32_t sections)
 {
 	KpGameSettings *s = &f->profile->settings;
-	const KpUi *ui = f->ui;
+	const KpUi *ui = f->view.ui;
 	int changed = 0;
 	if (keeps_originals(f)) return 0;
 	if (sections & KP_UI_SECTION_SOUND) {
@@ -2209,12 +2215,12 @@ static int keep_settings(KpFlow *f, uint32_t sections)
  * or a dialog closed with no answer (put back by the interface) write nothing. */
 static int committed_options(KpFlow *f)
 {
-	uint32_t sections = f->ui->options_committed;
+	uint32_t sections = f->view.ui->options_committed;
 	int changed = keep_settings(f, sections);
-	f->ui->options_committed = 0;
+	f->view.ui->options_committed = 0;
 	if (sections & (KP_UI_SECTION_SOUND | KP_UI_SECTION_TIPS)) changed |= keep_options(f, KP_UI_OPTIONS_KEPT);
 	if (sections & KP_UI_SECTION_VIDEO) {
-		f->video_commits++;
+		f->video.commits++;
 		/* the renderer switched once its choice is kept: each choice under the open dialog would make the window
 		 * again, and a Cancel puts the running one back (ADR 0028) */
 		if (f->host.renderer) f->host.renderer(f->host.ctx, f->flags->renderer);
@@ -2227,15 +2233,15 @@ static int committed_options(KpFlow *f)
 }
 
 /* The interface's cursor over the canvas (show 0: none). */
-static void cursor(KpFlow *f, int show) { f->host.cursor(f->host.ctx, show ? f->ui : NULL); }
+static void cursor(KpFlow *f, int show) { f->host.cursor(f->host.ctx, show ? f->view.ui : NULL); }
 
 /* A glue screen's palette with the gamma (as kp_palette_rgb gives the game's). */
 static void glue_palette(KpFlow *f)
 {
 	uint8_t table[256], rgb[768];
 	int k;
-	kp_palette_gamma_table(f->gamma, table);
-	for (k = 0; k < 768; k++) rgb[k] = table[f->glue_rgb[k]];
+	kp_palette_gamma_table(f->video.gamma, table);
+	for (k = 0; k < 768; k++) rgb[k] = table[f->palette.glue_rgb[k]];
 	f->host.palette(f->host.ctx, rgb);
 }
 
@@ -2244,7 +2250,8 @@ static void glue_frame(KpFlow *f)
 	KpGlueEvent ev;
 	int changed, palette;
 	f->host.canvas_begin(f->host.ctx, &f->glue.canvas);
-	ev = kp_glue_frame(&f->glue, f->world_w, f->world_h, now_ms(f), &changed, f->glue_rgb, &palette);
+	ev = kp_glue_frame(&f->glue, f->screen.world_w, f->screen.world_h, now_ms(f), &changed, f->palette.glue_rgb,
+		&palette);
 	if (palette) glue_palette(f);
 	f->host.canvas(f->host.ctx, &f->glue.canvas);
 	sounds(f);
@@ -2252,14 +2259,14 @@ static void glue_frame(KpFlow *f)
 	if (committed_options(f) | ev.profile_changed) f->host.save_profile(f->host.ctx); /* once a frame */
 	switch (ev.kind) {
 	case KP_GLUE_AWAKE: /* the glue's Sleep after a game: what its end leads to */
-		if (f->after_score && f->session && f->session->g) { /* the game's state the score reads stands */
-			f->after_score = 0;
-			kp_glue_score(&f->glue, f->session->g, f->after_result, f->after_elapsed, f->after_from_save,
-				f->after_network ? f->after_storm_results : NULL, f->after_local);
-		} else if (f->after_game) {
+		if (f->after.score && f->game.session && f->game.session->g) { /* the game's state the score reads stands */
+			f->after.score = 0;
+			kp_glue_score(&f->glue, f->game.session->g, f->after.result, f->after.elapsed, f->after.from_save,
+				f->after.network ? f->after.storm_results : NULL, f->after.local);
+		} else if (f->after.game) {
 			glue_after_game(f);
 		} else {
-			f->after_score = 0;
+			f->after.score = 0;
 			kp_glue_menus(&f->glue, KP_GLUE_MAIN);
 		}
 		break;
@@ -2276,19 +2283,19 @@ static void glue_frame(KpFlow *f)
 		cine_then(f, INTRO, 2, 0, THEN_MENUS, 0, KP_GLUE_MAIN);
 		break;
 	case KP_GLUE_LANGUAGE: /* the frame ends with this interface, the next starts over (start_over) */
-		f->language_chosen = 1;
+		f->language.chosen = 1;
 		break;
 	case KP_GLUE_LOAD: {
 		char why[256] = "no such save";
-		if (ev.save < 0 || ev.save >= f->ui->menus.save_count
-			|| kp_flow_load_saved(f, f->ui->menus.saves[ev.save], why, sizeof why) != 0) {
+		if (ev.save < 0 || ev.save >= f->view.ui->menus.save_count
+			|| kp_flow_load_saved(f, f->view.ui->menus.saves[ev.save], why, sizeof why) != 0) {
 			/* the load screen again, as the original's state stays when LoadSavedGameByName 0x498bd0 fails
 			 * (RunLoadGameScreen 0x459970); its Back keeps the campaign it came from. The player is told once the
 			 * screen stood (gluAll 66, as kp_ui_load_failed in a game): check_save refuses at Ok what kp_save_mission
 			 * refuses, so only a save whose mission is not in the data or whose start fails (a custom map the game
 			 * refuses, ADR 0023's checks) gets here. */
 			kp_flow_say(f, "glue: load failed: %s", why);
-			kp_ui_menus_refused(f->ui, KP_UI_GLUALL_SAVE_DAMAGED);
+			kp_ui_menus_refused(f->view.ui, KP_UI_GLUALL_SAVE_DAMAGED);
 			kp_glue_menus(&f->glue, KP_GLUE_LOAD_SCREEN);
 		}
 		break;
@@ -2299,7 +2306,7 @@ static void glue_frame(KpFlow *f)
 			/* Load Replay again, as the original's screen stays when the game is not created, with why once it stood
 			 * (gluAll 51: a map whose game refused it at its start) */
 			kp_flow_say(f, "glue: %s", why);
-			kp_ui_menus_refused(f->ui, STR_NOT_VALID);
+			kp_ui_menus_refused(f->view.ui, STR_NOT_VALID);
 			leave_scene(f, LEAVE_PLAYING | LEAVE_REPLAY);
 			kp_glue_menus(&f->glue, KP_GLUE_LOAD_REPLAY);
 		}
@@ -2311,7 +2318,7 @@ static void glue_frame(KpFlow *f)
 		if (start_custom_game(f, ev.save, &back, why, sizeof why) != 0) {
 			/* Play Custom again, as the original's screen stays when the game is not created, with why once it stood */
 			kp_flow_say(f, "glue: %s", why);
-			kp_ui_menus_refused(f->ui, STR_NOT_VALID);
+			kp_ui_menus_refused(f->view.ui, STR_NOT_VALID);
 			leave_scene(f, LEAVE_PLAYING);
 			kp_glue_menus(&f->glue, KP_GLUE_PLAY_CUSTOM);
 		} else if (back) {
@@ -2325,10 +2332,10 @@ static void glue_frame(KpFlow *f)
 			/* the game is left (AbortNetworkGame 0x474e60: the lobby's transfers, messages, countdown, slots and save
 			 * with Storm's game) and the provider's game list shows again */
 			kp_flow_say(f, "glue: the network's game: %s", why);
-			if (f->netplay) kp_netplay_leave(f->netplay);
-			f->net_left = 1;
+			if (f->net.play) kp_netplay_leave(f->net.play);
+			f->net.left = 1;
 			leave_scene(f, LEAVE_PLAYING | LEAVE_NET | LEAVE_CUSTOM);
-			kp_glue_menus(&f->glue, kp_ui_menus_provider_state(f->ui));
+			kp_glue_menus(&f->glue, kp_ui_menus_provider_state(f->view.ui));
 		}
 		break;
 	}
@@ -2348,20 +2355,20 @@ static void glue_frame(KpFlow *f)
 			leave_glue_game(f, after_game_menu(f));
 			break;
 		}
-		kp_session_resume(f->session);
+		kp_session_resume(f->game.session);
 		break;
 	}
 	case KP_GLUE_ROOM_CANCEL:
-		if (f->net_game) f->net_left = 1; /* the room's cancel left Storm's game (SendBriefingStart 0x475cc0) */
+		if (f->net.game) f->net.left = 1; /* the room's cancel left Storm's game (SendBriefingStart 0x475cc0) */
 		/* RunTerranReadyRoom 0x461420 and its twins: the glue's exit (100, or the exit hook's -1) goes to the main
 		 * menu (state 25, then 0) */
-		if (f->ui->result == KP_UI_ROOM_EXIT || f->ui->result == -1) leave_glue_game(f, KP_GLUE_MAIN);
+		if (f->view.ui->result == KP_UI_ROOM_EXIT || f->view.ui->result == -1) leave_glue_game(f, KP_GLUE_MAIN);
 		else leave_glue_game(f, after_game_menu(f));
 		break;
 	case KP_GLUE_SCORE_DONE: { /* the cinematic rows between the missions play before the next step (mode 10) */
-		int n = f->step_cinematic_count;
-		f->step_cinematic_count = 0; /* the host's cinematics copy the ids into their queue */
-		cine_then(f, f->step_cinematics, n, 1, THEN_NEXT, 0, 0);
+		int n = f->campaign.step_cinematic_count;
+		f->campaign.step_cinematic_count = 0; /* the host's cinematics copy the ids into their queue */
+		cine_then(f, f->campaign.step_cinematics, n, 1, THEN_NEXT, 0, 0);
 		break;
 	}
 	default:
@@ -2372,19 +2379,19 @@ static void glue_frame(KpFlow *f)
 /* The console's frame and what it ended with. */
 static void hud_frame(KpFlow *f, int ticks)
 {
-	KpUi *ui = f->ui;
+	KpUi *ui = f->view.ui;
 	int moved, released, pointer;
 	int32_t px, py;
 	int exit;
-	f->host.canvas_begin(f->host.ctx, f->hud.canvas);
+	f->host.canvas_begin(f->host.ctx, f->view.hud.canvas);
 	pointer = f->host.pointer(f->host.ctx, &px, &py);
-	kp_hud_frame(&f->hud, f->world_w, f->world_h, now_ms(f), ticks, pointer, px, py, &f->cam_x, &f->cam_y, &moved,
-		&released);
-	f->host.canvas(f->host.ctx, f->hud.canvas);
+	kp_hud_frame(&f->view.hud, f->screen.world_w, f->screen.world_h, now_ms(f), ticks, pointer, px, py, &f->view.cam_x,
+		&f->view.cam_y, &moved, &released);
+	f->host.canvas(f->host.ctx, f->view.hud.canvas);
 	cursor(f, 1);
 	if (moved) kp_flow_clamp_camera(f);
-	if (released) kp_session_release_wait(f->session);
-	kp_hud_take_commands(ui, f->session);
+	if (released) kp_session_release_wait(f->game.session);
+	kp_hud_take_commands(ui, f->game.session);
 	sounds(f);
 	video_options(f);
 	if (committed_options(f)) f->host.save_profile(f->host.ctx);
@@ -2396,52 +2403,53 @@ static void hud_frame(KpFlow *f, int ticks)
 		save_last_replay(f);
 		sounds(f);
 		kp_flow_say(f, "play %s: exit %d", current_name(f), exit);
-		kp_session_pause(f->session);
+		kp_session_pause(f->game.session);
 		end_hud(f);
 		if (exit_ends_program(f, exit)) {
 			f->host.quit(f->host.ctx);
 		} else if (f->glue_on) {
-			f->after_game = 1;
-			f->after_score = 0; /* the latest end's: not a score of a game whose Sleep did not end */
-			f->after_exit = exit;
-			kp_carry_take(f->session->g, &f->after_carry);
-			f->after_cheats = kp_cheats(f->session->g);
+			f->after.game = 1;
+			f->after.score = 0; /* the latest end's: not a score of a game whose Sleep did not end */
+			f->after.exit = exit;
+			kp_carry_take(f->game.session->g, &f->after.carry);
+			f->after.cheats = kp_cheats(f->game.session->g);
 			kp_glue_sleep(&f->glue); /* then glue_after_game */
 		}
-	} else if (exit != 0 && (f->result || (f->net_game && (exit == KP_UI_EXIT_VICTORY || exit == KP_UI_EXIT_DEFEAT)))) {
+	} else if (exit != 0
+		&& (f->game.result || (f->net.game && (exit == KP_UI_EXIT_VICTORY || exit == KP_UI_EXIT_DEFEAT)))) {
 		/* the result dialog's answer (RequestGameExit 0x444e00: 6 victory, 7 defeat) ends the game; a network game's
 		 * Quit Mission too (QuitMissionMenuHandler 0x47bff0: 6 after a victory, else 7, the result the exit's) */
-		int result = f->result ? f->result : exit == KP_UI_EXIT_VICTORY ? RESULT_VICTORY : RESULT_DEFEAT;
+		int result = f->game.result ? f->game.result : exit == KP_UI_EXIT_VICTORY ? RESULT_VICTORY : RESULT_DEFEAT;
 		/* ComputeGameResults 0x477270 while Storm's game still runs (0x4bd220, before EndGame's leave) */
 		uint8_t storm_results[KP_NETGAME_PLAYERS] = { 0 };
-		int network = f->net_game && !f->net_left && f->netplay && f->netplay->game_on, local = 0;
-		if (network) local = kp_netgame_game_results(&f->netplay->game, f->session->g, storm_results);
+		int network = f->net.game && !f->net.left && f->net.play && f->net.play->game_on, local = 0;
+		if (network) local = kp_netgame_game_results(&f->net.play->game, f->game.session->g, storm_results);
 		kp_ui_end_game(ui);
 		net_game_end(f);
 		save_last_replay(f);
 		sounds(f);
 		campaign_after_game(f, result);
-		kp_session_pause(f->session);
+		kp_session_pause(f->game.session);
 		end_hud(f);
 		if (f->glue_on) { /* the score screen once the glue's Sleep is over (glue_frame's KP_GLUE_AWAKE) */
-			f->after_score = 1;
-			f->after_game = 0;
-			f->after_result = result;
-			f->after_elapsed = (uint32_t)(now(f) - f->game_started_at);
-			f->after_from_save = f->session->loads > 0;
-			f->after_network = network;
-			memcpy(f->after_storm_results, storm_results, sizeof storm_results);
-			f->after_local = local;
+			f->after.score = 1;
+			f->after.game = 0;
+			f->after.result = result;
+			f->after.elapsed = (uint32_t)(now(f) - f->game.started_at);
+			f->after.from_save = f->game.session->loads > 0;
+			f->after.network = network;
+			memcpy(f->after.storm_results, storm_results, sizeof storm_results);
+			f->after.local = local;
 			kp_glue_sleep(&f->glue);
 		}
-		f->result = 0;
+		f->game.result = 0;
 	}
 }
 
 /* The game's part of a frame, under its failure handler. */
 static void game_frame(KpFlow *f)
 {
-	KpSession *s = f->session;
+	KpSession *s = f->game.session;
 	KpTry t;
 	volatile int ticks = 0, restart = 0;
 	double fraction = 1;
@@ -2456,30 +2464,30 @@ static void game_frame(KpFlow *f)
 		return;
 	}
 	if (s->failed) net_failed(f, s); /* a failure outside the steps (the session's turns, a resumed save's load) */
-	if (f->ui != NULL && kp_ui_fatal_shown(f->ui) != f->fatal_held) {
+	if (f->view.ui != NULL && kp_ui_fatal_shown(f->view.ui) != f->game.fatal_held) {
 		/* the fatal dialog runs modally over the game: no step under it, and no time to catch up after it */
-		f->fatal_held = !f->fatal_held;
-		if (f->fatal_held) kp_session_pause(s);
+		f->game.fatal_held = !f->game.fatal_held;
+		if (f->game.fatal_held) kp_session_pause(s);
 		else kp_session_resume(s);
 	}
 	if (!kp_flow_glue_active(f) && !s->failed && !f->flags->autotest /* the autotest steps the game itself */
-		&& (!f->net_game || net_frame(f, s))) {
+		&& (!f->net.game || net_frame(f, s))) {
 		ticks = kp_session_advance(s, now(f), &fraction, f->host.clock_ms);
-		if (f->seats.count) seats_frame(f);
+		if (f->game.seats.count) seats_frame(f);
 		/* a loaded save: its state at once, without motion from the state before */
-		if (s->loads != f->loads) {
-			f->loads = s->loads;
+		if (s->loads != f->game.loads) {
+			f->game.loads = s->loads;
 			restart = 1;
 			if (ticks < 1) ticks = 1;
 		}
 	}
-	view_terrain(f, s->g, f->cam_x, f->cam_y);
+	view_terrain(f, s->g, f->view.cam_x, f->view.cam_y);
 	game_events(f);
 	/* a game's draw refreshes the bounds of its images, as the original's redraw does (RefreshAllSpriteBounds
 	 * 0x415700): the steps move the sprites, not their bounds, and the draw list reads the bounds */
 	if (ticks > 0) kp_images_refresh_bounds(s->g->w);
 	f->host.world_frame(f->host.ctx, ticks, fraction, restart);
-	if (f->hud_on) hud_frame(f, ticks);
+	if (f->view.hud_on) hud_frame(f, ticks);
 	kp_images_end(s->g->w, &t);
 }
 
@@ -2487,8 +2495,10 @@ static void game_frame(KpFlow *f)
 static void tell_missing_glyphs(KpFlow *f)
 {
 	int32_t cp;
-	if (f->ui == NULL) return;
-	while ((cp = kp_ui_text_take_missing(&f->ui->text)) != 0) kp_flow_say(f, "text: no glyph for U+%04X", (unsigned)cp);
+	if (f->view.ui == NULL) return;
+	while ((cp = kp_ui_text_take_missing(&f->view.ui->text)) != 0) {
+		kp_flow_say(f, "text: no glyph for U+%04X", (unsigned)cp);
+	}
 }
 
 static void start_over(KpFlow *f);
@@ -2496,48 +2506,48 @@ static void start_over(KpFlow *f);
 void kp_flow_frame(KpFlow *f)
 {
 	tell_missing_glyphs(f);
-	if (f->waiting) mission_wait(f);
+	if (f->game.waiting) mission_wait(f);
 	if (f->cine_then.kind != THEN_NONE && !f->host.cine_active(f->host.ctx)) cine_continue(f); /* the cinematics ended */
-	f->fixed_screen = kp_flow_glue_active(f); /* a glue screen keeps the original's 640 x 480 */
+	f->screen.fixed = kp_flow_glue_active(f); /* a glue screen keeps the original's 640 x 480 */
 	layout(f);
-	if (f->netplay) kp_netplay_pump(f->netplay); /* what arrived, before the chat room's pass reads it */
+	if (f->net.play) kp_netplay_pump(f->net.play); /* what arrived, before the chat room's pass reads it */
 	watch_frame(f);
-	if (f->fixed_screen) {
+	if (f->screen.fixed) {
 		glue_frame(f);
 		cursor(f, f->glue.screen != KP_GLUE_SLEEP); /* the Sleep's screen faded out: no cursor */
 		if (!kp_flow_glue_active(f)) { /* a game took over: its layout from its first frame */
-			f->fixed_screen = 0;
+			f->screen.fixed = 0;
 			layout(f);
 		}
-	} else if (!(f->playing && f->hud_on)) {
+	} else if (!(f->game.playing && f->view.hud_on)) {
 		cursor(f, 0);
 	}
 	/* the saves the game asked for, and a save the glue's load started a game for: loaded before its first frame
 	 * draws, which shows the saved state, not the mission's start */
-	if (f->playing && f->session && f->session->g) save_requests(f);
+	if (f->game.playing && f->game.session && f->game.session->g) save_requests(f);
 	kp_flow_clamp_camera(f);
-	if (f->playing && f->world) game_frame(f);
-	if (!f->hud_on && !kp_flow_glue_active(f)) f->host.canvas(f->host.ctx, NULL);
+	if (f->game.playing && f->game.world) game_frame(f);
+	if (!f->view.hud_on && !kp_flow_glue_active(f)) f->host.canvas(f->host.ctx, NULL);
 	/* colour cycles run on real time; not while a glue screen's palette shows */
-	if (f->has_screen_palette && !kp_flow_glue_active(f)) {
+	if (f->palette.has_screen && !kp_flow_glue_active(f)) {
 		double t = now(f);
-		if (kp_palette_advance(&f->screen_palette, (t - f->palette_clock) * 1000, 0)) {
-			f->host.palette(f->host.ctx, kp_palette_rgb(&f->screen_palette));
+		if (kp_palette_advance(&f->palette.screen, (t - f->palette.clock) * 1000, 0)) {
+			f->host.palette(f->host.ctx, kp_palette_rgb(&f->palette.screen));
 		}
-		f->palette_clock = t;
+		f->palette.clock = t;
 	}
-	if (f->language_chosen) start_over(f); /* the glue stopped at the choice: nothing else goes on while it waits */
+	if (f->language.chosen) start_over(f); /* the glue stopped at the choice: nothing else goes on while it waits */
 }
 
 /* --- the languages (ADR 0016) --- */
 
 static void free_locale(KpFlow *f)
 {
-	kp_locale_free(&f->text);
-	kp_locale_glyphs_free(&f->glyphs);
-	free(f->speech_sounds);
-	f->speech_sounds = NULL;
-	memset(&f->locale, 0, sizeof f->locale);
+	kp_locale_free(&f->language.text);
+	kp_locale_glyphs_free(&f->language.glyphs);
+	free(f->language.speech_sounds);
+	f->language.speech_sounds = NULL;
+	memset(&f->language.locale, 0, sizeof f->language.locale);
 }
 
 /* host.language_files' answer for a language (1 for the base's, or with no host's answer): with fetch its group asked
@@ -2570,7 +2580,7 @@ static int has_speech(KpFlow *f, const char *id)
  * base or the data holds its strings (kp_locale_held), for the speech when it is the base or the data has its speech. */
 static void list_languages(KpFlow *f)
 {
-	KpUiLanguages *l = &f->languages;
+	KpUiLanguages *l = &f->language.installed;
 	const KpDefsTable *t = kp_defs_table(f->data->raw.profile, "LANG");
 	size_t at = 1;
 	int k, fetched;
@@ -2643,7 +2653,7 @@ static int starts_a_game(const KpFlow *f) { return f->flags->mission[0] != 0 || 
  * the base's. */
 static void choose_language(KpFlow *f)
 {
-	const KpUiLanguages *l = &f->languages;
+	const KpUiLanguages *l = &f->language.installed;
 	const char *p = f->flags->system_locales;
 	int at = language_at(l, f->profile->text_locale);
 	if (f->flags->locale[0] != 0 || keeps_originals(f) || starts_a_game(f)) return;
@@ -2662,7 +2672,7 @@ static void choose_language(KpFlow *f)
  * speech, else the base's. The checks and --mission keep the base's, as for the text. */
 static void choose_speech(KpFlow *f)
 {
-	const KpUiLanguages *l = &f->languages;
+	const KpUiLanguages *l = &f->language.installed;
 	int at = language_at(l, f->profile->speech_locale);
 	if (f->flags->speech[0] != 0 || keeps_originals(f) || starts_a_game(f)) return;
 	if (at < 0 || !l->list[at].speech) at = language_at(l, f->flags->locale);
@@ -2691,8 +2701,8 @@ static void read_speech(KpFlow *f)
 		free(sfx);
 		return;
 	}
-	f->locale.speech = f->speech_sounds = sfx;
-	f->locale.speech_size = size;
+	f->language.locale.speech = f->language.speech_sounds = sfx;
+	f->language.locale.speech_size = size;
 	kp_flow_say(f, "speech of %s: %d voices", speech, voices);
 }
 
@@ -2707,12 +2717,12 @@ static void read_text(KpFlow *f)
 		kp_flow_say(f, "language %s: the data has none of its strings, the base's text", locale);
 		return;
 	}
-	if (kp_locale_build(&f->text, &f->data->ui, &f->data->raw, locale, &e) != 0) {
+	if (kp_locale_build(&f->language.text, &f->data->ui, &f->data->raw, locale, &e) != 0) {
 		kp_flow_say(f, "language %s: %s; the base's text", locale, e.msg);
 		return;
 	}
-	for (k = 0; k < f->text.found.problem_count; k++) {
-		kp_flow_say(f, "language %s: %s; that text stays the base's", locale, f->text.found.problems[k]);
+	for (k = 0; k < f->language.text.found.problem_count; k++) {
+		kp_flow_say(f, "language %s: %s; that text stays the base's", locale, f->language.text.found.problems[k]);
 	}
 }
 
@@ -2725,10 +2735,11 @@ static void read_glyphs(KpFlow *f)
 	int k, rc;
 	double t0 = f->host.clock_ms ? f->host.clock_ms() : 0;
 	memset(&found, 0, sizeof found);
-	rc = kp_locale_glyphs(&f->glyphs, &f->data->ui, &f->data->raw, f->text.locale[0] ? &f->text : NULL, &found, &e);
+	rc = kp_locale_glyphs(&f->language.glyphs, &f->data->ui, &f->data->raw,
+		f->language.text.locale[0] ? &f->language.text : NULL, &found, &e);
 	if (rc < 0) kp_flow_say(f, "language %s: %s; the fonts' own glyphs", f->flags->locale, e.msg);
 	else if (rc > 0 && f->host.clock_ms) { /* rasterized at each start (ADR 0019, stage C3): its time on a phone */
-		kp_flow_say(f, "glyphs of %s: %d characters in %.1f ms", f->flags->locale, f->glyphs.code_count, f->host.clock_ms() - t0);
+		kp_flow_say(f, "glyphs of %s: %d characters in %.1f ms", f->flags->locale, f->language.glyphs.code_count, f->host.clock_ms() - t0);
 	}
 	for (k = 0; k < found.problem_count; k++) kp_flow_say(f, "language %s: %s", f->flags->locale, found.problems[k]);
 	kp_locale_found_free(&found);
@@ -2739,7 +2750,7 @@ static void read_glyphs(KpFlow *f)
 static void choose_languages(KpFlow *f)
 {
 	int glue = f->flags->locale[0] == 0 && !keeps_originals(f) && !starts_a_game(f);
-	memset(&f->languages, 0, sizeof f->languages);
+	memset(&f->language.installed, 0, sizeof f->language.installed);
 	if (f->flags->locale[0] != 0 || glue) {
 		list_languages(f);
 		choose_language(f);
@@ -2758,14 +2769,14 @@ static void read_locale(KpFlow *f)
 	if (f->flags->locale[0] == 0) return;
 	read_text(f);
 	read_glyphs(f);
-	kp_locale_to_ui(f->text.locale[0] ? &f->text : NULL, &f->glyphs, &f->locale);
+	kp_locale_to_ui(f->language.text.locale[0] ? &f->language.text : NULL, &f->language.glyphs, &f->language.locale);
 }
 
 /* The main menu's languages and the current ones to the new interface. */
 static void languages_to_ui(KpFlow *f, KpUi *ui)
 {
 	KpUiLanguages *l = &ui->menus.languages;
-	*l = f->languages;
+	*l = f->language.installed;
 	l->text = language_at(l, f->flags->locale[0] ? f->flags->locale : KP_LOCALE_BASE);
 	l->speech = language_at(l, f->flags->speech[0] ? f->flags->speech : KP_LOCALE_BASE);
 	l->chosen_text = l->text;
@@ -2776,18 +2787,18 @@ static void languages_to_ui(KpFlow *f, KpUi *ui)
  * overlays, the glue's main menu) without leaving the program. */
 static void start_over(KpFlow *f)
 {
-	const KpUiLanguages *l = &f->ui->menus.languages;
+	const KpUiLanguages *l = &f->view.ui->menus.languages;
 	const char *text = l->chosen_text >= 0 ? l->list[l->chosen_text].id : f->profile->text_locale;
 	const char *speech = l->chosen_speech >= 0 ? l->list[l->chosen_speech].id : f->profile->speech_locale;
 	char err[256];
 	int text_there = language_files(f, text, 1), speech_there = language_files(f, speech, 1);
 	if (!text_there || !speech_there) { /* asked again each frame; the glue stopped at the choice */
-		if (!f->language_waiting) kp_flow_say(f, "glue: the language %s, the speech %s: waiting for their files", text, speech);
-		f->language_waiting = 1;
+		if (!f->language.waiting) kp_flow_say(f, "glue: the language %s, the speech %s: waiting for their files", text, speech);
+		f->language.waiting = 1;
 		return;
 	}
-	f->language_waiting = 0;
-	f->language_chosen = 0;
+	f->language.waiting = 0;
+	f->language.chosen = 0;
 	if (l->chosen_text >= 0) snprintf(f->profile->text_locale, sizeof f->profile->text_locale, "%s", l->list[l->chosen_text].id);
 	if (l->chosen_speech >= 0) {
 		snprintf(f->profile->speech_locale, sizeof f->profile->speech_locale, "%s", l->list[l->chosen_speech].id);
@@ -2798,7 +2809,7 @@ static void start_over(KpFlow *f)
 	kp_flow_say(f, "glue: the language %s, the speech %s", f->profile->text_locale, f->profile->speech_locale);
 	kp_flow_free(f);
 	f->host.language(f->host.ctx);
-	f->language_restart = 1; /* the title is the start's, not a language's */
+	f->language.restart = 1; /* the title is the start's, not a language's */
 	if (kp_flow_init(f, err, sizeof err) != 0) {
 		kp_flow_say(f, "glue: %s", err);
 		f->host.quit(f->host.ctx);
@@ -2823,30 +2834,30 @@ static int first_start(KpFlow *f)
 
 void kp_flow_toggle_subtitles(KpFlow *f)
 {
-	if (!f->ui) return;
-	f->ui->options ^= KP_UI_OPTION_SUBTITLES;
+	if (!f->view.ui) return;
+	f->view.ui->options ^= KP_UI_OPTION_SUBTITLES;
 	if (keep_options(f, KP_UI_OPTION_SUBTITLES)) f->host.save_profile(f->host.ctx); /* no dialog: at once, its box alone */
 	kp_flow_say(f, "flow: the subtitles %s", kp_flow_subtitles(f) ? "shown" : "hidden");
 }
 
 int kp_flow_subtitles(const KpFlow *f)
 {
-	return f->ui != NULL && (f->ui->options & KP_UI_OPTION_SUBTITLES) != 0;
+	return f->view.ui != NULL && (f->view.ui->options & KP_UI_OPTION_SUBTITLES) != 0;
 }
 
 int kp_flow_languages_ready(KpFlow *f)
 {
 	int text, speech;
 	if (!f->host.language_files) return 1;
-	if (!f->language_waiting) choose_languages(f); /* once: read_locale's choice, made again there */
+	if (!f->language.waiting) choose_languages(f); /* once: read_locale's choice, made again there */
 	text = language_files(f, f->flags->locale, 1);
 	speech = language_files(f, f->flags->speech, 1);
 	if (text && speech) {
-		f->language_waiting = 0;
+		f->language.waiting = 0;
 		return 1;
 	}
-	if (!f->language_waiting) kp_flow_say(f, "language %s, speech %s: waiting for their files", f->flags->locale, f->flags->speech);
-	f->language_waiting = 1;
+	if (!f->language.waiting) kp_flow_say(f, "language %s, speech %s: waiting for their files", f->flags->locale, f->flags->speech);
+	f->language.waiting = 1;
 	return 0;
 }
 
@@ -2897,15 +2908,15 @@ static int netplay_preview(void *ctx, const char *path, const uint8_t *template_
 {
 	KpFlow *f = (KpFlow *)ctx;
 	KpError e;
-	if (kp_map_preview_load(&f->preview, &f->data->files, &f->data->dat, path, template_record, f->ui->menus.expansion,
-		out, &e) == 0) {
+	if (kp_map_preview_load(&f->net.preview, &f->data->files, &f->data->dat, path, template_record,
+		f->view.ui->menus.expansion, out, &e) == 0) {
 		return 1;
 	}
 	kp_flow_say(f, "lobby: map preview of %s: %s", path, e.msg);
 	return 0;
 }
 
-static void netplay_preview_release(void *ctx) { kp_map_preview_free(&((KpFlow *)ctx)->preview); }
+static void netplay_preview_release(void *ctx) { kp_map_preview_free(&((KpFlow *)ctx)->net.preview); }
 #endif
 
 /* The glue's network over the system's sockets (none on the web) */
@@ -2945,11 +2956,11 @@ static void netplay_open(KpFlow *f)
 	c.host_changed = netplay_host_changed;
 	c.lan_lock = netplay_lan_lock;
 	c.ctx = f;
-	if (!(f->netplay = (KpNetPlay *)malloc(sizeof *f->netplay))) {
+	if (!(f->net.play = (KpNetPlay *)malloc(sizeof *f->net.play))) {
 		kp_flow_say(f, "flow: no network: out of memory");
 		return;
 	}
-	kp_netplay_init(f->netplay, f->ui, &c);
+	kp_netplay_init(f->net.play, f->view.ui, &c);
 #else
 	(void)f;
 #endif
@@ -2957,44 +2968,45 @@ static void netplay_open(KpFlow *f)
 
 static void netplay_close(KpFlow *f)
 {
-	kp_map_preview_free(&f->preview);
-	if (!f->netplay) return;
-	kp_netplay_free(f->netplay);
-	free(f->netplay);
-	f->netplay = NULL;
-	if (f->ui) f->ui->net = NULL;
+	kp_map_preview_free(&f->net.preview);
+	if (!f->net.play) return;
+	kp_netplay_free(f->net.play);
+	free(f->net.play);
+	f->net.play = NULL;
+	if (f->view.ui) f->view.ui->net = NULL;
 }
 
 int kp_flow_init(KpFlow *f, char *err, size_t err_size)
 {
 	char why[256];
-	int restart = f->language_restart;
-	f->language_restart = 0;
-	f->current = -1;
+	int restart = f->language.restart;
+	f->language.restart = 0;
+	f->game.current = -1;
 	read_locale(f);
-	if (!(f->ui = new_interface(f, why, sizeof why))) {
+	if (!(f->view.ui = new_interface(f, why, sizeof why))) {
 		snprintf(err, err_size, "%s", why);
 		return -1;
 	}
-	if (f->ui->locale_problem[0]) kp_flow_say(f, "language %s: %s; that part stays the base's", f->flags->locale, f->ui->locale_problem);
-	if (f->ui->speech_problem[0]) {
-		kp_flow_say(f, "speech %s: %s; its voices' durations stay the base's", f->flags->speech, f->ui->speech_problem);
+	if (f->view.ui->locale_problem[0]) kp_flow_say(f, "language %s: %s; that part stays the base's", f->flags->locale, f->view.ui->locale_problem);
+	if (f->view.ui->speech_problem[0]) {
+		kp_flow_say(f, "speech %s: %s; its voices' durations stay the base's", f->flags->speech,
+			f->view.ui->speech_problem);
 	}
-	languages_to_ui(f, f->ui);
-	console_art(f, f->ui);
-	f->host.interface(f->host.ctx, f->ui);
-	kp_flow_interface_host(f, f->ui);
+	languages_to_ui(f, f->view.ui);
+	console_art(f, f->view.ui);
+	f->host.interface(f->host.ctx, f->view.ui);
+	kp_flow_interface_host(f, f->view.ui);
 	video_from_profile(f);
-	kp_flow_video_to_ui(f, f->ui);
+	kp_flow_video_to_ui(f, f->view.ui);
 	/* the check boxes: the profile's or the originals', --subtitles over them */
-	f->options_seen = (keeps_originals(f) ? f->ui->options : f->profile->options) & KP_UI_OPTIONS_KEPT;
+	f->options_seen = (keeps_originals(f) ? f->view.ui->options : f->profile->options) & KP_UI_OPTIONS_KEPT;
 	if (strcmp(f->flags->subtitles, "on") == 0) f->options_seen |= KP_UI_OPTION_SUBTITLES;
 	else if (strcmp(f->flags->subtitles, "off") == 0) f->options_seen &= ~KP_UI_OPTION_SUBTITLES;
 	else if (f->flags->subtitles[0]) kp_flow_say(f, "flow: --subtitles %s is not on or off", f->flags->subtitles);
-	options_to_ui(f, f->ui);
+	options_to_ui(f, f->view.ui);
 	/* an older profile's saves' files get their names of now, once: before schema 3 their IDs', before 7 the UTF-8 name's */
 	if (kp_profile_rename_old_saves(f->profile, kp_flow_rename_old_save, f)) f->host.save_profile(f->host.ctx);
-	kp_glue_saves(f->ui, f->profile);
+	kp_glue_saves(f->view.ui, f->profile);
 	if (f->flags->mission[0]) {
 		int k;
 		for (k = 0; k < f->data->mission_count; k++) {
@@ -3019,7 +3031,7 @@ int kp_flow_init(KpFlow *f, char *err, size_t err_size)
 		return kp_flow_watch(f, f->flags->watch, err, err_size);
 	}
 	if (f->flags->autotest) return 0; /* the autotest starts its games itself */
-	kp_glue_init(&f->glue, f->ui, f->profile, now_ms(f));
+	kp_glue_init(&f->glue, f->view.ui, f->profile, now_ms(f));
 	f->glue_on = 1;
 	netplay_open(f);
 	/* View Intro plays the logo and the intro the pack has */
@@ -3039,13 +3051,13 @@ void kp_flow_free(KpFlow *f)
 	netplay_close(f);
 	if (f->glue_on) kp_glue_free(&f->glue);
 	f->glue_on = 0;
-	if (f->ui) kp_ui_free(f->ui);
-	f->ui = NULL;
+	if (f->view.ui) kp_ui_free(f->view.ui);
+	f->view.ui = NULL;
 	free_locale(f);
-	free(f->rep_tail);
-	f->rep_tail = NULL;
-	if (f->replay_play) kp_rep_free(f->replay_play);
-	free(f->replay_play);
-	f->replay_play = NULL;
+	free(f->replay.tail);
+	f->replay.tail = NULL;
+	if (f->replay.play) kp_rep_free(f->replay.play);
+	free(f->replay.play);
+	f->replay.play = NULL;
 	kp_flow_custom_close(f);
 }

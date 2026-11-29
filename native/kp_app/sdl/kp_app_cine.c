@@ -57,7 +57,7 @@ static void fetch_drop(KpApp *a)
 static void host_begin(void *ctx)
 {
 	KpApp *a = (KpApp *)ctx;
-	if (a->flow.ui) kp_ui_music_stop(a->flow.ui);
+	if (a->flow.view.ui) kp_ui_music_stop(a->flow.view.ui);
 	kp_audio_stop_all(&a->audio);
 	kp_input_focus(a, 0);
 	SDL_HideCursor();
@@ -76,7 +76,7 @@ static void host_end(void *ctx)
  * silence included). */
 static int play_sound(KpApp *a, SDL_IOStream *io, const char *name)
 {
-	float g = kp_audio_gain(a->flow.ui ? kp_ui_music_level(a->flow.ui) : 0);
+	float g = kp_audio_gain(a->flow.view.ui ? kp_ui_music_level(a->flow.view.ui) : 0);
 	if (io && MIX_SetTrackIOStream(a->audio.cine, io, true) && MIX_SetTrackGain(a->audio.cine, g)
 		&& MIX_PlayTrack(a->audio.cine, 0)) {
 		return 1;
@@ -173,7 +173,7 @@ static void movie_subtitles(KpApp *a, KpCineMovie *m, const char *movie)
 {
 	const char *locales[3];
 	int count = 0, k, j;
-	if (a->flow.text.locale[0] && strcmp(a->flow.text.locale, KP_LOCALE_BASE) != 0) locales[count++] = a->flow.text.locale;
+	if (a->flow.language.text.locale[0] && strcmp(a->flow.language.text.locale, KP_LOCALE_BASE) != 0) locales[count++] = a->flow.language.text.locale;
 	if (kp_res_text_locale(a->res)[0]) locales[count++] = kp_res_text_locale(a->res);
 	locales[count++] = KP_LOCALE_BASE;
 	for (k = 0; k < count; k++) {
@@ -368,7 +368,7 @@ static int caption_upload(KpApp *a, const KpCineSubs *subs, int cue, int32_t rw,
 	float rect[4];
 	int32_t margin, top;
 	kp_gfx_video_caption(a->gfx, NULL, 0, 0, NULL);
-	if (!a->flow.ui || kp_ui_vector_fonts(a->flow.ui, &files, &sizes) < 1) {
+	if (!a->flow.view.ui || kp_ui_vector_fonts(a->flow.view.ui, &files, &sizes) < 1) {
 		if (!a->cine.caption_no_font) SDL_Log("cinematics: no font for the subtitles (ui.kpd's VFNT)");
 		a->cine.caption_no_font = 1;
 		return -1;
@@ -424,8 +424,8 @@ static void draw(KpApp *a, const KpVideoPicture *pic)
 	double sx, sy, s;
 	int32_t rw, rh;
 	if (!clip) return;
-	sx = (double)a->flow.win_w / clip->shown_w;
-	sy = (double)a->flow.win_h / clip->shown_h;
+	sx = (double)a->flow.screen.win_w / clip->shown_w;
+	sy = (double)a->flow.screen.win_h / clip->shown_h;
 	s = sx < sy ? sx : sy;
 	rw = (int32_t)((double)clip->shown_w * s + 0.5);
 	rh = (int32_t)((double)clip->shown_h * s + 0.5);
@@ -434,10 +434,10 @@ static void draw(KpApp *a, const KpVideoPicture *pic)
 	memset(&f, 0, sizeof f);
 	f.win_w = rw;
 	f.win_h = rh;
-	f.win_x = a->flow.win_x + (a->flow.win_w - rw) / 2;
-	f.win_y = a->flow.win_y + (a->flow.win_h - rh) / 2;
-	f.full_w = a->flow.full_w;
-	f.full_h = a->flow.full_h;
+	f.win_x = a->flow.screen.win_x + (a->flow.screen.win_w - rw) / 2;
+	f.win_y = a->flow.screen.win_y + (a->flow.screen.win_h - rh) / 2;
+	f.full_w = a->flow.screen.full_w;
+	f.full_h = a->flow.screen.full_h;
 	caption(a, rw, rh);
 	kp_gfx_video(a->gfx, pic, last ? clip->width : 0, last ? clip->height : 0, &f);
 }
@@ -483,19 +483,19 @@ static uint8_t *gpu_picture(KpApp *a, KpCinePlayer *p, int32_t *w, int32_t *h)
 	KpVideoPicture pic;
 	KpGfxFrame f;
 	uint8_t *got;
-	*w = clip->width < a->flow.full_w ? clip->width : a->flow.full_w;
-	*h = clip->height < a->flow.full_h ? clip->height : a->flow.full_h;
+	*w = clip->width < a->flow.screen.full_w ? clip->width : a->flow.screen.full_w;
+	*h = clip->height < a->flow.screen.full_h ? clip->height : a->flow.screen.full_h;
 	if (!a->gfx || *w <= 0 || *h <= 0 || kp_cine_picture(p, &pic) != 0) return NULL;
 	if (!(got = (uint8_t *)malloc((size_t)*w * (size_t)*h * 4))) return NULL;
 	memset(&f, 0, sizeof f);
 	f.win_x = 0;
-	f.win_y = a->flow.full_h - clip->height; /* the picture's row r at the window's GL row full_h - 1 - r */
+	f.win_y = a->flow.screen.full_h - clip->height; /* the picture's row r at the window's GL row full_h - 1 - r */
 	f.win_w = clip->width;
 	f.win_h = clip->height;
-	f.full_w = a->flow.full_w;
-	f.full_h = a->flow.full_h;
+	f.full_w = a->flow.screen.full_w;
+	f.full_h = a->flow.screen.full_h;
 	kp_gfx_video(a->gfx, &pic, clip->width, clip->height, &f);
-	if (kp_gfx_read_window(a->gfx, 0, a->flow.full_h - *h, *w, *h, got) != 0) {
+	if (kp_gfx_read_window(a->gfx, 0, a->flow.screen.full_h - *h, *w, *h, got) != 0) {
 		free(got);
 		return NULL;
 	}
