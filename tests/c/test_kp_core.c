@@ -37,6 +37,26 @@ static void int_wrap(KpT *T)
 	kp_t_eq(T, (uint32_t)(0u - u(1)), 4294967295LL, "neg");
 }
 
+/* kp_s8 and kp_s16 (one sign extension each) against the definition: the low bits as a two's complement number, under
+ * any high bits. */
+static void int_signed_views_take_every_low_part(KpT *T)
+{
+	static const uint32_t HIGH[] = { 0, 0x10000u, 0x7fff0000u, 0xabcd0000u, 0xffff0000u };
+	size_t h;
+	for (h = 0; h < sizeof HIGH / sizeof HIGH[0]; h++) {
+		uint32_t v;
+		int bad8 = 0, bad16 = 0;
+		for (v = 0; v <= 0xffffu; v++) {
+			int32_t want16 = v >= 0x8000u ? (int32_t)v - 0x10000 : (int32_t)v;
+			int32_t want8 = (v & 0xffu) >= 0x80u ? (int32_t)(v & 0xffu) - 0x100 : (int32_t)(v & 0xffu);
+			bad16 += kp_s16(HIGH[h] | v) != want16;
+			bad8 += kp_s8(HIGH[h] | v) != want8; /* bits 8..15 of v are high bits to kp_s8 */
+		}
+		kp_t_eq(T, bad16, 0, "s16 under high bits 0x%08x", HIGH[h]);
+		kp_t_eq(T, bad8, 0, "s8 under high bits 0x%08x", HIGH[h]);
+	}
+}
+
 static void int_mul_boundaries(KpT *T)
 {
 	kp_t_eq(T, kp_mul(0xFFFFFFFFu, 0xFFFFFFFFu), 1, NULL);
@@ -928,6 +948,7 @@ static const KpTest TESTS[] = {
 	{ "runner_deals_weighed_loops", runner_deals_weighed_loops, 0 },
 	{ "utf8_decodes_strictly", utf8_decodes_strictly, 0 },
 	{ "int_wrap", int_wrap, 0 },
+	{ "int_signed_views_take_every_low_part", int_signed_views_take_every_low_part, 0 },
 	{ "int_mul_boundaries", int_mul_boundaries, 0 },
 	{ "int_mul_matches_uint64", int_mul_matches_uint64, 0 },
 	{ "int_division_truncates", int_division_truncates, 0 },

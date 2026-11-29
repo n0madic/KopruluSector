@@ -280,6 +280,26 @@ cycles 30.2 G → 29.5 G (−2.4 % and −3.0 %) with 1 % more instructions (the
 `int64_t` (a `TODO` in `kp_game.h`): most of their writes are not masked yet. Not measured on the Fold7 (no device
 attached).
 
+**2026-11-29, the local search's walks.** A profile of `bench_200` put 63 % of its time in the local path search:
+its two collectors (`unit_side` 18 %, `terrain_side` 12 %), the node expansion and the swept areas. The walks are short
+(one run: 33,426 collections, about 20 index entries walked per unit side with 6.6 % of them kept, 10 contours per
+terrain side with 4.7 % kept), so they cost the predictor's misses and loads waiting on loads (Instruments' CPU
+Counters: about a quarter of the slots discarded), not their length. Three changes, each with the same results:
+`kp_s16` and `kp_s8` (`kp_int.h`) take the form compilers emit as one sign extension (the comparison's form was five
+instructions, and the core calls them everywhere); the bisections of the contours, the local edges and the spatial
+index probe the same records without branches; and `unit_side` tests a run of 64 entries without a branch, notes the
+ones taken and then handles those in order (half the entries are not their unit's end, an outcome the predictor cannot
+learn). On the Mac (M4 Max, ThinLTO, `/usr/bin/time -l`, medians of four interleaved runs of `kp_bench ... 20`):
+`bench_200` 5.60 → 5.07 G cycles (−9.5 %, mean step 0.075 → 0.068 ms), `bench_combat` 5.61 → 5.23 G (−6.8 %),
+`test_save`'s heaviest campaign shard 99.1 → 94.7 G (−4.5 %, most of its time in the dump); the web build under Node,
+15 runs: `bench_200` mean 0.101 → 0.095 ms, `bench_combat` 0.096 → 0.089 ms. Tried and left
+out: a bisection of the swept columns (4 % fewer instructions, no fewer cycles, slower on wasm), runs in
+`terrain_side` (its test is predictable), contour records narrowed to 8 bytes (they sit in the caches already) and a
+per-search cache of the index entries' ends and cross ranges (−1.8 % for 40 KB of state). The walks stay linear in the
+units along a band across the whole map, which is what makes the capacity scenario cost nineteen times `bench_200`; a
+grid over the index would change that (a `TODO` in `kp_local_search.c`). Not measured on the Fold7 or at the capacity
+(its scenario is not kept).
+
 ### Step 6: the mission manager
 
 `game/simulation/manager.lua` is the one owner of a mission's native game (plan D7, D8; ADR 0008 §6): it starts and

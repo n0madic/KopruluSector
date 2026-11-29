@@ -121,19 +121,23 @@ static int64_t insert_edge(KpGame *g, KpEdgeArray *a, int64_t cursor, int64_t ax
 	return p;
 }
 
-/* SearchEdgeAxis 0x48b720 (with flag 1). */
-static int64_t first_from(const Edges *a, int64_t v)
+/* The bisection of SearchEdgeAxis 0x48b720 and the Find*Edge searches: the first record whose doubled axis (16-bit)
+ * is above key, probing the original's records ((low + high) / 2). Without branches: each probe's outcome is a coin
+ * toss to the predictor. */
+static int64_t axis_bisect(const int64_t *axis, int64_t count, int64_t key)
 {
-	int64_t key, low = 0, high = a->count;
-	if (a->count == 0) return 0;
-	key = kp_s16v(v * 2 - 1);
+	int64_t low = 0, high = count;
 	while (low < high) {
 		int64_t mid = (low + high) / 2;
-		if (key >= kp_s16v(a->axis[mid] * 2)) low = mid + 1;
-		else high = mid;
+		int above = key < kp_s16v(axis[mid] * 2);
+		low = above ? low : mid + 1;
+		high = above ? mid : high;
 	}
 	return high;
 }
+
+/* SearchEdgeAxis 0x48b720 (with flag 1). */
+static int64_t first_from(const Edges *a, int64_t v) { return axis_bisect(a->axis, a->count, kp_s16v(v * 2 - 1)); }
 
 /* CollectLocalTerrainContours 0x488600. keep_y: y_range, else x_range. */
 static void terrain_side(KpGame *g, int d, int64_t from, int64_t limit, int keep_y)
@@ -145,11 +149,13 @@ static void terrain_side(KpGame *g, int d, int64_t from, int64_t limit, int keep
 	int64_t cursor = 0, k;
 	for (k = first_from(&src, from); k <= src.count - 1; k++) {
 		int64_t s, t;
-		int keep;
+		int before, after, keep;
 		if (src.axis[k] > limit) break;
 		s = e[kp_band(src.info[k], 3)] + src.start[k];
 		t = e[kp_band(kp_shrv(src.info[k], 2), 3)] + src.stop[k];
-		keep = keep_y ? (s <= lg->bottom && t >= lg->top) : (s <= lg->right && t >= lg->left);
+		before = s <= (keep_y ? lg->bottom : lg->right);
+		after = t >= (keep_y ? lg->top : lg->left);
+		keep = before & after;
 		if (keep) cursor = insert_edge(g, dst, cursor, src.axis[k], src.start[k], src.stop[k], src.dir[k], src.info[k]);
 	}
 }
@@ -200,16 +206,12 @@ int kp_units_collide(KpGame *g, int64_t a, int64_t b)
 /* spatial.search (inclusive): the first entry whose coordinate is >= v. */
 static int64_t spatial_search(const int32_t *at, int64_t count, int64_t v)
 {
-	int64_t key = v * 2 - 1, low = 0, high = count, sum = count;
-	while (low < high) {
-		int64_t mid = sum / 2;
-		if (key < (int64_t)at[mid] * 2) {
-			sum = mid + low;
-			high = mid;
-		} else {
-			low = mid + 1;
-			sum = mid + 1 + high;
-		}
+	int64_t key = v * 2 - 1, low = 0, high = count;
+	while (low < high) { /* without branches, as axis_bisect */
+		int64_t mid = (low + high) / 2;
+		int above = key < (int64_t)at[mid] * 2;
+		low = above ? low : mid + 1;
+		high = above ? mid : high;
 	}
 	return high;
 }
@@ -221,7 +223,10 @@ static int64_t spatial_at(KpGame *g, const int32_t *cross_at, int64_t i)
 	return cross_at[i];
 }
 
-/* One side of AddLocalUnitEdges 0x488910. keep_y: y_range, else x_range. */
+/* One side of AddLocalUnitEdges 0x488910. keep_y: y_range, else x_range.
+ * TODO: the walk takes every entry in a band across the whole map, so its cost grows with the units on that band; a
+ * grid over the index, built per search with the index's order checked, would visit only the window's units (sorted
+ * back into the walk's order before insert_edge). */
 static void unit_side(KpGame *g, int d, const int32_t *at, const int16_t *units, int64_t from, int64_t limit,
 	int inclusive_limit, const int16_t *field, const int32_t *cross_at, const int16_t *c_lo, const int16_t *c_hi,
 	int keep_y)
@@ -230,18 +235,37 @@ static void unit_side(KpGame *g, int d, const int32_t *at, const int16_t *units,
 	KpLocalGeometry *lg = &g->pathing.lg;
 	KpEdgeArray *dst = &lg->loc[d];
 	const int64_t *e = lg->ext;
-	int64_t count = g->spatial.count, k;
-	for (k = spatial_search(at, count, from); k <= count - 1; k++) {
-		int64_t n;
-		if ((inclusive_limit && at[k] > limit) || (!inclusive_limit && at[k] >= limit)) break;
-		n = units[k];
-		if (n >= 1 && n <= KP_UNITS && field[n] == k) { /* n outside 1..KP_UNITS matches no entry */
-			int64_t start = kp_s16v(spatial_at(g, cross_at, c_lo[n])), stop = kp_s16v(spatial_at(g, cross_at, c_hi[n]));
-			int keep = keep_y ? (kp_s16v(e[2] + start) <= lg->bottom && kp_s16v(e[0] + stop) >= lg->top)
-							  : (kp_s16v(e[1] + start) <= lg->right && kp_s16v(e[3] + stop) >= lg->left);
-			if (keep && (n == lg->target || kp_path_obstacle(g, n, lg->unit)))
-				insert_edge(g, dst, 0, kp_s16v(at[k]), start, stop, UNIT_EDGES[d][0], UNIT_EDGES[d][1]);
+	/* The cross axis's test: the bounds' ends moved by two extents against the geometry's two sides (insert_edge
+	 * changes none of them). */
+	const int64_t lo_ext = keep_y ? e[2] : e[1], hi_ext = keep_y ? e[0] : e[3];
+	const int64_t far = keep_y ? lg->bottom : lg->right, near = keep_y ? lg->top : lg->left;
+	int64_t count = g->spatial.count, last = inclusive_limit ? limit : limit - 1, k = spatial_search(at, count, from);
+	/* The walk goes in runs of RUN entries: a run's entries are tested without a branch and the ones taken (their
+	 * unit's `field` end, kept or with a cross index outside the arrays) noted in order, then those are handled in
+	 * that order. About half the entries are not their unit's `field` end, and which entries are taken is an outcome
+	 * the predictor cannot learn. */
+	enum { RUN = 64 };
+	int16_t hit[RUN];
+	while (k <= count - 1 && at[k] <= last) {
+		int64_t run_end = k + RUN < count ? k + RUN : count, j = k, taken = 0, h;
+		for (; j < run_end && at[j] <= last; j++) {
+			int64_t n = units[j], m = (uint64_t)(n - 1) < KP_UNITS ? n : 0; /* n outside 1..KP_UNITS matches no entry */
+			int64_t lo = c_lo[m], hi = c_hi[m];
+			int lo_out = (uint64_t)lo >= KP_SPATIAL_CAPACITY, hi_out = (uint64_t)hi >= KP_SPATIAL_CAPACITY;
+			int64_t start = kp_s16v(cross_at[lo_out ? 0 : lo]), stop = kp_s16v(cross_at[hi_out ? 0 : hi]);
+			int real = m != 0, its_end = field[m] == j, before = kp_s16v(lo_ext + start) <= far;
+			int after = kp_s16v(hi_ext + stop) >= near, keep = before & after, out = lo_out | hi_out;
+			hit[taken] = (int16_t)(j - k);
+			taken += real & its_end & (keep | out);
 		}
+		for (h = 0; h < taken; h++) {
+			int64_t i = k + hit[h], n = units[i];
+			int64_t start = kp_s16v(spatial_at(g, cross_at, c_lo[n])), stop = kp_s16v(spatial_at(g, cross_at, c_hi[n]));
+			int before = kp_s16v(lo_ext + start) <= far, after = kp_s16v(hi_ext + stop) >= near;
+			if ((before & after) && (n == lg->target || kp_path_obstacle(g, n, lg->unit)))
+				insert_edge(g, dst, 0, kp_s16v(at[i]), start, stop, UNIT_EDGES[d][0], UNIT_EDGES[d][1]);
+		}
+		k = j;
 	}
 }
 
@@ -277,14 +301,9 @@ static int overlaps(KpGame *g, const Edges *a, int64_t k, int64_t a1, int64_t a2
 static int64_t edge_before(KpGame *g, int d, int64_t pos, int64_t a1, int64_t a2, int64_t limit)
 {
 	Edges a = act(g, d);
-	int64_t e = g->pathing.lg.ext[d], key, low = 0, high = a.count, k;
+	int64_t e = g->pathing.lg.ext[d], high, k;
 	if (a.count == 0) return NONE;
-	key = kp_s16v((pos - e) * 2 + 1);
-	while (low < high) {
-		int64_t mid = (low + high) / 2;
-		if (key >= kp_s16v(a.axis[mid] * 2)) low = mid + 1;
-		else high = mid;
-	}
+	high = axis_bisect(a.axis, a.count, kp_s16v((pos - e) * 2 + 1));
 	limit = kp_s16v(limit - e);
 	for (k = high - 1; k >= 0; k--) {
 		if (a.axis[k] < limit) return NONE;
@@ -296,15 +315,7 @@ static int64_t edge_before(KpGame *g, int d, int64_t pos, int64_t a1, int64_t a2
 static int64_t edge_after(KpGame *g, int d, int64_t pos, int64_t a1, int64_t a2, int64_t limit)
 {
 	Edges a = act(g, d);
-	int64_t e = g->pathing.lg.ext[d], low = 0, high = a.count, k;
-	if (a.count != 0) {
-		int64_t key = kp_s16v((pos - e) * 2 - 1);
-		while (low < high) {
-			int64_t mid = (low + high) / 2;
-			if (key >= kp_s16v(a.axis[mid] * 2)) low = mid + 1;
-			else high = mid;
-		}
-	}
+	int64_t e = g->pathing.lg.ext[d], high = axis_bisect(a.axis, a.count, kp_s16v((pos - e) * 2 - 1)), k;
 	if (high == a.count) return NONE;
 	limit = kp_s16v(limit - e);
 	for (k = high; k <= a.count - 1; k++) {

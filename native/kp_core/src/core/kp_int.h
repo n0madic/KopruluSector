@@ -11,9 +11,10 @@
 
 #define KP_S32_MIN (-2147483647 - 1)
 
-/* Signed views of the low bits. */
-static inline int32_t kp_s8(uint32_t x) { x &= 0xffu; return x >= 0x80u ? (int32_t)x - 0x100 : (int32_t)x; }
-static inline int32_t kp_s16(uint32_t x) { x &= 0xffffu; return x >= 0x8000u ? (int32_t)x - 0x10000 : (int32_t)x; }
+/* Signed views of the low bits: the sign bit flipped then taken away, which compilers emit as one sign extension
+ * (the comparison's form took five instructions, a compare, a select and a bit-field insert among them). */
+static inline int32_t kp_s8(uint32_t x) { return (int32_t)((x & 0xffu) ^ 0x80u) - 0x80; }
+static inline int32_t kp_s16(uint32_t x) { return (int32_t)((x & 0xffffu) ^ 0x8000u) - 0x8000; }
 static inline int32_t kp_s32(uint32_t x)
 {
 	return x >= 0x80000000u ? (int32_t)(x - 0x80000000u) + KP_S32_MIN : (int32_t)x;
