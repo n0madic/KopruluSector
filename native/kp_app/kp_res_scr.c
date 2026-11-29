@@ -11,6 +11,7 @@
 #include "kp_scr.h"
 #include "kp_sha256.h"
 #include "kp_smk.h"
+#include "kp_text.h"
 #include "kp_webm.h"
 #include "zlib.h"
 
@@ -352,13 +353,8 @@ static const char *extension(const char *key)
 /* rebuild.remastered_xml: RC3.xml's strings carry escapes of their own */
 static int is_rc3(const char *path, size_t len)
 {
-	size_t n = strlen(RC3_SUFFIX), i;
-	if (len < n) return 0;
-	for (i = 0; i < n; i++) {
-		char c = path[len - n + i];
-		if ((c >= 'A' && c <= 'Z' ? (char)(c + 32) : c) != RC3_SUFFIX[i]) return 0;
-	}
-	return 1;
+	size_t n = strlen(RC3_SUFFIX);
+	return len >= n && kp_ascii_ncasecmp(path + len - n, RC3_SUFFIX, n) == 0;
 }
 
 /* How an install's XML is read (kp_scr_xml_strings) */

@@ -6,7 +6,6 @@
  * speech's lengths and rates (Remastered's own recordings). */
 #include "kp_test_app.h"
 
-#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +18,7 @@
 #include "kp_files.h"
 #include "kp_map_preview.h"
 #include "kp_sha256.h"
+#include "kp_text.h"
 #include "../../native/kp_core/src/core/kp_campaign.h"
 #include "../../native/kp_core/src/core/kp_chk.h"
 #include "../../native/kp_core/src/core/kp_derive.h"
@@ -67,13 +67,8 @@ typedef struct {
 
 static int same_name(const char *a, const char *b)
 {
-	for (; *a && *b; a++, b++) {
-		int x = *a == '/' ? '\\' : (unsigned char)*a, y = *b == '/' ? '\\' : (unsigned char)*b;
-		if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
-		if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
-		if (x != y) return 0;
-	}
-	return *a == *b;
+	for (; *a && *b && kp_ascii_path_char(*a) == kp_ascii_path_char(*b); a++, b++) {}
+	return !*a && !*b;
 }
 
 static uint8_t *source_read(void *ctx, const char *name, size_t *size, char *err, size_t err_size)
@@ -1067,7 +1062,7 @@ static void derived_terrain_is_the_originals(KpT *T)
 		if (m) { /* the game's graph: the mission's RGNS, built from the flags with the console's strips */
 			const KpJson *game;
 			snprintf(cname, sizeof cname, "%s", c->directories[row] + strlen("campaign\\"));
-			for (d = 0; cname[d]; d++) cname[d] = cname[d] == '\\' ? '/' : (char)tolower((unsigned char)cname[d]);
+			kp_ascii_path_key(cname, cname, sizeof cname);
 			game = kp_json_get(ingame, cname);
 			kp_t_ok(T, game != NULL, "%s: no in-game graph %s", path, cname);
 			rgns = m->regions.data.data, rgns_size = m->regions.data.size;

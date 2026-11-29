@@ -10,7 +10,6 @@
 #include "kp_ids.h"
 #include "kp_preview.h"
 
-#include <ctype.h>
 #include <math.h>
 
 #define TERRAN01 "missions/terran/terran01"
@@ -3919,10 +3918,8 @@ static int score_picture_logged(const KpUi *ui, const char *name)
 	int32_t k;
 	for (k = 0; k < ui->image_log.picture_count; k++) {
 		const KpUiFile *f = ui->image_log.pictures[k].file;
-		size_t len = f->path_len, i;
-		if (len < n) continue;
-		for (i = 0; i < n && tolower((unsigned char)f->path[len - n + i]) == name[i]; i++) {}
-		if (i == n) return 1;
+		size_t len = f->path_len;
+		if (len >= n && kp_ascii_ncasecmp(f->path + len - n, name, n) == 0) return 1;
 	}
 	return 0;
 }

@@ -75,12 +75,14 @@ static inline int kp_ascii_ends_with(const char *s, const char *suffix)
 	size_t n = strlen(s), m = strlen(suffix);
 	return n >= m && kp_ascii_casecmp(s + n - m, suffix) == 0;
 }
-/* name in lower case with '/' for '\\', cut at size - 1 bytes (size > 0): the archives' keys (scdata/casc/storage.py
- * normalize). */
+/* A path's byte with the case and the separator ignored: '/' for '\\', the ASCII letters folded. */
+static inline char kp_ascii_path_char(char c) { return c == '\\' ? '/' : kp_ascii_lower(c); }
+/* name in lower case with '/' for '\\', cut at size - 1 bytes (size > 0; out may be name): the archives' keys
+ * (scdata/casc/storage.py normalize). */
 static inline void kp_ascii_path_key(const char *name, char *out, size_t size)
 {
 	size_t i;
-	for (i = 0; name[i] && i + 1 < size; i++) out[i] = name[i] == '\\' ? '/' : kp_ascii_lower(name[i]);
+	for (i = 0; name[i] && i + 1 < size; i++) out[i] = kp_ascii_path_char(name[i]);
 	out[i] = 0;
 }
 

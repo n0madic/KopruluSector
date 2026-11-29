@@ -4,7 +4,6 @@
 #include "kp_text.h"
 #include "kp_ui.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -576,13 +575,12 @@ static int warp_cheat(KpUi *ui, const uint8_t *text)
 	static const struct { const char *prefix; int race, base, expansion; } WARPS[] = { /* 0x4eba18 */
 		{ "terran", 1, 0, 0 }, { "zerg", 0, 1, 0 }, { "protoss", 2, 1, 0 },
 		{ "xterran", 1, 1, 1 }, { "xzerg", 0, 1, 1 }, { "xprotoss", 2, 1, 1 } };
-	size_t k, n, i;
+	size_t k, n = 0;
 	uint16_t mission;
 	if (!(kp_cheats(ui->game) & KP_CHEAT_OPHELIA)) return 0;
 	for (k = 0; k < sizeof WARPS / sizeof WARPS[0]; k++) {
 		n = strlen(WARPS[k].prefix);
-		for (i = 0; i < n && text[i] != 0 && tolower(text[i]) == WARPS[k].prefix[i]; i++) {}
-		if (i == n) break;
+		if (kp_ascii_ncasecmp((const char *)text, WARPS[k].prefix, n) == 0) break;
 	}
 	if (k == sizeof WARPS / sizeof WARPS[0]) return 0;
 	if (kp_ui_warp_mission(ui, (const char *)text + n, WARPS[k].race, WARPS[k].base, WARPS[k].expansion, &mission)
@@ -602,7 +600,7 @@ static int process_cheat(KpUi *ui, const uint8_t *text, int64_t *flags)
 	size_t n = strlen((const char *)text), at = CHEA_HEADER, k;
 	uint32_t count, c;
 	if (n > 255) n = 255;
-	for (k = 0; k < n; k++) low[k] = (char)tolower(text[k]);
+	for (k = 0; k < n; k++) low[k] = kp_ascii_lower((char)text[k]);
 	low[n] = 0;
 	ui->input.reseed = 1;
 	if (ui->cheats == NULL) return 0;

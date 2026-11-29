@@ -3455,6 +3455,11 @@ static void ascii_compares_fold_only_ascii_letters(KpT *T)
 	kp_t_ok(T, strcmp(key, "rez/gluscore.bin") == 0, "%s", key);
 	kp_ascii_path_key("ABCDEFGHIJKLMNOPQRS", key, 5);
 	kp_t_ok(T, strcmp(key, "abcd") == 0, "cut at size - 1: %s", key);
+	snprintf(key, sizeof key, "Maps\\Replays\\LastReplay.REP");
+	kp_ascii_path_key(key, key, sizeof key);
+	kp_t_ok(T, strcmp(key, "maps/replays/lastreplay.rep") == 0, "in place: %s", key);
+	kp_t_ok(T, kp_ascii_path_char('\\') == '/' && kp_ascii_path_char('/') == '/' && kp_ascii_path_char('Q') == 'q'
+		&& kp_ascii_path_char('\xc9') == '\xc9' && kp_ascii_path_char(':') == ':', "only the separator and 'A'..'Z' change");
 }
 
 /* A character with no glyph has no width and its text goes on, in the drawing as in the measuring; a stray byte whose

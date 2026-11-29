@@ -57,18 +57,8 @@ static int parse_dialogs(KpUi *ui, const uint8_t *data, size_t size)
 	return 0;
 }
 
-static int path_equal(const char *a, size_t n, const char *b)
-{
-	size_t i;
-	if (strlen(b) != n) return 0;
-	for (i = 0; i < n; i++) {
-		char x = a[i], y = b[i];
-		if (x >= 'A' && x <= 'Z') x = (char)(x + 32);
-		if (y >= 'A' && y <= 'Z') y = (char)(y + 32);
-		if (x != y) return 0;
-	}
-	return 1;
-}
+/* Whether a (n bytes) is b with the ASCII letters folded. */
+static int path_equal(const char *a, size_t n, const char *b) { return strlen(b) == n && kp_ascii_ncasecmp(a, b, n) == 0; }
 
 const KpUiFile *kp_ui_file(const KpUiFile *files, int count, const char *path)
 {

@@ -5,11 +5,12 @@
  */
 #include "kp_present_internal.h"
 
-#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "kp_text.h"
 
 #define ASSET_RECORD (KP_HD_UI_PATH + 8)
 #define FRAME_RECORD 18
@@ -74,7 +75,7 @@ done:
 	return rc;
 }
 
-static int path_char(char c) { return c == '/' ? '\\' : tolower((unsigned char)c); }
+static int path_char(char c) { return c == '/' ? '\\' : kp_ascii_lower(c); }
 
 /* A record's NUL-padded lowercase path is path (len bytes, case and the separator ignored). */
 static int path_is(const uint8_t *r, const char *path, size_t len)

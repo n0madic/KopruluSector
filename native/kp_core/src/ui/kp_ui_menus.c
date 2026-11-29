@@ -2056,8 +2056,6 @@ static const struct { int16_t control; uint16_t label; uint8_t shown; } INFO_LIN
 
 static KpUiCreate *cr(KpUi *ui) { return &ui->menus.create; }
 
-static unsigned char ascii_upper(unsigned char ch) { return ch >= 'a' && ch <= 'z' ? (unsigned char)(ch - 32) : ch; }
-
 static uint32_t record16(const uint8_t *r, int at) { return (uint32_t)r[at] | (uint32_t)r[at + 1] << 8; }
 
 static uint32_t record32(const uint8_t *r, int at) { return record16(r, at) | record16(r, at + 2) << 16; }
@@ -2120,12 +2118,9 @@ static int selected_entry(KpUi *ui)
 static int select_text(KpUi *ui, int32_t list, const char *text)
 {
 	int n = kp_ui_list_count(ui, list), k;
-	for (k = 0; k < n && text[0] != 0; k++) {
-		const uint8_t *t = kp_ui_list_text(ui, list, k);
-		size_t i;
-		if (t[0] == 0) continue;
-		for (i = 0; text[i] != 0 && ascii_upper(t[i]) == ascii_upper((unsigned char)text[i]); i++) {}
-		if (text[i] == 0) {
+	size_t len = strlen(text);
+	for (k = 0; k < n && len != 0; k++) {
+		if (kp_ascii_ncasecmp((const char *)kp_ui_list_text(ui, list, k), text, len) == 0) {
 			kp_ui_list_select(ui, list, k);
 			return k;
 		}
@@ -2596,12 +2591,9 @@ static int saved_speed(KpUi *ui)
 {
 	const char *saved = cr(ui)->game_speed;
 	int k;
-	size_t i;
 	for (k = 0; saved[0] != 0 && k < SPEEDS; k++) {
 		const uint8_t *name = kp_ui_tbl(ui, KP_UI_GLUALL, (uint16_t)(STR_SPEED_FIRST + k));
-		if (name == NULL) continue;
-		for (i = 0; saved[i] != 0 && ascii_upper((unsigned char)saved[i]) == ascii_upper(name[i]); i++) {}
-		if (saved[i] == 0 && name[i] == 0) return k;
+		if (name != NULL && kp_ascii_casecmp(saved, (const char *)name) == 0) return k;
 	}
 	return SPEED_DEFAULT;
 }
@@ -2780,8 +2772,7 @@ static void folder_label_draw(KpUi *ui, KpUiControl *c, int32_t x, int32_t y, co
 static int map_extension(const char *name)
 {
 	const char *dot = strrchr(name, '.');
-	return dot != NULL && ascii_upper((unsigned char)dot[1]) == 'S' && ascii_upper((unsigned char)dot[2]) == 'C'
-		&& (ascii_upper((unsigned char)dot[3]) == 'X' || ascii_upper((unsigned char)dot[3]) == 'M') && dot[4] == 0;
+	return dot != NULL && (kp_ascii_casecmp(dot, ".scx") == 0 || kp_ascii_casecmp(dot, ".scm") == 0);
 }
 
 /* RefreshMapList 0x455f50 (the dialog's code 0x405, its slides ended): the list filled (AddMapListItem 0x455810), the
@@ -2825,10 +2816,8 @@ static void refresh_list_at(KpUi *ui, const char *select)
 		kp_ui_list_set_data(ui, m->map_list, at, (uint32_t)k);
 		if (select != NULL) {
 			if (chosen < 0 && e->kind == KP_UI_ENTRY_REPLAY && strcmp(e->file, select) == 0) chosen = at;
-		} else if (chosen < 0 && c->preselect[0] != 0) {
-			size_t n = strlen(e->label), i;
-			for (i = 0; i < n && ascii_upper((unsigned char)c->preselect[i]) == ascii_upper((unsigned char)e->label[i]); i++) {}
-			if (i == n) chosen = at; /* _strnicmp(preselect, name, strlen(name)) */
+		} else if (chosen < 0 && c->preselect[0] != 0 && kp_ascii_ncasecmp(c->preselect, e->label, strlen(e->label)) == 0) {
+			chosen = at; /* _strnicmp(preselect, name, strlen(name)) */
 		}
 		if (first_map < 0 && e->kind != KP_UI_ENTRY_FOLDER && e->kind != KP_UI_ENTRY_UP && map_extension(e->file)) first_map = at;
 	}
