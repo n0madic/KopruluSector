@@ -511,8 +511,12 @@ KpGame *kp_start(const KpStartInput *in, KpError *err)
 	const KpMission *m = in->mission;
 	KpRuleEffects *effects = NULL;
 	Relation *nydus = NULL, *addons = NULL;
-	KpImages *volatile w = NULL; /* set before the setjmp below, read after a failure */
-	KpGame *volatile g = NULL;
+	/* what the failure path frees, read after the setjmp below: volatile for GCC's -Wclobbered; the work itself goes
+	 * through w and g, each set once */
+	KpImages *volatile made_w = NULL;
+	KpGame *volatile made_g = NULL;
+	KpImages *w;
+	KpGame *g;
 	KpTry t;
 	int64_t local_player;
 	int lobby;
@@ -535,8 +539,10 @@ KpGame *kp_start(const KpStartInput *in, KpError *err)
 	}
 	/* game.new: the images world, then the game over it. */
 	w = kp_images_new(in->dat, in->grp, in->script, in->rng, err);
+	made_w = w;
 	if (!w) goto failed;
 	g = kp_game_new(w, in->rng);
+	made_g = g;
 	if (!g) {
 		snprintf(err->msg, sizeof err->msg, "start: out of memory");
 		goto failed;
@@ -615,8 +621,8 @@ KpGame *kp_start(const KpStartInput *in, KpError *err)
 	if (in->ai_bins && kp_mission_check_ai(m, in->ai_bins, err) != 0) goto failed;
 	kp_images_begin(w, &t);
 	if (setjmp(t.buf)) {
-		kp_images_end(w, &t);
-		snprintf(err->msg, sizeof err->msg, "%s", w->error);
+		kp_images_end(made_w, &t);
+		snprintf(err->msg, sizeof err->msg, "%s", made_w->error);
 		goto failed;
 	}
 	music_rotation(g, in);
@@ -637,8 +643,8 @@ failed:
 	free(effects);
 	free(nydus);
 	free(addons);
-	if (g) kp_game_free(g);
-	else if (w) kp_images_free(w);
+	if (made_g) kp_game_free(made_g);
+	else if (made_w) kp_images_free(made_w);
 	return NULL;
 }
 

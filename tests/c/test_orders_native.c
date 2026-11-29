@@ -745,6 +745,7 @@ static KpJson *animation_boundary(KpT *T, Fixture *fx, const KpJson *c)
 	KpTry t;
 	KpImages *w;
 	volatile int stopped = 0;
+	int caught; /* stopped after the longjmp's return: one read of the volatile */
 	int64_t n;
 	fixture_opts(&f);
 	f.animation = in(c, "main_animation", 0);
@@ -762,7 +763,8 @@ static KpJson *animation_boundary(KpT *T, Fixture *fx, const KpJson *c)
 	kp_images_end(w, &t);
 	w->has_play_probe = 0;
 	fx->g->probe_hook = NULL;
-	kp_t_ok(T, stopped && strcmp(w->error, STOP) == 0, "%s", stopped ? w->error : "no iscript call");
+	caught = stopped;
+	kp_t_ok(T, caught && strcmp(w->error, STOP) == 0, "%s", caught ? w->error : "no iscript call");
 	w->error[0] = '\0';
 	n = fx->unit;
 	r = list(fx);

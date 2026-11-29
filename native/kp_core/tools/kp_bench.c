@@ -150,6 +150,7 @@ static int dumps(int argc, char **argv)
 	volatile double step_ms = 0, crcs_ms = 0, hash_ms = 0;
 	volatile uint32_t mix = 0, text = 0; /* the hashes and the text dumps' CRCs over the run (both drawn and not) */
 	volatile int every = argc > 2 ? atoi(argv[2]) : DUMP_EVERY;
+	int64_t taken; /* count once the run is over: one read of the volatile */
 	int k, j;
 	size_t total;
 	if (argc < 2 || every < 1) {
@@ -194,13 +195,14 @@ static int dumps(int argc, char **argv)
 		}
 	}
 	kp_images_end(gr.game.g->w, &t);
+	taken = count;
 	memset(&sizes, 0, sizeof sizes);
 	kp_dump(gr.game.g, 1, dump_size_line, &sizes);
 	for (total = 0, k = 0; k < sizes.count; k++) total += sizes.bytes[k];
 	printf("kp_bench dump %s: %lld steps in %.0f ms; %lld dumps every %d steps: text CRCs %.3f ms each, hash %.3f ms "
 		"each; the last dump %zu bytes; the run's text CRCs %08x, hashes %08x\n", gr.replay.mission,
-		(long long)gr.replay.last, step_ms, (long long)count, every, count ? crcs_ms / (double)count : 0,
-		count ? hash_ms / (double)count : 0, total, (unsigned)text, (unsigned)mix);
+		(long long)gr.replay.last, step_ms, (long long)taken, every, taken ? crcs_ms / (double)taken : 0,
+		taken ? hash_ms / (double)taken : 0, total, (unsigned)text, (unsigned)mix);
 	printf("kp_bench dump bytes by category:");
 	for (k = 0; k < DUMP_SHOWN && k < sizes.count; k++) {
 		int best = -1;
@@ -349,6 +351,7 @@ int main(int argc, char **argv)
 	volatile int count = 0, runs = argc > 3 ? atoi(argv[3]) : 1;
 	double *times, *sorted;
 	volatile double sum = 0;
+	int timed; /* count once the runs are over: one read of the volatile */
 	int64_t *at;
 	if (argc > 1 && strcmp(argv[1], "--glyphs") == 0) return glyphs(argc - 2, argv + 2);
 	if (argc > 1 && strcmp(argv[1], "--dump") == 0) return dumps(argc - 2, argv + 2);
@@ -395,21 +398,22 @@ int main(int argc, char **argv)
 		for (n = rg.g->lists[KP_LIST_ACTIVE].head; n != 0; n = rg.g->u.next[n]) units++;
 		kp_replay_game_free(&rg);
 	}
-	if (count == 0) {
+	timed = count;
+	if (timed == 0) {
 		fprintf(stderr, "kp_bench: %s has no steps to time (last %lld)\n", argv[2], (long long)r.last);
 		return 2;
 	}
-	for (k = 0; k < count; k++) {
+	for (k = 0; k < timed; k++) {
 		sorted[k] = times[k];
 		sum += times[k];
 	}
-	qsort(sorted, (size_t)count, sizeof *sorted, by_value);
+	qsort(sorted, (size_t)timed, sizeof *sorted, by_value);
 	printf("kp_bench %s: %d runs, %d steps, %d active units; mean %.3f ms, median %.3f ms, p99 %.3f ms, max %.3f ms\n",
-		r.mission, runs, count, units, sum / count, sorted[count / 2], sorted[(int)((double)count * 0.99)], sorted[count - 1]);
+		r.mission, runs, timed, units, sum / timed, sorted[timed / 2], sorted[(int)((double)timed * 0.99)], sorted[timed - 1]);
 	printf("kp_bench slowest steps (step: ms):");
-	for (k = 0; k < SLOWEST && k < count; k++) {
+	for (k = 0; k < SLOWEST && k < timed; k++) {
 		int j, best = 0;
-		for (j = 1; j < count; j++) {
+		for (j = 1; j < timed; j++) {
 			if (times[j] > times[best]) best = j;
 		}
 		printf(" %lld: %.3f", (long long)at[best], times[best]);
