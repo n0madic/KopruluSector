@@ -662,6 +662,7 @@ static const uint8_t *core_of(KpT *T, const uint8_t *save, size_t size, size_t *
 	KpError err;
 	const KpKpfSection *core;
 	const uint8_t *data = NULL;
+	*core_size = 0; /* set on every way out: GCC 13 at -O1 cannot tell a failed kp_t_ok does not return */
 	kp_t_ok(T, kp_kpf_parse(&c, save, size, "save", 1, &err) == 0, "%s", err.msg);
 	if ((core = kp_kpf_find(&c, "CORE")) != NULL) {
 		data = core->data;

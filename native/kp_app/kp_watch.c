@@ -305,7 +305,7 @@ int kp_watch_viewer_take(KpWatchViewer *v, const uint8_t **bytes, size_t *size, 
 	int w = v->ready_final || v->status == KP_WATCH_GONE;
 	if (v->status == KP_WATCH_FETCHING || v->status == KP_WATCH_FAILED) return 0;
 	if (v->ready_size == v->taken && v->ready_frames == v->taken_frames && w == v->taken_whole) return 0;
-	*bytes = v->record + v->taken;
+	*bytes = v->record ? v->record + v->taken : NULL; /* no record byte came yet: NULL + 0 is undefined before C2y */
 	*size = v->ready_size - v->taken;
 	*frames = v->ready_frames;
 	*whole = w;

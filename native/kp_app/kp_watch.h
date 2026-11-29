@@ -141,7 +141,8 @@ void kp_watch_viewer_receive(KpWatchViewer *v, const uint8_t *data, size_t size,
 /* The start file once whole (else NULL). */
 const uint8_t *kp_watch_viewer_start(const KpWatchViewer *v, size_t *size);
 /* What the playback has not taken yet: 1 with the new bytes, the frames they let run and whether the record is now
- * whole (the game ended, or the server is gone: then at what came), 0 nothing new. */
+ * whole (the game ended, or the server is gone: then at what came), 0 nothing new. The bytes are NULL when no record
+ * byte came yet (their size 0). */
 int kp_watch_viewer_take(KpWatchViewer *v, const uint8_t **bytes, size_t *size, uint32_t *frames, int *whole);
 
 /* The delay in frames for `seconds` at a frame's `step_ms` (kp_clock_step_ms); 0 for none. */

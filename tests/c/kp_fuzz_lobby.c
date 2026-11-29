@@ -1110,6 +1110,9 @@ static int txg_seed(const unsigned *flags, int count, int recorded, uint8_t **se
 	TxGen *g = (TxGen *)calloc(1, sizeof *g);
 	uint8_t map[KP_NET_LOBBY_MAP_SIZE], check = TX_CHECK;
 	int k, rc = 0;
+	*seed = NULL; /* set on every way out: GCC 13 under -fsanitize=thread cannot tell failed() is nonzero */
+	*size = 0;
+	*digest = 0;
 	if (!g) return failed(why, why_size, "out of memory");
 	kp_net_lobby_map_bytes(map, sizeof map, KP_NET_LOBBY_MAP_SEED);
 	g->count = count;
