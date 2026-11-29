@@ -592,13 +592,15 @@ if [ "$CI_MODE" = full ] && [ -n "$LLVM_CLANG" ]; then
   fi
 fi
 # The network's pump thread under ThreadSanitizer (kp_netplay.h): the full mode's, the tests where Storm's thread and the
-# main thread's calls meet; a race fails the run at its first report.
+# main thread's calls meet, two flows' threads among them (a join, then turns traded); a race fails the run at its first
+# report.
 if [ "$CI_MODE" = full ]; then
-  step "the network's pump thread under ThreadSanitizer (KP_TSAN: test_flow's network tests, test_snet)"
+  step "the network's pump thread under ThreadSanitizer (KP_TSAN: test_flow's network tests, two flows' threads, test_snet)"
   cmake -S . -B build/cmake-tsan -G Ninja -DKP_TSAN=ON -DKP_CXX_CHECK=OFF -DKP_ASTC=ON >/dev/null
   logged build/native_tsan_build.log 0 cmake --build build/cmake-tsan --target kp_test
   logged build/c-tests-tsan.log 2 env TSAN_OPTIONS=halt_on_error=1 build/cmake-tsan/kp_test \
-    test_flow:storm_answers_without_frames test_flow:a_failing_socket_stops_the_reads test_snet
+    test_flow:storm_answers_without_frames test_flow:a_failing_socket_stops_the_reads \
+    test_flow:a_blocking_join_takes_the_hosts_answer test_flow:two_flows_trade_turns_on_their_pump_threads test_snet
 fi
 if command -v emcmake >/dev/null && command -v node >/dev/null; then
   # the jobs are wasm's under node, their dispatch the host's runner

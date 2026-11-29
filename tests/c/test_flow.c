@@ -2840,16 +2840,17 @@ static int join_listed(void *ud, const KpSnetGame *g)
 }
 #endif
 
-static void a_blocking_join_takes_the_hosts_answer(KpT *T)
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+/* Two logged-in flows on one map of two hosts of 127.0.0.1, the first hosting JOIN_GAME and the second in it by the
+ * blocking join, each one's Storm pumped on its own thread; the ids into *host_id and *joined_id. */
+static void two_flows_in_one_game(KpT *T, Host **a, Host **b, int *host_id, int *joined_id)
 {
-#if defined(_WIN32) || defined(__EMSCRIPTEN__)
-	kp_t_skip(T, "two flows' sockets on 127.0.0.1 (POSIX sockets only)");
-#else
 	Host *A = logged_in_host(T, "Fenix"), *B = logged_in_host(T, "Tassadar");
 	KpNetPlay *host = A->f.netplay, *joiner = B->f.netplay;
 	uint8_t tmpl[KP_TEMPLATE_SIZE];
 	uint32_t game = 0, hint = 0, until;
-	int attempt, chosen = 0, host_id = -1, joined_id = -1;
+	int attempt, chosen = 0;
+	*host_id = *joined_id = -1;
 	kp_t_ok(T, host != NULL && joiner != NULL, "the flows' network");
 	for (attempt = 0; attempt < FREE_PORT_TRIES && !chosen; attempt++) {
 		uint32_t base = free_port_base(attempt);
@@ -2859,19 +2860,135 @@ static void a_blocking_join_takes_the_hosts_answer(KpT *T)
 	kp_t_ok(T, host->pump != NULL && joiner->pump != NULL, "Storm pumped on each one's thread");
 	memset(tmpl, 0, sizeof tmpl);
 	kp_t_ok(T, host->game.net.create_game(host->game.net.ud, JOIN_GAME, "", "", 0, 0, 0, tmpl, sizeof tmpl, 2, "Fenix", "",
-		&host_id), "the host's game (error %u)", (unsigned)host->game.net.error(host->game.net.ud));
+		host_id), "the host's game (error %u)", (unsigned)host->game.net.error(host->game.net.ud));
 	until = kp_net_sock_now() + JOIN_LIST_MS;
 	while (game == 0 && (int32_t)(until - kp_net_sock_now()) > 0) {
 		(void)joiner->game.net.enum_games(joiner->game.net.ud, join_listed, &game, &hint);
 		if (game == 0) kp_net_sock_sleep(JOIN_LIST_PASS_MS);
 	}
 	kp_t_ok(T, game != 0, "the host's game listed within %d ms, no frame run", JOIN_LIST_MS);
-	kp_t_eq(T, joiner->game.net.join_game(joiner->game.net.ud, game, JOIN_GAME, "", "Tassadar", "", &joined_id), 1,
+	kp_t_eq(T, joiner->game.net.join_game(joiner->game.net.ud, game, JOIN_GAME, "", "Tassadar", "", joined_id), 1,
 		"joined by the blocking call (error %u)", (unsigned)joiner->game.net.error(joiner->game.net.ud));
-	kp_t_ok(T, joined_id >= 0 && joined_id != host_id, "a player id of its own (%d; the host's %d)", joined_id, host_id);
+	kp_t_ok(T, *joined_id >= 0 && *joined_id != *host_id, "a player id of its own (%d; the host's %d)", *joined_id,
+		*host_id);
+	*a = A;
+	*b = B;
+}
+#endif
+
+static void a_blocking_join_takes_the_hosts_answer(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "two flows' sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	Host *A, *B;
+	KpNetPlay *host, *joiner;
+	int host_id, joined_id;
+	two_flows_in_one_game(T, &A, &B, &host_id, &joined_id);
+	host = A->f.netplay;
+	joiner = B->f.netplay;
 	(void)joiner->game.net.leave_game(joiner->game.net.ud, 0);
 	(void)host->game.net.leave_game(host->game.net.ud, 0);
 	kp_t_ok(T, !host->sock_failed && !joiner->sock_failed, "the sockets read on");
+#endif
+}
+
+/* Two flows in one game trade turns while each one's pump thread reads its sockets and pumps Storm: the main thread's
+ * turn calls (kp_netplay's l_send_turn, l_receive_turns, l_in_transit) and the threads' passes meet under each Storm's
+ * lock, two threads in one process (tools/ci.sh's full mode runs this under ThreadSanitizer). Each side keeps
+ * TRADE_IN_TRANSIT turns in flight, as a game's turns do, and gets the other's turns whole and in order. */
+#define TRADE_TURNS 40          /* each side's turns received */
+#define TRADE_MS 10000          /* the time they may take */
+#define TRADE_IN_TRANSIT 2      /* the turns sent before the first is received (a game's latency) */
+#define TRADE_TURN_SIZE 7
+#define TRADE_MARK 0x5a
+#define TRADE_PASS_MS 2
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+typedef struct {
+	KpNetPlay *p;
+	int self, other;
+	uint32_t sent, received; /* turns sent and received: both players' turns numbered from 0, as Storm's are */
+} Trader;
+
+static void trade_send(KpT *T, Trader *t)
+{
+	uint8_t turn[TRADE_TURN_SIZE];
+	int ok;
+	turn[0] = (uint8_t)t->self;
+	kp_net_put32(turn + 1, t->sent);
+	turn[5] = TRADE_MARK;
+	turn[6] = (uint8_t)~t->sent;
+	ok = t->p->game.net.send_turn(t->p->game.net.ud, turn, sizeof turn); /* before the message reads the error */
+	kp_t_ok(T, ok, "player %d sends turn %u (error %u)", t->self, t->sent, (unsigned)t->p->game.net.error(t->p->game.net.ud));
+	t->sent++;
+}
+
+/* A turn in a received slot: the player's, numbered n, whole (the copy l_receive_turns makes of Storm's) */
+static void trade_check(KpT *T, const Trader *t, const uint8_t *const *data, const uint32_t *sizes, int player,
+	uint32_t n)
+{
+	const uint8_t *d = data[player];
+	kp_t_ok(T, d != NULL && sizes[player] == TRADE_TURN_SIZE, "player %d has player %d's turn %u", t->self, player, n);
+	kp_t_ok(T, d[0] == (uint8_t)player && kp_net_get32(d + 1) == n && d[5] == TRADE_MARK && d[6] == (uint8_t)~n,
+		"player %d: player %d's turn %u whole and in order (got %u)", t->self, player, n, kp_net_get32(d + 1));
+}
+
+/* One pass of a side: the turns in flight counted, its next turns taken when every player's is there (no turn yet
+ * is Storm's NO_DATA, anything else fails), both players' checked, the next one sent */
+static void trade_pass(KpT *T, Trader *t)
+{
+	const uint8_t *data[KP_NETGAME_PLAYERS];
+	uint32_t sizes[KP_NETGAME_PLAYERS], status[KP_NETGAME_PLAYERS], transit = 0;
+	if (t->received >= TRADE_TURNS) return;
+	kp_t_ok(T, t->p->game.net.turns_in_transit(t->p->game.net.ud, &transit), "player %d's turns in transit", t->self);
+	kp_t_ok(T, transit == t->sent - t->received, "player %d has %u turns in transit, not %u", t->self, transit,
+		t->sent - t->received);
+	if (!t->p->game.net.receive_turns(t->p->game.net.ud, 0, KP_NETGAME_PLAYERS, data, sizes, status)) {
+		uint32_t e = t->p->game.net.error(t->p->game.net.ud);
+		kp_t_ok(T, e == KP_SNET_ERROR_NO_DATA, "player %d receives: error %#x", t->self, e);
+		return;
+	}
+	trade_check(T, t, data, sizes, t->other, t->received);
+	trade_check(T, t, data, sizes, t->self, t->received);
+	t->received++;
+	trade_send(T, t);
+}
+#endif
+
+static void two_flows_trade_turns_on_their_pump_threads(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "two flows' sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	Host *A, *B;
+	Trader t[2];
+	uint32_t until;
+	int host_id, joined_id, k;
+	two_flows_in_one_game(T, &A, &B, &host_id, &joined_id);
+	memset(t, 0, sizeof t);
+	t[0].p = A->f.netplay;
+	t[0].self = host_id;
+	t[0].other = joined_id;
+	t[1].p = B->f.netplay;
+	t[1].self = joined_id;
+	t[1].other = host_id;
+	for (k = 0; k < 2; k++) {
+		int n;
+		for (n = 0; n < TRADE_IN_TRANSIT; n++) trade_send(T, &t[k]);
+	}
+	until = kp_net_sock_now() + TRADE_MS;
+	while ((t[0].received < TRADE_TURNS || t[1].received < TRADE_TURNS) && (int32_t)(until - kp_net_sock_now()) > 0) {
+		trade_pass(T, &t[0]);
+		trade_pass(T, &t[1]);
+		kp_net_sock_sleep(TRADE_PASS_MS);
+	}
+	for (k = 0; k < 2; k++)
+		kp_t_ok(T, t[k].received >= TRADE_TURNS, "player %d received %u of %d turns within %d ms", t[k].self,
+			t[k].received, TRADE_TURNS, TRADE_MS);
+	(void)t[1].p->game.net.leave_game(t[1].p->game.net.ud, 0);
+	(void)t[0].p->game.net.leave_game(t[0].p->game.net.ud, 0);
+	kp_t_ok(T, !t[0].p->sock_failed && !t[1].p->sock_failed, "the sockets read on");
 #endif
 }
 
@@ -5407,6 +5524,7 @@ static const KpTest TESTS[] = {
 	{ "a_failing_socket_stops_the_reads", a_failing_socket_stops_the_reads, 0 },
 	{ "storm_answers_without_frames", storm_answers_without_frames, 0 },
 	{ "a_blocking_join_takes_the_hosts_answer", a_blocking_join_takes_the_hosts_answer, 0 },
+	{ "two_flows_trade_turns_on_their_pump_threads", two_flows_trade_turns_on_their_pump_threads, 0 },
 	{ "play_custom_screens_are_the_originals", play_custom_screens_are_the_originals, 0 },
 	{ "custom_games_end_in_the_next_scenario_or_the_campaign_menu", custom_games_end_in_the_next_scenario_or_the_campaign_menu, 0 },
 	{ "custom_saves_find_their_maps_folder", custom_saves_find_their_maps_folder, 0 },

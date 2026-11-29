@@ -545,7 +545,15 @@ resends. The user approved the design inline on 2026-11-27.
   then the main thread's calls and frames against the thread's filing for 300 ms), `a_failing_socket_stops_the_reads`
   (the thread sees the failed socket, a frame joins it and tells the player once), `a_blocking_join_takes_the_hosts_answer`
   (two flows on a map of two hosts: the host's game listed and answered by its pump thread with no frame run, joined by
-  the blocking call; with the lock held through the waits it timed out, checked by hand), `test_snet.a_polled_join_is_the_blocking_one`,
-  `test_hud.glue_join_waits_for_the_network`. `KP_TSAN` (CMake) builds them under ThreadSanitizer; `tools/ci.sh`'s full
-  mode runs them so. With the main thread's lock taken out, ThreadSanitizer reports the race at once (checked by hand).
+  the blocking call; with the lock held through the waits it timed out, checked by hand),
+  `two_flows_trade_turns_on_their_pump_threads` (the same two flows joined, then 40 turns each way through
+  `send_turn`, `receive_turns` and `turns_in_transit` with two in flight, against both pump threads, each side
+  checking the count in flight, both players' turns whole and in order, and no receive refused but for Storm's
+  `NO_DATA`; 2026-11-29), `test_snet.a_polled_join_is_the_blocking_one`,
+  `test_hud.glue_join_waits_for_the_network`. `KP_TSAN` (CMake) builds the suites under ThreadSanitizer; `tools/ci.sh`'s
+  full mode runs the four `test_flow` ones and `test_snet` so. With the main thread's lock taken out, ThreadSanitizer
+  reports the race at once (checked by hand); the two flows' tests catch what the one-flow ones do not (checked by hand
+  2026-11-29: the pump thread's `deliver` without the lock is reported by both two-flow tests and by neither
+  `storm_answers_without_frames` nor `a_failing_socket_stops_the_reads`, `l_send_turn` without it by the turns' test
+  alone).
 
