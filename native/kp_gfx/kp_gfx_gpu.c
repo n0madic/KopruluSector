@@ -10,7 +10,10 @@
  * present (or earlier: a read, a full staging buffer). A bound target's render pass opens at its first draw, loading
  * what it held or clearing it (a clear waits for a draw: one no draw took up clears in a pass of its own when the
  * target changes, before a copy, a read and a present). The uploads go through one staging buffer of a fixed size,
- * in stripes of rows past it.
+ * in stripes of rows past it: a full buffer's commands go to the GPU and the next stripe fills another copy of it
+ * (SDL cycles the buffer), so a world's pages load while the GPU copies the stripes before. The present waits for the
+ * swapchain: SDL waits for the GPU to finish the frame before last, then for a swapchain image, which the compositor
+ * gives back at the display's pace (Metal's nextDrawable; that wait was there without the first one too).
  */
 #include "kp_gfx_backend.h"
 #include "kp_gfx_gpu_glsl.h"
@@ -29,6 +32,12 @@ static void gpu_drop(KpGfxBackend *b, int tex);
 /* The uploads' staging buffer; an upload's offset in it is a multiple of KP_GPU_STAGING_ALIGN (four floats, a block). */
 #define KP_GPU_STAGING_BYTES (16u << 20)
 #define KP_GPU_STAGING_ALIGN 16u
+/* The full staging buffers in flight before the CPU waits for the oldest (with 4, terran01's first HD frame of 6
+ * stripes waited for 2 of them), and the presents without a full one after which the buffer is made again at its one
+ * copy. Each stripe in flight holds a copy of the buffer: a load keeps up to KP_GPU_STRIPES + 2 (160 MiB), with the
+ * next stripe's and, on Metal, the one waited for, which SDL frees only at the next submit; the frames' besides. */
+#define KP_GPU_STRIPES 8
+#define KP_GPU_STAGING_QUIET 120
 /* The generated stages and the pipelines at most. */
 #define KP_GPU_STAGES_MAX 32
 #define KP_GPU_PIPELINES_MAX 32
@@ -99,6 +108,10 @@ struct KpGfxBackend {
 		SDL_FColor color;
 	} clear;                        /* the bound target's clear no draw took up yet */
 	uint32_t staged;                /* the staging buffer's bytes the command buffer uploads from */
+	SDL_GPUFence *stripes[KP_GPU_STRIPES]; /* the full staging buffers' command buffers in flight, oldest first */
+	int stripe_count;
+	int staging_grown;              /* a full buffer since the staging was made: SDL may hold more copies of it */
+	int32_t staging_quiet;          /* the presents since the last full buffer */
 	SDL_GPUFence *frame_fence;      /* the last frame submitted without a swapchain (a hidden window's) */
 	int unpiped;                    /* a draw had no pipeline (logged once) */
 	/* the textures that could not be made since gpu_take_failures, the last described (kp_gfx_gl.c's accounting) */
@@ -186,6 +199,31 @@ static void submit_and_wait(KpGfxBackend *b)
 {
 	SDL_GPUFence *f = submit_fenced(b);
 	wait_fence(b, &f);
+}
+
+/* The oldest full staging buffer's fence released, once the GPU has done its command buffer (waited for). */
+static void drop_stripe(KpGfxBackend *b)
+{
+	wait_fence(b, &b->stripes[0]);
+	b->stripe_count--;
+	memmove(b->stripes, b->stripes + 1, (size_t)b->stripe_count * sizeof *b->stripes);
+}
+
+/* The stripes the GPU has done released (all: every one, waited for); one queue does them in order. */
+static void reap_stripes(KpGfxBackend *b, int all)
+{
+	while (b->stripe_count > 0 && (all || SDL_QueryGPUFence(b->device, b->stripes[0]))) drop_stripe(b);
+}
+
+/* A full staging buffer: its command buffer submitted, the CPU waiting only while KP_GPU_STRIPES of them are in flight
+ * (the next stripe fills another copy of the buffer). */
+static void submit_stripe(KpGfxBackend *b)
+{
+	SDL_GPUFence *f = submit_fenced(b);
+	if (b->stripe_count == KP_GPU_STRIPES) drop_stripe(b);
+	if (f) b->stripes[b->stripe_count++] = f;
+	b->staging_grown = 1;
+	b->staging_quiet = 0;
 }
 
 static const Target *target_of(const KpGfxBackend *b, int target)
@@ -302,16 +340,25 @@ static int make_target(KpGfxBackend *b, Target *t, int32_t w, int32_t h, SDL_GPU
 	return 0;
 }
 
-/* Room for n bytes in the staging buffer, mapped (its offset in *offset), or NULL. A full buffer is submitted and
- * waited for (GL's uploads are synchronous too); the first bytes of a command buffer cycle the buffer, which an
- * earlier frame may still read. */
+static SDL_GPUTransferBuffer *make_staging(KpGfxBackend *b)
+{
+	SDL_GPUTransferBufferCreateInfo info;
+	memset(&info, 0, sizeof info);
+	info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+	info.size = KP_GPU_STAGING_BYTES;
+	return SDL_CreateGPUTransferBuffer(b->device, &info);
+}
+
+/* Room for n bytes in the staging buffer, mapped (its offset in *offset), or NULL. A full buffer is submitted as a
+ * stripe (submit_stripe); the first bytes of a command buffer cycle the buffer, which an earlier frame or stripe may
+ * still read. */
 static uint8_t *stage(KpGfxBackend *b, uint32_t n, uint32_t *offset)
 {
 	uint32_t at = (b->staged + KP_GPU_STAGING_ALIGN - 1) & ~(KP_GPU_STAGING_ALIGN - 1);
 	uint8_t *map;
 	if (n == 0 || n > KP_GPU_STAGING_BYTES) return NULL;
 	if (at + n > KP_GPU_STAGING_BYTES || at < b->staged) {
-		submit_and_wait(b);
+		submit_stripe(b);
 		at = 0;
 	}
 	map = (uint8_t *)SDL_MapGPUTransferBuffer(b->device, b->staging, b->staged == 0);
@@ -729,7 +776,21 @@ static int gpu_alive(const KpGfxBackend *b)
 
 /* --- presenting --- */
 
-static int gpu_present(KpGfxBackend *b, int wait)
+/* After KP_GPU_STAGING_QUIET presents without a full staging buffer, the buffer is made again: SDL frees the copies
+ * the stripes cycled once the GPU is done with them (the old one kept when no new one can be made). */
+static void settle_staging(KpGfxBackend *b)
+{
+	SDL_GPUTransferBuffer *fresh;
+	reap_stripes(b, 0);
+	if (!b->staging_grown || ++b->staging_quiet < KP_GPU_STAGING_QUIET) return;
+	if ((fresh = make_staging(b)) != NULL) {
+		SDL_ReleaseGPUTransferBuffer(b->device, b->staging);
+		b->staging = fresh;
+	}
+	b->staging_grown = 0;
+}
+
+static int gpu_present(KpGfxBackend *b)
 {
 	SDL_GPUTexture *swap = NULL;
 	Uint32 sw = 0, sh = 0;
@@ -737,13 +798,16 @@ static int gpu_present(KpGfxBackend *b, int wait)
 	flush_clear(b);
 	end_passes(b);
 	b->screen_sized = 0;
-	if (!command(b)) return 0;
+	if (!command(b)) {
+		settle_staging(b);
+		return 0;
+	}
 	if (b->screen.color && !(SDL_GetWindowFlags(b->window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) {
-		/* not waiting: a frame not ready is not shown (macOS's vsync with the display asleep would block) */
+		/* waiting, as SDL asks: first for the GPU to finish the frame before last (without that wait a frame it had not
+		 * finished was submitted, drawn and never shown, the GPU's time taken from the frames that are), then for a
+		 * swapchain image (Metal's nextDrawable, at the compositor's pace, waited for without the first wait too) */
 		tried = 1;
-		bool ok = wait ? SDL_WaitAndAcquireGPUSwapchainTexture(b->cmd, b->window, &swap, &sw, &sh)
-			: SDL_AcquireGPUSwapchainTexture(b->cmd, b->window, &swap, &sw, &sh);
-		if (ok && swap) {
+		if (SDL_WaitAndAcquireGPUSwapchainTexture(b->cmd, b->window, &swap, &sw, &sh) && swap) {
 			SDL_GPUBlitInfo blit;
 			memset(&blit, 0, sizeof blit);
 			blit.source.texture = b->screen.color;
@@ -766,6 +830,7 @@ static int gpu_present(KpGfxBackend *b, int wait)
 		wait_fence(b, &b->frame_fence);
 		b->frame_fence = f;
 	}
+	settle_staging(b);
 	return shown || !tried; /* a hidden window's frame has nothing to be shown in, as GL's swap of it */
 }
 
@@ -953,11 +1018,7 @@ static int make_samplers(KpGfxBackend *b, char *err, size_t err_size)
 static int make_dummies(KpGfxBackend *b, char *err, size_t err_size)
 {
 	static const uint8_t zero[8] = { 0 };
-	SDL_GPUTransferBufferCreateInfo info;
-	memset(&info, 0, sizeof info);
-	info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-	info.size = KP_GPU_STAGING_BYTES;
-	if (!(b->staging = SDL_CreateGPUTransferBuffer(b->device, &info))) return fail(err, err_size, "the staging buffer");
+	if (!(b->staging = make_staging(b))) return fail(err, err_size, "the staging buffer");
 	b->dummies[KP_GPU_KIND_2D] = make_texture(b, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
 		SDL_GPU_TEXTUREUSAGE_SAMPLER, 1, 1, 1);
 	b->dummies[KP_GPU_KIND_ARRAY] = make_texture(b, SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
@@ -1043,6 +1104,7 @@ static void gpu_free(KpGfxBackend *b, int lost)
 	flush_clear(b);
 	submit(b); /* SDL releases the objects once the command buffers using them are done */
 	wait_fence(b, &b->frame_fence);
+	reap_stripes(b, 1);
 	release_resources(b);
 	for (k = 0; k < KP_GPU_KINDS; k++) release_texture(b, &b->dummies[k]);
 	if (b->staging) SDL_ReleaseGPUTransferBuffer(b->device, b->staging);

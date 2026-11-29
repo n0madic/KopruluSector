@@ -138,7 +138,7 @@ int kp_gfx_attach(KpGfx *g, const KpGfxApi *api, char *err, size_t err_size)
 	return g->b ? 0 : -1;
 }
 
-int kp_gfx_present(KpGfx *g, int wait) { return g->b ? kp_gb_present(g->b, wait) : 0; }
+int kp_gfx_present(KpGfx *g) { return g->b ? kp_gb_present(g->b) : 0; }
 
 int kp_gfx_vsync(KpGfx *g, int on) { return g->b ? kp_gb_vsync(g->b, on) : -1; }
 

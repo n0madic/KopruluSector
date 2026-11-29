@@ -191,8 +191,10 @@ void kp_gfx_video_caption(KpGfx *g, const uint8_t *rgba, int32_t w, int32_t h, c
 int kp_gfx_read_index(KpGfx *g, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t *out);
 /* The window's pixels (RGBA, rows bottom-up) of the last frame; -1 none. */
 int kp_gfx_read_window(KpGfx *g, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t *out);
-/* Shows the frame drawn: 1, or 0 when the window was not ready for it (wait 1 waits until it is; a benchmark's). */
-int kp_gfx_present(KpGfx *g, int wait);
+/* Shows the frame drawn, waiting until the window takes it (SDL_GPU: until the GPU has done the frame before last and a
+ * swapchain image is free; GL: as the driver's swap): 1, or 0 when a shown window's swapchain gave no image (a hidden
+ * or minimized window's frame counts as presented, as GL's swap of it). */
+int kp_gfx_present(KpGfx *g);
 /* The presents wait for the display's refresh or not: 0, else -1 when the platform refuses. */
 int kp_gfx_vsync(KpGfx *g, int on);
 /* Waits until the GPU has done every frame submitted (a benchmark's end). */

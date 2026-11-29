@@ -204,9 +204,9 @@ KpGfxBackend *kp_gb_reset(KpGfxBackend *b, char *err, size_t err_size)
 	return kp_gb_new(NULL, err, err_size);
 }
 
-int kp_gb_present(KpGfxBackend *b, int wait)
+int kp_gb_present(KpGfxBackend *b)
 {
-	(void)b, (void)wait;
+	(void)b;
 	return 1;
 }
 
@@ -908,7 +908,7 @@ static void attach_takes_another_api(KpT *T)
 	kp_gfx_detach(g);
 	kp_t_ok(T, recorder == NULL, "the backend freed");
 	kp_gfx_frame(g, &f); /* nothing to draw with */
-	kp_t_ok(T, kp_gfx_present(g, 0) == 0 && !kp_gfx_lost(g), "a detached gfx presents nothing and is not lost");
+	kp_t_ok(T, kp_gfx_present(g) == 0 && !kp_gfx_lost(g), "a detached gfx presents nothing and is not lost");
 	api.backend = KP_GFX_BACKEND_GPU;
 	kp_t_eq(T, kp_gfx_attach(g, &api, err, sizeof err), 0, "attached: %s", err);
 	kp_t_ok(T, recorder != NULL && recorder->backend == KP_GFX_BACKEND_GPU, "the new backend over SDL_GPU");

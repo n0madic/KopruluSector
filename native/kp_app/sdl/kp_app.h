@@ -294,7 +294,7 @@ struct KpApp {
 	 * options' OK asks for, taken before the next frame (kp_app_main.c's switch_renderer) */
 	int renderer_started, renderer_wanted, renderer_asked;
 	int gpu_software;      /* a software Vulkan device allowed at the start (kp_flow_software_gpu) */
-	int presents_missed;   /* the frames the present did not show (SDL_GPU's swapchain not ready: the benchmark's count) */
+	int presents_missed;   /* the frames the present did not show (an SDL_GPU swapchain that gave no image) */
 	KpGfx *gfx;
 	KpAudio audio;
 	char pref[1024];

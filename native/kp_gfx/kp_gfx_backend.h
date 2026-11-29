@@ -33,7 +33,7 @@ typedef struct KpGfxBackendOps {
 	void (*copy)(KpGfxBackend *b, int from, int to);
 	int (*read)(KpGfxBackend *b, int target, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t *out);
 	int (*alive)(const KpGfxBackend *b);
-	int (*present)(KpGfxBackend *b, int wait);
+	int (*present)(KpGfxBackend *b);
 	int (*vsync)(KpGfxBackend *b, int on);
 	void (*finish)(KpGfxBackend *b);
 	const char *(*version)(const KpGfxBackend *b);

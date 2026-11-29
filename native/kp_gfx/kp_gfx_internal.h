@@ -139,9 +139,9 @@ int kp_gb_alive(const KpGfxBackend *b);
 /* Every texture and target dropped (kp_gfx_reset): the backend to draw with from now on (b itself, or b freed and a
  * new one), NULL with err when none could be made (b freed). */
 KpGfxBackend *kp_gb_reset(KpGfxBackend *b, char *err, size_t err_size);
-/* Shows the frame drawn into the window: 1, or 0 when it was not shown (the window not ready for it: wait 0; wait 1
- * waits for it). */
-int kp_gb_present(KpGfxBackend *b, int wait);
+/* Shows the frame drawn into the window, waiting until the window takes it: 1, or 0 when a shown window's swapchain
+ * gave no image (a hidden window's frame counts as presented). */
+int kp_gb_present(KpGfxBackend *b);
 /* The presents wait for the display's refresh (on) or not: 0, else -1 when the platform refuses. */
 int kp_gb_vsync(KpGfxBackend *b, int on);
 /* Waits until the GPU has done everything submitted (a benchmark's end). */

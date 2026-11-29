@@ -49,6 +49,17 @@ tiles and water in ETC2 ([ADR 0013](0013-remastered-data-source-and-hd.md)). SDL
    glslang keeps unused samplers, and SDL_GPU checks that each is bound.
 6. **The pipelines are built when the backend starts**, from a table of the draw states the passes use. A failure there
    (or no device, no window claim, no storage support for the integer formats) falls back to GL before the first frame.
+   One command buffer takes a frame, submitted by the present. Since 2026-11-29 the present waits for the swapchain
+   (`SDL_WaitAndAcquireGPUSwapchainTexture`), as SDL advises: the new wait is for the GPU to finish the frame before
+   last. The swapchain image after it (Metal's drawable, which the compositor gives back at the display's pace) was
+   waited for before too. Until then it did not wait for the GPU. A frame the swapchain was not ready for was still
+   submitted and drawn, then never shown, which took the GPU's time from the frames that were: with one frame in
+   flight on the M4 Max, 316 frames a second were drawn and 118 shown. The uploads go through a 16 MiB staging buffer. A full one is
+   submitted without waiting and the next stripe fills another copy, which SDL cycles. The CPU waits for the oldest
+   stripe only when 8 are in flight. A load then holds up to 10 copies, 160 MiB: the 8, the next stripe's, and on Metal
+   the one waited for, which SDL frees only at the next submit. After 120 presents without a full buffer, the
+   buffer is made again and SDL frees the copies. Until then each full buffer was waited for: terran01's first HD
+   frame of 90 MiB waited about 13 ms in six waits, 20 ms of work in all (median of five runs) against 12 to 13 ms now.
 7. **Choice and default.** `--gfx auto|gl|gpu` and the video option Renderer (Auto, OpenGL, and Metal or Vulkan: the
    profile's `VOPT`, read before the drawing starts; `--gfx` is a given flag, which OK does not keep unless the dialog
    changed it). A change is taken at the dialog's OK (decision 9). `auto` is GL until the oracles and the benchmarks show, per

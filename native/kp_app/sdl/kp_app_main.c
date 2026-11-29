@@ -790,8 +790,7 @@ static void present(Main *m)
 		m->next_frame = m->next_frame + period > now ? m->next_frame + period : now + period;
 	}
 #endif
-	/* the frame benchmark waits for the swapchain: a frame not shown would count as a fast one */
-	if (!kp_gfx_present(m->app.gfx, m->app.flags.bench_frames > 0)) m->app.presents_missed++;
+	if (!kp_gfx_present(m->app.gfx)) m->app.presents_missed++;
 }
 
 /* The start's failure: said (a script's refusal, a message box where someone can close it); the program ends */

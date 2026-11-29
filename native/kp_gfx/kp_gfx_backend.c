@@ -92,7 +92,7 @@ int kp_gb_read(KpGfxBackend *b, int target, int32_t x, int32_t y, int32_t w, int
 
 int kp_gb_alive(const KpGfxBackend *b) { return ops(b)->alive(b); }
 
-int kp_gb_present(KpGfxBackend *b, int wait) { return ops(b)->present(b, wait); }
+int kp_gb_present(KpGfxBackend *b) { return ops(b)->present(b); }
 
 int kp_gb_vsync(KpGfxBackend *b, int on) { return ops(b)->vsync(b, on); }
 

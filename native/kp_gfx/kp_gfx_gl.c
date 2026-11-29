@@ -586,9 +586,9 @@ static KpGfxBackend *gl_reset(KpGfxBackend *b, char *err, size_t err_size)
 	return gl_new(&api, err, err_size);
 }
 
-static int gl_present(KpGfxBackend *b, int wait)
+static int gl_present(KpGfxBackend *b)
 {
-	(void)wait; /* the swap waits as the driver does */
+	/* the swap waits as the driver does */
 	SDL_GL_SwapWindow((SDL_Window *)b->api.window);
 	return 1;
 }
