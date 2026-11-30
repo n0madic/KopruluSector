@@ -56,6 +56,12 @@ typedef struct {
 	uint32_t seen;           /* the last compose that found it live */
 } KpUiGlyph;
 
+/* The places of area (x0, y0, x1, y1 exclusive) `in` holds for, as rectangles: each row's runs, a run under one of the
+ * same columns in the row above lengthening its rectangle. Returns their count, -1 for more than `max` (the first `max`
+ * are then in pieces). */
+typedef int (*KpUiPlaceIn)(const void *ctx, int32_t x, int32_t y);
+int32_t kp_ui_pieces(const int32_t area[4], KpUiPlaceIn in, const void *ctx, int32_t (*pieces)[4], int32_t max);
+
 /* A surface glyphs were recorded on: its pixels and stride, and the chain of its glyphs. */
 typedef struct {
 	const uint8_t *pixels;
@@ -98,7 +104,8 @@ void kp_ui_glyph_log_prune(KpUiGlyphLog *log, uint32_t age);
  * (then kp_ui_glyph_log_blit follows it); dst's pixels there are kept when src has glyphs. */
 int kp_ui_glyph_log_blit_begin(KpUiGlyphLog *log, const KpUiSurface *src, const KpUiSurface *dst, const int32_t rect[4]);
 /* After that blit, of src's pixels from (sx, sy) on by a rule: dst's glyphs the blit wrote over lose those pixels,
- * those it blended over (a source pixel the rule did not copy) keep them as a part in the blended colours; src's live
+ * those it blended over (a source pixel the rule did not copy) keep them as a part in the blended colours, each listed
+ * once per rectangle of its box the blit left or blended over (none over a place it covered); src's live
  * glyphs come along as dst's (parts when the blit takes some of their pixels), what lay under them blitted alike. */
 void kp_ui_glyph_log_blit(KpUiGlyphLog *log, const KpUiSurface *src, const KpUiSurface *dst, int32_t sx, int32_t sy,
 	const int32_t rect[4], const KpUiGlyphRule *rule);

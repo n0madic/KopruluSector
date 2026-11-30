@@ -1921,14 +1921,12 @@ static void vector_text_follows_a_blit(KpT *T)
 		const KpUiGlyph *g = &log->glyphs[k];
 		if (g->dead) continue;
 		kp_t_ok(T, kp_ui_glyph_live(log, g, &screen), "glyph %u live on the screen", k);
-		if (k >= 22) { /* the popup's, at its place on the screen, the popup's background under them */
-			kp_t_ok(T, !g->part && g->pen_x == pens[copied] + 60 && g->pen_y == 4 + 10, "the popup's glyph %u's pen", copied);
+		if (g->pen_y == 4 + 10) { /* the popup's, at its place on the screen, the popup's background under them */
+			kp_t_ok(T, !g->part && g->pen_x == pens[copied] + 60, "the popup's glyph %u's pen", copied);
 			for (j = g->first; j < g->first + g->count; j++) kp_t_eq(T, log->under[j], 0x33, "the popup's background");
 			copied++;
-		} else if (g->part) { /* the screen's own under the popup's top: cut at its row 10 */
-			int32_t left = g->pen_x + g->box[2];
-			kp_t_ok(T, left >= 60 ? g->clip[3] == 10 : g->clip[2] <= 60 && left + g->box[0] > 60,
-				"glyph %u cut where the popup begins (its top above row 10, or its left of column 60)", k);
+		} else if (g->part) { /* the screen's own beside the popup: above its row 10 or left of its column 60 */
+			kp_t_ok(T, g->clip[3] <= 10 || g->clip[2] <= 60, "glyph %u cut where the popup begins", k);
 			cut++;
 		} else {
 			own++;
@@ -1956,6 +1954,82 @@ static void vector_text_follows_a_blit(KpT *T)
 	}
 	kp_t_eq(T, tinted, 11, "the popup's glyphs under the veil");
 	ui->text.target = NULL;
+}
+
+/* A translucent popup blitted over its screen's text (the game type popup over the main menu's "Multiplayer" and
+ * "Exit", the user's report of 2026-11-30): no listed piece of a glyph lies over a pixel of its opaque frame, neither
+ * one beyond the popup's edge nor one under its blend colour, and a glyph across a frame line shows on both sides. */
+static void vector_text_stays_under_a_popups_frame(KpT *T)
+{
+	enum { W = 200, H = 40, X = 6, Y = 8, PW = 120, PH = 26 };
+	KpOracleUi *u;
+	KpUi *ui;
+	KpUiCanvas *c;
+	KpUiSurface screen, popup;
+	uint8_t codes[256], rgb[768], colour = 200, frame = 7;
+	KpUiGlyph o;
+	int16_t rect[4];
+	int32_t k, n, x, y, left, line, floor_y;
+	int before = 0, after = 0;
+	if (!kp_t_ready(T, "test_kp_ui.vector_text_stays_under_a_popups_frame", UI_FILES)) return;
+	u = kp_t_ui(T, 0);
+	ui = u->ui;
+	c = vt_canvas(T, W, H);
+	memset(codes, 1, sizeof codes);
+	for (n = 0; n < 256; n++) rgb[3 * n] = rgb[3 * n + 1] = rgb[3 * n + 2] = (uint8_t)n;
+	kp_t_ok(T, kp_ui_game_effects(ui, rgb, NULL) == 0, "the effect tables");
+	ui->effects.colour[0] = colour;
+	kp_ui_set_vector_text(ui, 1, 1, codes);
+	screen = vt_sized(T, W, H, VT_BACK);
+	vt_draw(ui, &screen, &ui->glyph_log); /* at (4, 4): glyph 1 and glyph 7 are 'e' and 'o' */
+	/* the popup's left edge through glyph 1, a line across glyph 7, a floor under both through the text's rows */
+	o = ui->glyph_log.glyphs[7];
+	left = ui->glyph_log.glyphs[1].pen_x + ui->glyph_log.glyphs[1].box[2] + ui->glyph_log.glyphs[1].box[0] / 2;
+	line = o.pen_x + o.box[2] + o.box[0] / 2;
+	floor_y = o.pen_y + o.box[3] + o.box[1] - 2;
+	kp_t_ok(T, line > left && line - left < PW && floor_y > 0 && floor_y < PH, "the frame inside the popup");
+	popup = vt_sized(T, PW, PH, colour);
+	for (y = 0; y < PH; y++) popup.pixels[PW * y] = popup.pixels[PW * y + line - left] = frame;
+	for (x = 0; x < PW; x++) popup.pixels[PW * floor_y + x] = frame;
+	rect[0] = (int16_t)left;
+	rect[1] = 0;
+	rect[2] = (int16_t)(left + PW - 1);
+	rect[3] = PH - 1;
+	ui->text.target = &screen;
+	kp_ui_blit_clipped(ui, popup.pixels, PW, PH, 0, 0, rect, KP_UI_TRANSLUCENT);
+	ui->text.target = NULL;
+	kp_ui_canvas_begin(ui, c);
+	kp_ui_canvas_layer(ui, c, &screen, X, Y);
+	kp_ui_canvas_text_end(ui, c);
+	kp_ui_canvas_end(c);
+	for (k = 0; k < c->glyph_count; k++) {
+		const KpUiCanvasGlyph *g = &c->glyphs[k];
+		int32_t r[4];
+		r[0] = g->x + g->box[2];
+		r[1] = g->y + g->box[3];
+		r[2] = r[0] + g->box[0];
+		r[3] = r[1] + g->box[1];
+		if (!g->whole) {
+			if (g->clip[0] > r[0]) r[0] = g->clip[0];
+			if (g->clip[1] > r[1]) r[1] = g->clip[1];
+			if (g->clip[2] < r[2]) r[2] = g->clip[2];
+			if (g->clip[3] < r[3]) r[3] = g->clip[3];
+		}
+		for (y = r[1]; y < r[3]; y++) {
+			for (x = r[0]; x < r[2]; x++) {
+				int32_t px = x - X - left, py = y - Y;
+				int inside = px >= 0 && px < PW && py >= 0 && py < PH;
+				kp_t_ok(T, !inside || popup.pixels[PW * py + px] != frame, "'%c' over the popup's frame at (%d, %d)",
+					(int)g->code, (int)(x - X), (int)(y - Y));
+			}
+		}
+		if (g->code == o.code && g->x == X + o.pen_x) {
+			before |= r[2] <= X + line;
+			after |= r[0] > X + line;
+		}
+	}
+	kp_t_ok(T, before && after, "the glyph across the line on both sides of it");
+	kp_ui_set_vector_text(ui, 0, 0, NULL);
 }
 
 /* A glyph larger than the log's direct box is wrapped (a bitmap) and safe to record; a font with no cap height (no
@@ -4546,6 +4620,7 @@ static const KpTest TESTS[] = {
 	{ "vector_text_on_a_translucent_dialog_is_whole", vector_text_on_a_translucent_dialog_is_whole, 0 },
 	{ "vector_text_logs_the_caret_without_advance", vector_text_logs_the_caret_without_advance, 0 },
 	{ "vector_text_follows_a_blit", vector_text_follows_a_blit, 0 },
+	{ "vector_text_stays_under_a_popups_frame", vector_text_stays_under_a_popups_frame, 0 },
 	{ "vector_text_keeps_odd_fonts_bitmaps", vector_text_keeps_odd_fonts_bitmaps, 0 },
 	{ "vector_text_keeps_to_the_tooltip_box", vector_text_keeps_to_the_tooltip_box, 0 },
 	{ "panels_equal_the_original", panels_equal_the_original, 0 },

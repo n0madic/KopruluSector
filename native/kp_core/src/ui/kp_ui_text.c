@@ -317,6 +317,7 @@ static size_t plot_linear(const KpUiText *t, KpUiSurface *s, int64_t base, const
 #define GLYPH_SURFACES_FIRST 16
 #define AT_SIDE 32             /* the glyph box log_glyph indexes directly; a larger glyph is wrapped (stays a bitmap) */
 #define CLIP_OPEN 0x3fffffff   /* a side of a whole glyph's clip */
+#define BLIT_PIECES 64         /* the rectangles a blit cuts a glyph's part into at most (more: left out) */
 
 void kp_ui_glyph_log_free(KpUiGlyphLog *log)
 {
@@ -413,6 +414,32 @@ static void clip_to(int32_t clip[4], const int32_t r[4])
 	if (r[1] > clip[1]) clip[1] = r[1];
 	if (r[2] < clip[2]) clip[2] = r[2];
 	if (r[3] < clip[3]) clip[3] = r[3];
+}
+
+int32_t kp_ui_pieces(const int32_t area[4], KpUiPlaceIn in, const void *ctx, int32_t (*pieces)[4], int32_t max)
+{
+	int32_t n = 0, x, y, i;
+	for (y = area[1]; y < area[3]; y++) {
+		for (x = area[0]; x < area[2];) {
+			int32_t x0;
+			if (!in(ctx, x, y)) {
+				x++;
+				continue;
+			}
+			for (x0 = x; x < area[2] && in(ctx, x, y); x++) {}
+			for (i = 0; i < n && !(pieces[i][0] == x0 && pieces[i][2] == x && pieces[i][3] == y); i++) {}
+			if (i < n) {
+				pieces[i][3] = y + 1;
+				continue;
+			}
+			if (n == max) return -1;
+			pieces[n][0] = x0;
+			pieces[n][1] = y;
+			pieces[n][2] = x;
+			pieces[n++][3] = y + 1;
+		}
+	}
+	return n;
 }
 
 int kp_ui_glyph_live(const KpUiGlyphLog *log, const KpUiGlyph *g, const KpUiSurface *s)
@@ -566,56 +593,124 @@ int kp_ui_glyph_log_blit_begin(KpUiGlyphLog *log, const KpUiSurface *src, const 
 	return 1;
 }
 
+/* What a blit does to a target place. */
+enum { BLIT_KEEPS, BLIT_BLENDS, BLIT_COVERS };
+
+/* A blit over a target glyph: its source place plus (dx, dy) is its target place. */
+typedef struct {
+	const KpUiSurface *src;
+	int32_t dx, dy;
+	const int32_t *rect;
+	const KpUiGlyphRule *rule;
+	uint8_t fill, shadow;    /* the glyph's colours: a source index that does not copy over one of them blends */
+	int asked;               /* the BLIT_ kind blit_is asks for */
+} Blit;
+
+/* What the blit does to the target place (x, y), with the source index it takes there in *v (inside its rectangle). */
+static int blit_does(const Blit *b, int32_t x, int32_t y, uint8_t *v)
+{
+	const KpUiGlyphRule *rule = b->rule;
+	if (x < b->rect[0] || y < b->rect[1] || x >= b->rect[2] || y >= b->rect[3]) return BLIT_KEEPS;
+	*v = b->src->pixels[(size_t)(y - b->dy) * (size_t)b->src->w + (size_t)(x - b->dx)];
+	if (rule->keyed && *v == 0) return BLIT_KEEPS;
+	return rule->write(rule->ctx, *v, b->fill) != *v || rule->write(rule->ctx, *v, b->shadow) != *v ? BLIT_BLENDS
+		: BLIT_COVERS;
+}
+
+static int blit_is(const void *ctx, int32_t x, int32_t y)
+{
+	const Blit *b = (const Blit *)ctx;
+	uint8_t v = 0;
+	return blit_does(b, x, y, &v) == b->asked;
+}
+
+/* The rectangles of area the blit treats as `kind` (those past BLIT_PIECES are left out, never a covered place in). */
+static int32_t blit_pieces(Blit *b, const int32_t area[4], int kind, int32_t (*pieces)[4])
+{
+	int32_t n;
+	b->asked = kind;
+	n = kp_ui_pieces(area, blit_is, b, pieces, BLIT_PIECES);
+	return n < 0 ? BLIT_PIECES : n;
+}
+
+/* Glyph k, a part, listed once per rectangle: itself in the first, a copy with its pixels in each of the others. */
+static void list_pieces(KpUiGlyphLog *log, uint32_t k, const int32_t (*pieces)[4], int32_t n)
+{
+	int32_t i;
+	log->glyphs[k].part = 1;
+	memcpy(log->glyphs[k].clip, pieces[0], sizeof pieces[0]);
+	for (i = 1; i < n; i++) {
+		uint32_t index = (uint32_t)log->count;
+		size_t first, count = log->glyphs[k].count, from;
+		KpUiGlyph *o;
+		if (log_reserve(log, count) != 0) return;
+		o = &log->glyphs[index];
+		*o = log->glyphs[k];
+		memcpy(o->clip, pieces[i], sizeof pieces[i]);
+		from = o->first;
+		first = log->pixel_count;
+		memcpy(log->offsets + first, log->offsets + from, count * sizeof *log->offsets);
+		memcpy(log->values + first, log->values + from, count);
+		memcpy(log->under + first, log->under + from, count);
+		o->first = (uint32_t)first;
+		log->pixel_count += count;
+		log->count++;
+		link_glyph(log, index);
+	}
+}
+
 /* Target glyph k under a blit whose source place plus (dx, dy) is its target place: the pixels the blit wrote over
  * leave it, those it blended over (the rule did not copy the source pixel) go to a part of their own in the blended
- * colours. */
+ * colours. Each of the two is listed once per rectangle of the glyph's bitmap box the blit left, or blended over: a
+ * place it covered (a popup's frame line across the glyph, between its pixels too) lies in none. */
 static void blit_over(KpUiGlyphLog *log, const KpUiSurface *src, const KpUiSurface *dst, uint32_t k, int32_t dx,
 	int32_t dy, const int32_t rect[4], const KpUiGlyphRule *rule)
 {
 	KpUiGlyph *g = &log->glyphs[k];
-	int32_t ext[4] = { CLIP_OPEN, CLIP_OPEN, -CLIP_OPEN, -CLIP_OPEN }, box[4] = { CLIP_OPEN, CLIP_OPEN, -CLIP_OPEN,
-		-CLIP_OPEN }, clip[4];
-	int32_t gx = g->pen_x + g->box[2], gy = g->pen_y + g->box[3];
-	uint32_t j, kept = 0, kept_inside = 0, blended = 0;
-	int tint = -1;
+	int32_t pieces[BLIT_PIECES][4], area[4], gx = g->pen_x + g->box[2], gy = g->pen_y + g->box[3], n = 0;
+	uint32_t j, to, kept = 0, blended = 0;
+	uint8_t v = 0;
+	int tint = -1, untouched = 1;
+	Blit b;
 	if (g->dead || gx >= rect[2] || gy >= rect[3] || gx + g->box[0] <= rect[0] || gy + g->box[1] <= rect[1]) {
 		if (!g->wrapped || g->dead) return; /* a wrapped glyph's pixels may lie outside its box */
 	}
+	b.src = src;
+	b.dx = dx;
+	b.dy = dy;
+	b.rect = rect;
+	b.rule = rule;
+	b.fill = g->fill;
+	b.shadow = g->shadow;
 	/* which of its pixels the blit left, wrote over or blended over */
 	for (j = g->first; j < g->first + g->count; j++) {
-		int32_t x = log->offsets[j] % dst->w, y = log->offsets[j] / dst->w;
-		uint8_t v;
-		if (x >= ext[2]) ext[2] = x + 1;
-		if (x < ext[0]) ext[0] = x;
-		if (y >= ext[3]) ext[3] = y + 1;
-		if (y < ext[1]) ext[1] = y;
-		if (x < rect[0] || y < rect[1] || x >= rect[2] || y >= rect[3]) {
-			kept++;
-			continue;
-		}
-		v = src->pixels[(size_t)(y - dy) * (size_t)src->w + (size_t)(x - dx)];
-		if (rule->keyed && v == 0) kept++, kept_inside++;
-		else if (rule->write(rule->ctx, v, log->values[j]) != v) blended++, tint = v;
+		int does = blit_does(&b, log->offsets[j] % dst->w, log->offsets[j] / dst->w, &v);
+		if (does == BLIT_KEEPS) kept++;
+		else if (does == BLIT_BLENDS) blended++, tint = v;
 	}
-	if (kept == g->count) return;
+	/* where it shows: its bitmap's box, within its part and the surface; a wrapped glyph stays a bitmap */
+	area[0] = gx > 0 ? gx : 0;
+	area[1] = gy > 0 ? gy : 0;
+	area[2] = gx + g->box[0] < dst->w ? gx + g->box[0] : dst->w;
+	area[3] = gy + g->box[1] < dst->h ? gy + g->box[1] : dst->h;
+	if (g->part) clip_to(area, g->clip);
+	if (!g->wrapped && kept > 0) {
+		n = blit_pieces(&b, area, BLIT_KEEPS, pieces);
+		untouched = n == 1 && memcmp(pieces[0], area, sizeof area) == 0;
+	}
+	if (kept == g->count && untouched) return;
 	if (blended > 0 && log_reserve(log, blended) == 0) {
 		uint32_t index = (uint32_t)log->count;
 		KpUiGlyph *t = &log->glyphs[index];
 		g = &log->glyphs[k];
 		*t = *g;
-		t->part = 1;
-		if (!g->part) open_clip(t->clip);
-		clip_to(t->clip, rect);
 		t->fill = rule->write(rule->ctx, (uint8_t)tint, g->fill);
 		t->shadow = rule->write(rule->ctx, (uint8_t)tint, g->shadow);
 		t->first = (uint32_t)log->pixel_count;
 		t->end = 0;
 		for (j = g->first; j < g->first + g->count; j++) {
-			int32_t o = log->offsets[j], x = o % dst->w, y = o / dst->w;
-			uint8_t v;
-			if (x < rect[0] || y < rect[1] || x >= rect[2] || y >= rect[3]) continue;
-			v = src->pixels[(size_t)(y - dy) * (size_t)src->w + (size_t)(x - dx)];
-			if ((rule->keyed && v == 0) || rule->write(rule->ctx, v, log->values[j]) == v) continue;
+			int32_t o = log->offsets[j];
+			if (blit_does(&b, o % dst->w, o / dst->w, &v) != BLIT_BLENDS) continue;
 			log->offsets[log->pixel_count] = o;
 			log->values[log->pixel_count] = dst->pixels[o];
 			log->under[log->pixel_count++] = rule->write(rule->ctx, v, log->under[j]);
@@ -624,56 +719,24 @@ static void blit_over(KpUiGlyphLog *log, const KpUiSurface *src, const KpUiSurfa
 		t->count = (uint32_t)(log->pixel_count - t->first);
 		log->count++;
 		link_glyph(log, index);
+		if (!t->wrapped) {
+			int32_t blends[BLIT_PIECES][4], m = blit_pieces(&b, area, BLIT_BLENDS, blends);
+			if (m > 0) list_pieces(log, index, (const int32_t (*)[4])blends, m);
+			else log->glyphs[index].dead = 1;
+		}
 	}
 	/* it keeps the pixels the blit left */
 	g = &log->glyphs[k];
-	if (kept == 0) {
-		g->dead = 1;
-		return;
+	for (j = to = g->first; j < g->first + g->count; j++) {
+		int32_t o = log->offsets[j];
+		if (blit_does(&b, o % dst->w, o / dst->w, &v) != BLIT_KEEPS) continue;
+		log->offsets[to] = o;
+		log->values[to] = log->values[j];
+		log->under[to++] = log->under[j];
 	}
-	for (j = g->first; j < g->first + g->count; j++) {
-		int32_t o = log->offsets[j], x = o % dst->w, y = o / dst->w;
-		uint8_t v;
-		if (x >= rect[0] && y >= rect[1] && x < rect[2] && y < rect[3]) {
-			v = src->pixels[(size_t)(y - dy) * (size_t)src->w + (size_t)(x - dx)];
-			if (!rule->keyed || v != 0) continue;
-		}
-		if (x < box[0]) box[0] = x;
-		if (y < box[1]) box[1] = y;
-		if (x + 1 > box[2]) box[2] = x + 1;
-		if (y + 1 > box[3]) box[3] = y + 1;
-	}
-	{
-		uint32_t to = g->first;
-		for (j = g->first; j < g->first + g->count; j++) {
-			int32_t o = log->offsets[j], x = o % dst->w, y = o / dst->w;
-			if (x >= rect[0] && y >= rect[1] && x < rect[2] && y < rect[3]
-				&& (!rule->keyed || src->pixels[(size_t)(y - dy) * (size_t)src->w + (size_t)(x - dx)] != 0)) {
-				continue;
-			}
-			log->offsets[to] = o;
-			log->values[to] = log->values[j];
-			log->under[to++] = log->under[j];
-		}
-		g->count = kept;
-	}
-	/* its clip: cut at the blit's rectangle where that spans the glyph and took all its pixels inside, else its kept
-	 * pixels' box */
-	if (g->part) memcpy(clip, g->clip, sizeof clip);
-	else open_clip(clip);
-	if (kept_inside > 0) {
-		clip_to(clip, box);
-	} else if (rect[1] <= ext[1] && rect[3] >= ext[3] && (rect[0] <= ext[0] || rect[2] >= ext[2])) {
-		if (rect[0] <= ext[0]) clip[0] = clip[0] > rect[2] ? clip[0] : rect[2];
-		else clip[2] = clip[2] < rect[0] ? clip[2] : rect[0];
-	} else if (rect[0] <= ext[0] && rect[2] >= ext[2] && (rect[1] <= ext[1] || rect[3] >= ext[3])) {
-		if (rect[1] <= ext[1]) clip[1] = clip[1] > rect[3] ? clip[1] : rect[3];
-		else clip[3] = clip[3] < rect[1] ? clip[3] : rect[1];
-	} else {
-		clip_to(clip, box);
-	}
-	memcpy(g->clip, clip, sizeof clip);
-	g->part = 1;
+	g->count = kept;
+	if (kept == 0 || (!g->wrapped && n == 0)) g->dead = 1;
+	else if (!g->wrapped) list_pieces(log, k, (const int32_t (*)[4])pieces, n);
 }
 
 /* Source glyph k comes along to the blit's target (its source place plus (dx, dy)) with the pixels the blit took. */

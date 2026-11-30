@@ -278,34 +278,17 @@ static int open_as(uint32_t owner, uint16_t seq, int tinted)
 	return (owner & OWNER_DRAW) <= seq && tinted_after(owner, seq) == tinted;
 }
 
-/* The pixels of area that show the draw seq in the part `tinted`, as rectangles: each row's runs, a run under one of
- * the same columns in the row above lengthening its rectangle. Returns their count, -1 for more than PART_PIECES. */
-static int32_t open_pieces(const KpUiCanvas *c, const int32_t area[4], uint16_t seq, int tinted,
-	int32_t pieces[PART_PIECES][4])
+/* The pixels of the canvas that show the draw seq in the part `tinted`, for kp_ui_pieces. */
+typedef struct {
+	const KpUiCanvas *c;
+	uint16_t seq;
+	int tinted;
+} Open;
+
+static int open_in(const void *ctx, int32_t x, int32_t y)
 {
-	int32_t n = 0, x, y, i;
-	for (y = area[1]; y < area[3]; y++) {
-		const uint32_t *row = c->owner + (size_t)y * (size_t)c->w;
-		for (x = area[0]; x < area[2];) {
-			int32_t x0;
-			if (!open_as(row[x], seq, tinted)) {
-				x++;
-				continue;
-			}
-			for (x0 = x; x < area[2] && open_as(row[x], seq, tinted); x++) {}
-			for (i = 0; i < n && !(pieces[i][0] == x0 && pieces[i][2] == x && pieces[i][3] == y); i++) {}
-			if (i < n) {
-				pieces[i][3] = y + 1;
-				continue;
-			}
-			if (n == PART_PIECES) return -1;
-			pieces[n][0] = x0;
-			pieces[n][1] = y;
-			pieces[n][2] = x;
-			pieces[n++][3] = y + 1;
-		}
-	}
-	return n;
+	const Open *o = (const Open *)ctx;
+	return open_as(o->c->owner[(size_t)y * (size_t)o->c->w + (size_t)x], o->seq, o->tinted);
 }
 
 /* Whether a rectangle is the glyph's whole bitmap box. */
@@ -332,6 +315,7 @@ void kp_ui_canvas_text_end(KpUi *ui, KpUiCanvas *c)
 		int32_t box[2][4], part, area[4], pieces[PART_PIECES][4], n, i;
 		uint32_t j, seen[2] = { 0, 0 };
 		int whole;
+		Open open;
 		for (part = 0; part < 2; part++) {
 			box[part][0] = c->w;
 			box[part][1] = c->h;
@@ -353,7 +337,10 @@ void kp_ui_canvas_text_end(KpUi *ui, KpUiCanvas *c)
 		glyph_area(c, v, g, dx, dy, area);
 		for (part = 0; part < 2; part++) {
 			if (seen[part] == 0) continue;
-			n = open_pieces(c, area, v->seq, part, pieces);
+			open.c = c;
+			open.seq = v->seq;
+			open.tinted = part;
+			n = kp_ui_pieces(area, open_in, &open, pieces, PART_PIECES);
 			whole = !g->part && n == 1 && whole_box(v, pieces[0]);
 			if (n <= 0) { /* more pieces than kept: its pixels' box within its area (the render opens a side at its
 			               * bitmap's edge, so the area's sides there cut nothing) */
