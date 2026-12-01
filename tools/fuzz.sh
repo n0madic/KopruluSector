@@ -61,8 +61,8 @@ if ! "$CLANG" -fsanitize=fuzzer "$probe/p.c" -o "$probe/p" >/dev/null 2>&1; then
 fi
 rm -rf "$probe"
 
-cmake -S . -B build/cmake-fuzz -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_SANITIZE=ON -DKP_FUZZ=ON -DKP_CXX_CHECK=OFF \
-  -DCMAKE_C_COMPILER="$CLANG" -DCMAKE_CXX_COMPILER="$CLANGXX" >/dev/null
+cmake -S . -B build/cmake-fuzz -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_WERROR=ON -DKP_SANITIZE=ON -DKP_FUZZ=ON \
+  -DKP_CXX_CHECK=OFF -DCMAKE_C_COMPILER="$CLANG" -DCMAKE_CXX_COMPILER="$CLANGXX" >/dev/null
 cmake --build build/cmake-fuzz --target kp_fuzz_seeds $(printf 'fuzz_%s ' "${TARGETS[@]}") >build/fuzz_build.log 2>&1 ||
   { tail -n 30 build/fuzz_build.log >&2; exit 1; }
 

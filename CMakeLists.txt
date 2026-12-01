@@ -8,6 +8,7 @@
 #   emcmake cmake -S . -B build/cmake-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build/cmake-wasm
 #     (kp_test.js and kp_oracle.js under node, the host's files through NODERAWFS)
 #   tools/fuzz.sh   (build/cmake-fuzz: -DKP_SANITIZE=ON -DKP_FUZZ=ON with an LLVM clang, libFuzzer's targets; ADR 0022)
+# The project's warnings are errors with -DKP_WERROR=ON, which every CI build passes; off by default.
 cmake_minimum_required(VERSION 3.20)
 project(KopruluSector C CXX)
 
@@ -19,6 +20,8 @@ option(KP_APP "Build the product: kp_app over SDL 3.4 and SDL3_mixer, kp_gfx (pl
 option(KP_TOOLS "Build the tools and the C suites" ON)
 option(KP_FUZZ "Build libFuzzer's targets fuzz_rep, fuzz_chk, fuzz_save, fuzz_commands, fuzz_turns, fuzz_udp, fuzz_snet, fuzz_lobby, fuzz_transfer, fuzz_game, fuzz_watch (clang with libFuzzer, with KP_SANITIZE; tools/fuzz.sh, ADR 0022)" OFF)
 option(KP_ASTC "Build the phones' HD sets in ASTC (kp_convert, kp_hd_phone) over the Arm ASTC encoder (tools/toolchain/fetch.sh astc; ADR 0013)" OFF)
+# off by default: a newer compiler's new warning, a false positive among them, then stops no user's build
+option(KP_WERROR "Make the project's warnings errors (every CI build: tools/ci.sh, tools/fuzz.sh, .github/workflows/ci.yml)" OFF)
 
 option(KP_LTO "Link-time optimization (ThinLTO with clang) of a Release build of the tools and the suites" ON)
 
@@ -57,10 +60,13 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
-set(KP_WARNINGS -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Werror)
+set(KP_WARNINGS -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion)
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
 	# GCC's guesses about snprintf truncation (the messages are cut on purpose) and its stricter float conversions
 	list(APPEND KP_WARNINGS -Wno-format-truncation)
+endif()
+if(KP_WERROR)
+	list(APPEND KP_WARNINGS -Werror)
 endif()
 # The project's warnings on a target; CXX: its sources join the C++11 check (KP_CXX_CHECK) too, as a part of their own.
 function(kp_target name)

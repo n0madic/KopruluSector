@@ -110,8 +110,9 @@ regions) were bound by that memory. The architecture review of 2026-11-27 narrow
 1. **A field's type in its declaration.** The X-macros carry a type column (`KP_UNIT_FIELDS`, `KP_AI_REGION_FIELDS`);
    the spatial index, the terrain's tile arrays, the AI regions and the units' bounds hold the original's width, or
    less where the values are records or indices (a unit record in `int16_t`). Arithmetic stays `int64_t`.
-2. **Every store says it narrows.** The game's sources build with `-Wconversion -Wno-sign-conversion -Werror`, so a
-   store into a narrowed field without `kp_to_i8 .. kp_to_u32` (`kp_game.h`) does not compile. Under
+2. **Every store says it narrows.** The game's sources build with `-Wconversion -Wno-sign-conversion`, errors in
+   every CI build (`KP_WERROR`, since 2026-12-01: [phase S](../phaseS.md#the-hosted-ci-builds-the-product-2026-12-01)),
+   so a store into a narrowed field without `kp_to_i8 .. kp_to_u32` (`kp_game.h`) does not compile there. Under
    `KP_NARROW_CHECKS` (on with `KP_SANITIZE`, so in the CI's ASan/UBSan suites) a value the type would change stops
    the program (`kp_narrow_failed`); the full suites passed with the checks on.
 3. **Readers by width.** The save's walk visits a narrowed array at its width (`nums`: little-endian, signed or not;

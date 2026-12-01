@@ -5,6 +5,8 @@
 # compiler, whose build otherwise only checks the tools), and in wasm under node when emcmake is on the PATH (the HTML5
 # proxy), the loaders over the converted data and the replays of every scenario; in the full mode also the network's
 # pump thread under ThreadSanitizer (build/cmake-tsan).
+# A compiler's warning stops every build of the run: each configuration has -DKP_WERROR=ON (CMakeLists.txt), and the
+# products' builds (tools/product.sh) take it from KOPRULU_WERROR, which the run sets.
 #
 # What keeps it short:
 #   - The Python tests (the research's readers' and the tools') run in the background, a process a module
@@ -316,6 +318,7 @@ case "$CINEMATICS" in
   *) echo "ci: KOPRULU_CINEMATICS is none, sd, hd2 or both" >&2; exit 2 ;;
 esac
 unset KOPRULU_DIST # the products' checks run the bundles of dist/product
+export KOPRULU_WERROR=ON # product.sh's builds: warnings are errors here, as in this script's own configurations
 
 step "toolchain"
 "$TOOLCHAIN/fetch.sh"
@@ -370,7 +373,7 @@ step "the documents' links and their headings (tools/doc_links.py)"
 step "kp_core's defs tables are current (tools/defs_c.py: the profile and its input manifest, ADR 0018)"
 "$PYTHON" tools/defs_c.py --check
 step "native build (CMake): kp_sim, kp_ui, their tools and the C suites, checked as C and C++"
-cmake -S . -B build/cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_ASTC=ON >/dev/null
+cmake -S . -B build/cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_WERROR=ON -DKP_ASTC=ON >/dev/null
 logged build/native_build.log 0 cmake --build build/cmake
 if [ -n "${KOPRULU_SCR:-}" ]; then
   # the device bench's glyphs (kp_bench --glyphs, as tools/native/android_bench.sh --glyphs times them on a phone),
@@ -553,7 +556,7 @@ else
 fi
 # The default compiler's sanitizer build: the suites only without an LLVM clang, whose build below checks more; the
 # phones' HD transcoding with the ASTC encoder (kp_hd_phone's selftest) and the loaders over the data always.
-cmake -S . -B build/cmake-asan -G Ninja -DKP_SANITIZE=ON -DKP_CXX_CHECK=OFF -DKP_ASTC=ON >/dev/null
+cmake -S . -B build/cmake-asan -G Ninja -DKP_WERROR=ON -DKP_SANITIZE=ON -DKP_CXX_CHECK=OFF -DKP_ASTC=ON >/dev/null
 if [ -n "$LLVM_CLANG" ]; then
   step "the tools under ASan and UBSan (the C suites run in the LLVM build below)"
   logged build/native_asan_hd_phone_build.log 0 cmake --build build/cmake-asan --target kp_hd_phone
@@ -566,7 +569,7 @@ fi
 build/cmake-asan/kp_hd_phone --selftest | tail -1
 if [ -n "$LLVM_CLANG" ]; then
   step "C suites under ASan, LSan and UBSan with $LLVM_CLANG (-fsanitize=function, leaks)"
-  cmake -S . -B build/cmake-asan-llvm -G Ninja -DKP_SANITIZE=ON -DKP_CXX_CHECK=OFF \
+  cmake -S . -B build/cmake-asan-llvm -G Ninja -DKP_WERROR=ON -DKP_SANITIZE=ON -DKP_CXX_CHECK=OFF \
     -DCMAKE_C_COMPILER="$LLVM_CLANG" -DCMAKE_CXX_COMPILER="$(llvm_clangxx "$LLVM_CLANG")" >/dev/null
   logged build/native_asan_llvm_build.log 0 cmake --build build/cmake-asan-llvm
   # kp_test -j counts a job whose process fails after its tests passed (a leak report at exit) as a failure
@@ -596,7 +599,7 @@ fi
 # report.
 if [ "$CI_MODE" = full ]; then
   step "the network's pump thread under ThreadSanitizer (KP_TSAN: test_flow's network tests, two flows' threads, test_snet)"
-  cmake -S . -B build/cmake-tsan -G Ninja -DKP_TSAN=ON -DKP_CXX_CHECK=OFF -DKP_ASTC=ON >/dev/null
+  cmake -S . -B build/cmake-tsan -G Ninja -DKP_WERROR=ON -DKP_TSAN=ON -DKP_CXX_CHECK=OFF -DKP_ASTC=ON >/dev/null
   logged build/native_tsan_build.log 0 cmake --build build/cmake-tsan --target kp_test
   logged build/c-tests-tsan.log 2 env TSAN_OPTIONS=halt_on_error=1 build/cmake-tsan/kp_test \
     test_flow:storm_answers_without_frames test_flow:a_failing_socket_stops_the_reads \
@@ -605,7 +608,7 @@ fi
 if command -v emcmake >/dev/null && command -v node >/dev/null; then
   # the jobs are wasm's under node, their dispatch the host's runner
   step "C suites in wasm under node (the HTML5 proxy: the deterministic core in WebAssembly)"
-  emcmake cmake -S . -B build/cmake-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null
+  emcmake cmake -S . -B build/cmake-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_WERROR=ON >/dev/null
   logged build/native_wasm_build.log 0 cmake --build build/cmake-wasm
   c_suites wasm build/cmake/kp_test long "build/cmake-wasm/kp_test.js build/cmake-wasm/kp_test.wasm" \
     "$(node --version)" "KP_TEST_EXEC=node build/cmake-wasm/kp_test.js" KP_TEST_LOGS=build/c-tests-wasm "$RES_ORIGINAL" "$RES_SCR"

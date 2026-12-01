@@ -31,7 +31,8 @@
 # dist/product/<platform> (KOPRULU_DIST: another folder for <platform>, such as a second bundle of another
 # conversion); the converter's output (generated/, or KOPRULU_GENERATED: another --out directory, such as a
 # conversion from StarCraft: Remastered alone, whose repack is generated/repack-single or generated/repack of it)
-# must be current.
+# must be current. The compiler's warnings are printed and do not stop a build; KOPRULU_WERROR=ON makes them errors
+# (KP_WERROR in CMakeLists.txt; tools/ci.sh sets it), on every platform.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/build_lock.sh
@@ -42,6 +43,9 @@ VARIANT="${2:-release}"
 case "$VARIANT" in release | debug) ;; *) echo "product: the variant is release or debug" >&2; exit 2 ;; esac
 BUILD_TYPE=Release
 [ "$VARIANT" = debug ] && BUILD_TYPE=RelWithDebInfo
+# said at every configure, so that a build folder keeps no earlier run's value; linux_app.sh and android_app.sh read the
+# variable themselves
+WERROR="-DKP_WERROR=${KOPRULU_WERROR:-OFF}"
 DIST="${KOPRULU_DIST:-dist/product}"
 case "$DIST" in /*) ;; *) DIST="$ROOT/$DIST" ;; esac # the platforms' scripts take it from other folders
 OUT="$DIST/$PLATFORM"
@@ -223,7 +227,7 @@ web_icons() {
 configure_build() { # <build dir> <cmake args...>
   local dir="$1"
   shift
-  cmake -S . -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DKP_APP=ON -DKP_TOOLS=OFF "$@" >/dev/null
+  cmake -S . -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DKP_APP=ON -DKP_TOOLS=OFF "$WERROR" "$@" >/dev/null
   cmake --build "$dir" --target koprulu
 }
 
@@ -254,7 +258,7 @@ PLIST
     echo "product: $APP" ;;
   web)
     stage_data
-    emcmake cmake -S . -B build/app-web -G Ninja -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DKP_APP=ON \
+    emcmake cmake -S . -B build/app-web -G Ninja -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DKP_APP=ON "$WERROR" \
       "-DKP_WEB_LINK=--preload-file;$STAGE@/data" >/dev/null
     rm -f build/app-web/koprulu.html # the link packs the staged data, which Ninja does not track
     cmake --build build/app-web --target koprulu
@@ -273,7 +277,7 @@ PLIST
     SDK=iphoneos
     [ "$PLATFORM" = ios-sim ] && SDK=iphonesimulator
     cmake -S . -B "build/app-$PLATFORM" -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$SDK" \
-      -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DKP_APP=ON -DKP_TOOLS=OFF \
+      -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DKP_APP=ON -DKP_TOOLS=OFF "$WERROR" \
       "-DKP_APP_RESOURCES=$STAGE" "-DKP_APP_ICONS=${ICON:+$ICON/ios}" >/dev/null
     cmake --build "build/app-$PLATFORM" --target koprulu --config "$BUILD_TYPE" -- -sdk "$SDK" CODE_SIGNING_ALLOWED=NO
     mkdir -p "$OUT"

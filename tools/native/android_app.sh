@@ -4,6 +4,7 @@
 #   tools/native/android_app.sh <release|debug> <staged data dir> <output dir> [run ARGS...]
 #   tools/native/android_app.sh launch ARGS...
 # KOPRULU_ICON=<the converter's generated/icon> puts the game's icon in as the launcher icon.
+# KOPRULU_WERROR=ON makes the compiler's warnings errors (KP_WERROR; off without it).
 # With "run" the APK is installed and started on the attached phone with ARGS as the program's arguments (the intent
 # extra "args"), and its log is printed until the program's check line ("launch" starts the installed APK without
 # building or installing it). tools/product.sh android calls this.
@@ -198,6 +199,7 @@ cmake_minimum_required(VERSION 3.24)
 project(koprulu_android C CXX)
 set(KP_APP ON CACHE BOOL "" FORCE)
 set(KP_TOOLS OFF CACHE BOOL "" FORCE)
+set(KP_WERROR ${KOPRULU_WERROR:-OFF} CACHE BOOL "" FORCE)
 set(CMAKE_BUILD_TYPE ${BUILD_TYPE} CACHE STRING "" FORCE)
 add_subdirectory("$ROOT" koprulu)
 EOF

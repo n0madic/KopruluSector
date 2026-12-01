@@ -1,6 +1,51 @@
 name: ci
 on: [push, pull_request]
 jobs:
+  build:
+    # The game executable from a clean checkout, built as the README's Quick start builds it, with the packages the
+    # README's requirements name, and on Linux cross-compiled for Windows too (mingw-w64, as tools/product.sh windows
+    # does); no game data is needed to build it. The check job builds no product, and its builds' link-time optimization
+    # hides GCC diagnostics that these builds stop on. kp_convert.exe is cross-compiled here too, as the README builds
+    # it; kp_convert for macOS and Linux is the check job's. Each build here makes the project's warnings errors
+    # (-DKP_WERROR=ON), which the README's commands leave off.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the tools (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake ninja
+      - name: Install the tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
+            libgl-dev libegl-dev libgles-dev libpulse-dev libasound2-dev
+      - name: Fetch the pinned sources
+        run: tools/toolchain/fetch.sh
+      - name: Build the game
+        run: |
+          cmake -S . -B build/app -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_APP=ON -DKP_TOOLS=OFF -DKP_WERROR=ON
+          cmake --build build/app --target koprulu
+      - name: Cross-build the game for Windows (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+          cmake -S . -B build/app-windows -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_APP=ON -DKP_TOOLS=OFF -DKP_WERROR=ON \
+            -DCMAKE_TOOLCHAIN_FILE=tools/toolchain/cross-windows.cmake
+          cmake --build build/app-windows --target koprulu
+      - name: Cross-build kp_convert for Windows (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S . -B build/convert-windows -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_TOOLS=OFF -DKP_ENCODERS=ON \
+            -DKP_WERROR=ON \
+            -DCMAKE_TOOLCHAIN_FILE=tools/toolchain/cross-windows.cmake
+          cmake --build build/convert-windows --target kp_convert
   check:
     # The golden oracle data and the original game data are private, so CI runs in tools/ci.sh's public mode: the steps
     # that read tests/golden are left out and the tests that need KOPRULU_ORIGINAL are skipped. The native build is
