@@ -1,32 +1,69 @@
 # Koprulu Sector
 
-A from-scratch reimplementation of the single-player game of **StarCraft + Brood War 1.17**, written in C over SDL3.
-It plays the six original campaigns (Terran, Zerg, Protoss and the three Brood War ones, 64 missions) from the first
-mission to the epilog, and Play Custom's games against computers on melee and Use Map Settings maps, with their replays,
-on your own copy of the original data.
-
-- **Faithful to 1.17.0.1.** The simulation, triggers, AI scripts, fog of war and interface follow the original
-  executable. They are checked against the original game, which runs in an emulator, step by step. See
-  [docs/implementation-status.md](docs/implementation-status.md).
-- **The cinematics** from either install: played as they are when the game runs from an install (the 1.17 Smacker
-  movies, Remastered's WebM with its subtitles), or from the repack the bundles carry (the 1.17 movies transcoded into
-  WebM, Remastered's as they are).
-- **Optional StarCraft: Remastered content.** A Remastered install can be the only data source. It also gives the
-  HD and HD2 art, lighting, smooth fog, animated water, the cinematics with subtitles, and the deDE, frFR, plPL and
-  ruRU text and speech.
-- **Every platform:** macOS, Windows, Linux, Android, iOS and the web (WebAssembly). Phones have touch controls and
-  zoom.
-- **Network play on a local network,** compatible with StarCraft 1.17.0.1 itself: Multiplayer → Local Area Network
-  (UDP/IP) lists, hosts and joins the games of Koprulu and of the original, transfers the map and plays the game with
-  them ([phase N](docs/phase-network.md)). Games among Koprulu's players can be saved and resumed. The join screen's
-  Address finds a host by its name or IP, for a game [over the internet](#network-play-over-the-internet). This works
-  on the desktops and the phones; the web has no network play yet.
-
-Not included: Battle.net.
+A from-scratch reimplementation of **StarCraft + Brood War 1.17** in C over SDL3: the campaigns, games against
+computers and local network play, running natively on today's systems.
 
 > **No game data is included.** This repository holds only code and its own definitions. You need a legal copy of
 > StarCraft: Brood War 1.17.0.1 or StarCraft: Remastered. The game reads it on your machine, from the install itself
-> or from `kp_convert`'s repack of it. Builds contain that data, so they are for your own use and must not be shared.
+> or from `kp_convert`'s repack of it. Packaged builds contain that data, so they are for your own use and must not be
+> shared.
+
+## What you get
+
+- **The six campaigns** (Terran, Zerg, Protoss and the three Brood War ones, 64 missions) from the first mission to
+  the epilog, with their cinematics.
+- **Play Custom** against computers on melee and Use Map Settings maps, with saves and replays.
+- **The behaviour of 1.17.0.1.** The simulation, triggers, AI scripts, fog of war and interface follow the original
+  executable ([what is verified](#what-is-verified)).
+- **macOS, Windows, Linux, Android, iOS and the web** (WebAssembly), on wide screens too. Phones have touch controls
+  and zoom.
+- **Local network games,** also with StarCraft 1.17.0.1 itself, or [over the internet](#network-play-over-the-internet)
+  by the host's address. Games among Koprulu's players can be saved and resumed. The web has no network play yet.
+- **With StarCraft: Remastered, optionally:** HD and HD2 art, lighting, smooth fog, animated water, cinematics with
+  subtitles, and the deDE, frFR, plPL and ruRU text and speech.
+
+Not supported: Battle.net, and versions other than 1.17.0.1 and Remastered (1.16.1 is untested). The Remastered
+lighting is an approximation, because Remastered's code is encrypted.
+
+## Quick start
+
+On a computer the game runs straight from your install, with nothing to convert. These steps are for macOS and Linux.
+For Windows, phones, the web and self-contained packages see [Build and run](#2-build-and-run).
+
+You need CMake 3.20+, Ninja, a C and a C++ compiler, curl and `patch`. On macOS you also need Xcode, on Linux
+`pkg-config` and SDL's development packages (see [Requirements](#requirements)).
+
+```bash
+tools/toolchain/fetch.sh    # downloads the pinned library sources
+cmake -S . -B build/app -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_APP=ON -DKP_TOOLS=OFF
+cmake --build build/app --target koprulu
+build/app/koprulu --data /path/to/StarCraft
+```
+
+`--data` names your install: a [1.17.0.1 folder](#from-starcraft-brood-war-11701), or Remastered's (on macOS usually
+`/Applications/StarCraft`).
+
+## What is verified
+
+The reference is the original `StarCraft.exe` 1.17.0.1 running in an emulator
+([tools/research/sc_emulator](tools/research/sc_emulator)). Koprulu gets the same game and input, and its state is
+compared with the original's.
+
+- **Campaigns:** all 64 missions. A script wins each one in the original, and Koprulu equals it along the whole play
+  and into the next mission ([matrix](docs/compatibility.md)). The scripts use cheats such as `power overwhelming` and
+  `show me the money`, though none that ends a mission. This is not a playthrough by hand.
+- **Games against computers:** 15 recorded Play Custom games, compared up to frames 2,001–9,901
+  ([list](docs/compatibility.md#custom-games-phase-m)).
+- **Public replays** recorded before 1.21: 39 equal the original up to frame 2,001, and six longer multiplayer games
+  among them to their end (compared every 500th frame).
+- **Interface and fog of war:** compared with the emulated original's screen captures and commands.
+- **Network:** played against the emulated 1.17. Not yet tried with the game on a real Windows machine, over the
+  internet through a forwarded port, or on a real iPhone.
+
+These comparisons need the original game and data recorded from it, which is not published, so a clone of this
+repository cannot run them as it is. The public CI builds the game on macOS and Linux, cross-compiles it for Windows,
+and runs the tests that need no game data. More: [implementation status](docs/implementation-status.md),
+[decisions](docs/adr/) and [reverse-engineering notes](docs/research/).
 
 ## Requirements
 
@@ -35,10 +72,11 @@ Not included: Battle.net.
 | Python 3.10+ | no part of the game or of its data ([ADR 0019](docs/adr/0019-install-or-repack-converter-in-c.md)): the web build's server (`tools/web_serve.py`) and its runs (`tools/web_run.py`), the compiled tables' generator (`tools/defs_c.py`), the research tools and their readers (`tools/research/scdata`), the checks of `tools/ci.sh`, and the Android build (`tools/native/android_app.sh` patches SDL's Java with it). The standard library is enough for these. Optional packages: [Pillow](https://pypi.org/project/Pillow/) for the research raster test (`python3 -m pip install Pillow`; the test is skipped without it), and `unicorn`, `capstone`, `pefile` for the reverse-engineering scripts in `tools/research` and `tools/oracle`, which also need the original executable |
 | Google Chrome or Chromium (optional) | `tools/web_run.py`, the web build's headless runs that `tools/ci.sh` makes (`KOPRULU_CHROME` names the binary when it is not Google Chrome on macOS or `google-chrome`, `chromium`, `chromium-browser` on the `PATH`) |
 | [StormLib](https://github.com/ladislav-zezula/StormLib) (`brew install stormlib`, Debian/Ubuntu `libstorm-dev`) | the research tools and their tests, which read the 1.17 install's MPQ archives. `kp_convert` and the game build their own from the sources `tools/toolchain/fetch.sh` downloads. `KOPRULU_STORMLIB` names the library when the loader does not find it (on Windows `StormLib.dll` or `storm.dll`) |
-| GNU make (optional) | the shortcuts of the [Makefile](#quick-start-with-make) |
+| GNU make (optional) | the shortcuts of the [Makefile](#packaged-builds-with-make) |
 | FFmpeg (`ffmpeg`, `ffprobe` on the `PATH`) (optional) | research only: the golden of the 1.17 movies' decodes (`tools/oracle/export_smk_ffmpeg.py`, which `tools/ci.sh` checks when FFmpeg is there) and the research readers' Remastered movies. The game decodes, and `kp_convert` encodes, the movies, sounds, music and speech with their own libraries |
 | CMake 3.20+ (3.24+ for Android), Ninja, a C compiler (Clang or GCC) and a C++ compiler | every build (the sources are C99, checked as C++11; CascLib and the Arm ASTC encoder are C++) |
 | curl, `patch` | `tools/toolchain/fetch.sh` downloads the pinned SDL 3.4 sources, the readers of the original data (StormLib, CascLib, zlib, bzip2), the video decoders (libvpx, nestegg) and the encoders of the tools (libvpx's VP9, libogg, libvorbis) and checks them by SHA-256 |
+| `pkg-config` and SDL's development packages (Debian/Ubuntu: `pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libgl-dev libegl-dev libgles-dev libpulse-dev libasound2-dev`) | the [desktop build for development](#desktop-build-for-development) on Linux |
 | Xcode | macOS and iOS |
 | Emscripten (`emcmake` on the `PATH`) | the web |
 | Android SDK, NDK 29, a JDK, a macOS host | Android (`ANDROID_HOME`, default `~/Library/Android/sdk`; the script uses macOS's `sed -i ''`). Gradle 9.7.1 and the Android Gradle plugin 9.1.1 are the script's pinned versions (`GRADLE_VERSION`, `AGP_VERSION`) |
@@ -46,7 +84,7 @@ Not included: Battle.net.
 | Docker | Linux (the build runs in the container of `tools/native/linux.Dockerfile`) |
 | NASM 2.14+ (optional) | faster cinematics decoding on x86-64 |
 
-## Quick start with make
+## Packaged builds with make
 
 The [Makefile](Makefile) chains the steps below. Run `make` alone to see every target.
 
@@ -61,6 +99,9 @@ make run ARGS="--graphics hd2"               # a development build, started from
 Settings are passed as variables: `VARIANT=release|debug`, `OUT=<folder>` (default `generated`). The sections below show what each target runs.
 
 ## 1. Convert the data
+
+Only packaged builds (phones, the web, self-contained apps) and the tests need this step. To play on a computer, see
+the [Quick start](#quick-start).
 
 Run every command from the repository root. The output goes to `generated/`. Use `--out DIR` to write somewhere
 else, and then pass `KOPRULU_GENERATED=DIR` to the builds.
@@ -221,12 +262,12 @@ What goes into a bundle is chosen by environment variables. Each defaults to eve
 
 ### Desktop build for development
 
-```bash
-tools/toolchain/fetch.sh
-cmake -S . -B build/app -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_APP=ON -DKP_TOOLS=OFF
-cmake --build build/app --target koprulu
-build/app/koprulu            # from the repository root it finds generated/ by itself
-```
+The [Quick start](#quick-start)'s commands. Run from the repository root without `--data`, `build/app/koprulu` finds
+`generated/` by itself.
+
+A compiler's warnings are printed and do not stop a build, so that a newer compiler's new warning stops nobody's.
+With `-DKP_WERROR=ON` they are errors, as in every CI build (`tools/ci.sh`, `tools/fuzz.sh` and the hosted workflow).
+For `tools/product.sh`, set `KOPRULU_WERROR=ON`.
 
 Every build has the cinematics player and the WebM decoder (libvpx and nestegg, fetched by `tools/toolchain/fetch.sh`; ADR 0015, ADR 0018).
 
@@ -279,18 +320,6 @@ or iPad finds games by their address; the first search asks for access to the lo
 
 A phone has no maps of its own. A phone that joins downloads the host's map, as any joiner does. To host, first copy a
 map in with Play Custom's **Import**; the network's Create Game then lists it.
-
-## Status
-
-All 64 campaign missions can be played and won. Each one's state matches the original game, which runs in an
-emulator, and so do the custom games against computers and the public replays recorded before 1.21
-([docs/compatibility.md](docs/compatibility.md)). The details are in [docs/implementation-status.md](docs/implementation-status.md), the decisions are in
-[docs/adr/](docs/adr/) and the reverse-engineering notes are in [docs/research/](docs/research/).
-
-Known gaps:
-
-- Only the 1.17.0.1 data (or Remastered presented as 1.17) is supported, not other versions.
-- The Remastered lighting is an approximation, because Remastered's code is encrypted.
 
 ## Legal
 
