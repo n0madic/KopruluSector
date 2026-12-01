@@ -26,7 +26,9 @@
  *       the koprulu*.mpq repack of an install (kp_repack.h): its groups into generated/repack, or with --single one
  *       koprulu.mpq (the movies' sets' and the languages' groups beside it) into generated/repack-single; a WAV as Ogg
  *       Vorbis when that is smaller (--wav keeps the WAVs), a 1.17 movie as WebM (each encoded once into --cache,
- *       generated/cache/repack); --res-log: a run's kp_res log, the names it read unlisted go in too;
+ *       generated/cache/repack); minutes the first time, its stage and "n of m" of the slow jobs on stderr as it goes
+ *       (KpRepackConfig.progress), the summary on stdout; --res-log: a run's kp_res log, the names it read unlisted go
+ *       in too;
  *       --locales: the languages that go in (their texts and speech), each its koprulu-locale-<locale>.mpq
  *       ("ruRU,deDE"; "none"; by default every language of the profile but the base's the install holds);
  *       --hd: the HD sets that go in, each its koprulu-<set>.mpq (the packs, tilesets and water built from a
@@ -493,6 +495,7 @@ static int cmd_repack(int argc, char **argv)
 	memset(&c, 0, sizeof c);
 	c.cache = "generated/cache/repack";
 	c.log = warn_line;
+	c.progress = warn_line;
 	for (i = 0; i < argc; i++) {
 		if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) c.out = argv[++i];
 		else if (strcmp(argv[i], "--single") == 0) c.single = 1;

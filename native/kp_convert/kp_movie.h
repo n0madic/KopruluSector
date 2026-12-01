@@ -51,12 +51,15 @@ typedef struct {
 	int64_t samples;                   /* the sound's (0: none) */
 } KpMovieInfo;
 
+/* Told of each frame (from 0, of frames) a transcode has decoded for the encoder, in order, on the transcode's thread */
+typedef void (*KpMovieTick)(void *ctx, uint32_t frame, uint32_t frames);
+
 /* A Smacker movie (name: its clip's, "smk\\blizzard", in the messages) as WebM: malloc'd bytes, *out_size and info, or
  * NULL with the reason: not a Smacker movie that plays once (a KPW1, a ring movie), its sound and video of lengths
  * more than half a frame apart, a frame or the sound that does not decode or encode, or a WebM that the player's
- * reader does not give back as written (its packets, its sound's length). */
-uint8_t *kp_movie_smk_webm(const uint8_t *smk, size_t size, const char *name, size_t *out_size, KpMovieInfo *info,
-	char *err, size_t err_size);
+ * reader does not give back as written (its packets, its sound's length). tick (NULL none) is told of its progress. */
+uint8_t *kp_movie_smk_webm(const uint8_t *smk, size_t size, const char *name, KpMovieTick tick, void *tick_ctx,
+	size_t *out_size, KpMovieInfo *info, char *err, size_t err_size);
 
 #ifdef __cplusplus
 }

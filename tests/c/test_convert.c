@@ -219,6 +219,9 @@ static void profile_log(void *ctx, const char *line)
 	snprintf(p->log + n, sizeof p->log - n, "%s\n", line);
 }
 
+/* A line at the end of a buffer's text. */
+static void buf_log(void *ctx, const char *line) { kp_buf_printf((KpBuf *)ctx, "%s\n", line); }
+
 static void res_close(void *p) { kp_res_close((KpRes *)p); }
 
 static KpRes *open_res(KpT *T, Profile *p, const char *dir)
@@ -423,6 +426,48 @@ static void repack_reads_back(KpT *T)
 	r = open_res(T, &p, single);
 	b = read_back(T, r, "music\\t.wav", &size, &st);
 	kp_t_ok(T, size == track_size && st == KP_RES_REPACKED, "the single repack's track");
+}
+
+/* The repack tells its progress (KpRepackConfig.progress): that it takes minutes the first time, its stages, "n of m"
+ * of its files, sounds and movies, a movie transcoded now by its name; from the cache the second time the same counts,
+ * no movie transcoded. The movie, the catalog's, which the input manifest does not hold, is read without a word. */
+static void repack_tells_its_progress(KpT *T)
+{
+	static const char *const BOTH[] = { "repack: this takes minutes the first time", "repack: planning the files\n",
+		"repack: reading 5 files into ", "(sounds to encode as Ogg Vorbis: 2, movies to transcode: 1)\n", "repack: files 5 of 5\n",
+		"repack: sounds 2 of 2\n", "repack: writing the archives' listings\n" };
+	const char *root = kp_t_temp_dir(T, NULL);
+	char install[KP_T_PATH], out[KP_T_PATH], again[KP_T_PATH], cache[KP_T_PATH], err[512];
+	size_t speech_size = 0, track_size = 0, k;
+	const uint8_t *speech = wav_new(T, SOUND_FRAMES, 1, 16, 1, &speech_size), *track = wav_new(T, 10, 1, 16, 1, &track_size);
+	KpBuf *first = kp_t_buf(T), *second = kp_t_buf(T);
+	KpRepackConfig c;
+	KpRepackReport rep;
+	Profile p;
+	snprintf(install, sizeof install, "%s/install", root);
+	snprintf(out, sizeof out, "%s/out", root);
+	snprintf(again, sizeof again, "%s/again", root);
+	snprintf(cache, sizeof cache, "%s/cache", root);
+	kp_t_eq(T, kp_t_mkdir(install), 0, "%s", install);
+	test_install(T, &p, install, speech, speech_size, track, track_size);
+	memset(&c, 0, sizeof c);
+	c.out = out;
+	c.cache = cache;
+	c.threads = 2;
+	c.progress = buf_log;
+	c.progress_ctx = first;
+	kp_t_eq(T, kp_repack_write(open_res(T, &p, install), &c, &rep, err, sizeof err), 0, "%s", err);
+	c.out = again;
+	c.progress_ctx = second;
+	kp_t_eq(T, kp_repack_write(open_res(T, &p, install), &c, &rep, err, sizeof err), 0, "%s", err);
+	for (k = 0; k < sizeof BOTH / sizeof BOTH[0]; k++) {
+		kp_t_ok(T, strstr(kp_buf_text(first), BOTH[k]) != NULL, "\"%s\" not told: %s", BOTH[k], kp_buf_text(first));
+		kp_t_ok(T, strstr(kp_buf_text(second), BOTH[k]) != NULL, "\"%s\" not told: %s", BOTH[k], kp_buf_text(second));
+	}
+	kp_t_ok(T, strstr(kp_buf_text(first), "repack: movies 1 of 1 (smk\\test.smk transcoded)\n") != NULL, "%s",
+		kp_buf_text(first));
+	kp_t_ok(T, strstr(kp_buf_text(second), "repack: movies 1 of 1\n") != NULL, "%s", kp_buf_text(second));
+	kp_t_ok(T, strstr(p.log, "is not in the input manifest") == NULL, "the movie logged as unlisted: %s", p.log);
 }
 
 /* A repack is made from an install, not from a repack. */
@@ -1333,10 +1378,10 @@ static void movies_equal_the_converters(KpT *T)
 			KpMovieInfo info;
 			for (q = 0; q < sizeof QUICK / sizeof QUICK[0] && strcmp(QUICK[q], lower) != 0; q++) {}
 			if (q == sizeof QUICK / sizeof QUICK[0]) continue;
-			snprintf(path, sizeof path, "smk\\%s.smk", c->movies[k].name);
+			snprintf(path, sizeof path, KP_CINE_SMK_FORMAT, c->movies[k].name);
 			smk = kp_res_read(res, path, &size, &status, err, sizeof err);
 			kp_t_ok(T, smk != NULL, "%s: %s", path, err);
-			webm = kp_movie_smk_webm(smk, size, name, &size, &info, err, sizeof err);
+			webm = kp_movie_smk_webm(smk, size, name, NULL, NULL, &size, &info, err, sizeof err);
 			free(smk);
 			kp_t_ok(T, webm != NULL, "%s", err);
 		}
@@ -1372,11 +1417,9 @@ static const char *plane_hex(KpT *T, uint32_t w, uint32_t h, const uint8_t *plan
 
 static void manifest_free(void *p) { kp_manifest_free((KpManifest *)p); }
 
-static void manifest_log(void *ctx, const char *line) { kp_buf_printf((KpBuf *)ctx, "%s\n", line); }
-
 static KpManifest *manifest_new(KpT *T, KpBuf *log)
 {
-	KpManifest *m = kp_manifest_new(log ? manifest_log : NULL, log);
+	KpManifest *m = kp_manifest_new(log ? buf_log : NULL, log);
 	kp_t_ok(T, m != NULL, "out of memory");
 	kp_t_defer(T, manifest_free, m);
 	return m;
@@ -1520,6 +1563,7 @@ static void manifest_refuses_what_it_cannot_describe(KpT *T)
 SKIPPED(ogg_from_wav_decodes)
 SKIPPED(ogg_serial_is_the_names_crc)
 SKIPPED(repack_reads_back)
+SKIPPED(repack_tells_its_progress)
 SKIPPED(repack_needs_an_install)
 SKIPPED(repack_movies_read_by_ranges)
 SKIPPED(repack_groups_by_name)
@@ -1542,6 +1586,7 @@ static const KpTest TESTS[] = {
 	{ "ogg_from_wav_decodes", ogg_from_wav_decodes, 0 },
 	{ "ogg_serial_is_the_names_crc", ogg_serial_is_the_names_crc, 0 },
 	{ "repack_reads_back", repack_reads_back, 0 },
+	{ "repack_tells_its_progress", repack_tells_its_progress, 0 },
 	{ "repack_needs_an_install", repack_needs_an_install, 0 },
 	{ "repack_movies_read_by_ranges", repack_movies_read_by_ranges, 0 },
 	{ "repack_groups_by_name", repack_groups_by_name, 0 },

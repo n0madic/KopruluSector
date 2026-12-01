@@ -138,6 +138,8 @@ done:
 typedef struct {
 	KpCinePlayer *player;
 	const KpCineClip *clip;
+	KpMovieTick tick; /* NULL none */
+	void *tick_ctx;
 	KpError e;
 } Frames;
 
@@ -154,6 +156,7 @@ static int smk_frame(void *ctx, uint32_t n, const uint8_t *planes[3], int stride
 		planes[k] = pic.planes[k];
 		strides[k] = pic.strides[k];
 	}
+	if (f->tick) f->tick(f->tick_ctx, n, f->clip->frames);
 	return 0;
 }
 
@@ -204,8 +207,8 @@ done:
 	return rc;
 }
 
-uint8_t *kp_movie_smk_webm(const uint8_t *smk, size_t size, const char *name, size_t *out_size, KpMovieInfo *info,
-	char *err, size_t err_size)
+uint8_t *kp_movie_smk_webm(const uint8_t *smk, size_t size, const char *name, KpMovieTick tick, void *tick_ctx,
+	size_t *out_size, KpMovieInfo *info, char *err, size_t err_size)
 {
 	KpSmk header;
 	KpCineClip named;
@@ -252,6 +255,8 @@ uint8_t *kp_movie_smk_webm(const uint8_t *smk, size_t size, const char *name, si
 		goto done;
 	}
 	frames.clip = clip;
+	frames.tick = tick;
+	frames.tick_ctx = tick_ctx;
 	frame_ns = (NS_PER_S * clip->rate_den + clip->rate_num / 2) / clip->rate_num;
 	if ((wav = kp_cine_movie_sound(m, &wav_size)) != NULL) {
 		KpWavInfo w;

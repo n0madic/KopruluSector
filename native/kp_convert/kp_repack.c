@@ -1,5 +1,6 @@
 #include "kp_repack.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,8 @@
 #define SPARE_FILES 8 /* an archive's room past its files: the listing, (listfile) */
 #define PATH 1024
 #define NOTE 400
+#define COUNT_SECONDS 5.0 /* a count not done yet is told again after this long */
+#define STILL_SECONDS 15.0 /* with nothing told for this long, a movie still transcoding says so */
 
 /* A file to read: its name as the archive and the listing spell it, its normalized name, the normalized name it is
  * stored under (the key's, but a 1.17 movie's: its WebM's), its 1.17 movie (-1 none), whether it is Remastered's own (a
@@ -72,9 +75,24 @@ typedef struct {
 	uint64_t bytes;
 } Group;
 
+/* A count of the progress: done of total, when it was last told. */
+typedef struct {
+	int done, total;
+	double told;
+} Count;
+
+/* The progress (KpRepackConfig.progress): the counts the jobs share, under the lock while they run. */
+typedef struct {
+	const KpRepackConfig *c;
+	KpWorkLock *lock;
+	Count files, sounds, movies;
+	double told; /* when the last line was */
+} Progress;
+
 typedef struct {
 	const KpRepackConfig *c;
 	Job *jobs;
+	Progress *progress;
 } Encoding;
 
 static void mpq_name(const char *key, char *out, size_t size)
@@ -92,6 +110,14 @@ static int ends_with(const char *s, const char *suffix)
 
 #define MOVIES_SD "sd/smk/"   /* KP_CINE_WEBM_FOLDER's, normalized */
 #define MOVIES_HD2 "hd2/smk/"
+
+/* Whether a planned file is a sound the repack encodes as Ogg Vorbis where that is smaller: a WAV, a language's line or
+ * voice (not a 1.17 movie; none with --wav). */
+static int is_sound(const KpRepackConfig *c, const Read *r)
+{
+	if (c->wav || r->movie >= 0) return 0;
+	return ends_with(r->key, ".wav") || (r->raw && ends_with(r->key, ".ogg"));
+}
 
 /* Whether a locale's n letters are the base's (KP_LOCALE_BASE, any case) */
 static int base_locale(const char *locale, size_t n)
@@ -375,7 +401,7 @@ static Read *plan(KpRes *res, const KpRepackConfig *c, const KpData *d, const Kp
 		if (add_read(&reads, count, &cap, p->files[k].name, -1, 0) != 0) goto memory;
 	for (k = 0; movies && k < movies->count; k++) { /* a 1.17 install's, transcoded: stored as Remastered's SD set */
 		char name[KP_REPACK_NAME], lower[KP_CINE_NAME];
-		snprintf(name, sizeof name, "smk\\%s.smk", movies->movies[k].name);
+		snprintf(name, sizeof name, KP_CINE_SMK_FORMAT, movies->movies[k].name);
 		if (add_read(&reads, count, &cap, name, k, 0) != 0) goto memory;
 		kp_ascii_path_key(movies->movies[k].name, lower, sizeof lower);
 		snprintf(name, sizeof name, KP_CINE_WEBM_FORMAT, KP_CINE_WEBM_FOLDER[0], lower);
@@ -425,6 +451,86 @@ memory:
 	return NULL;
 }
 
+static void say(const KpRepackConfig *c, const char *line)
+{
+	if (c->log && line[0]) c->log(c->log_ctx, line);
+}
+
+/* --- the progress --- */
+
+/* A line of the progress; a job's calls it under the lock. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 2, 3)))
+#endif
+static void tell(Progress *p, const char *fmt, ...)
+{
+	char line[PATH + NOTE];
+	size_t n;
+	va_list ap;
+	if (!p->c->progress) return;
+	n = (size_t)snprintf(line, sizeof line, "repack: ");
+	va_start(ap, fmt);
+	vsnprintf(line + n, sizeof line - n, fmt, ap);
+	va_end(ap);
+	p->c->progress(p->c->progress_ctx, line);
+	p->told = kp_work_seconds();
+}
+
+/* The counts start with the planned files: their times from now. */
+static void progress_plan(Progress *p, const Read *reads, int count)
+{
+	int k;
+	double now = kp_work_seconds();
+	p->files.total = count;
+	for (k = 0; k < count; k++) {
+		if (reads[k].movie >= 0) p->movies.total++;
+		else if (is_sound(p->c, &reads[k])) p->sounds.total++;
+	}
+	p->files.told = p->sounds.told = p->movies.told = p->told = now;
+}
+
+/* n more of a count done: told when it is done, else once in a while. */
+static void counted(Progress *p, Count *count, int n, const char *what)
+{
+	double now = kp_work_seconds();
+	count->done += n;
+	if (count->done < count->total && now - count->told < COUNT_SECONDS) return;
+	tell(p, "%s %d of %d", what, count->done, count->total);
+	count->told = now;
+}
+
+/* A movie done: each one transcoded now is told by its name, those from the cache or left out as a count. */
+static void movie_done(Progress *p, const Job *j)
+{
+	kp_work_lock(p->lock);
+	if (j->encoded) {
+		p->movies.done++;
+		tell(p, "movies %d of %d (%s transcoded)", p->movies.done, p->movies.total, j->read->name);
+		p->movies.told = p->told;
+	} else {
+		counted(p, &p->movies, 1, "movies");
+	}
+	kp_work_unlock(p->lock);
+}
+
+/* A movie's transcode going on (KpMovieTick, from its job's thread): told when nothing has been for a while, a long
+ * movie taking minutes on few processors. */
+typedef struct {
+	Progress *progress;
+	const char *name;
+} Movie;
+
+static void movie_tick(void *ctx, uint32_t frame, uint32_t frames)
+{
+	const Movie *m = (const Movie *)ctx;
+	Progress *p = m->progress;
+	kp_work_lock(p->lock);
+	if (kp_work_seconds() - p->told >= STILL_SECONDS)
+		tell(p, "movies %d of %d, still transcoding (%s: frame %u of %u)", p->movies.done, p->movies.total, m->name,
+			(unsigned)frame + 1, (unsigned)frames);
+	kp_work_unlock(p->lock);
+}
+
 /* A language's line or voice (a raw job's .ogg or .wav) as Ogg Vorbis mono at 22,050 Hz from the cache, or encoded
  * and kept there (<source SHA-256>-q3-s<serial>-<KP_OGG_SPEECH_SETTINGS>.ogg), in its place when smaller: a voice's as a WAV's Ogg (its
  * header listed), a line's as its bytes. */
@@ -436,7 +542,6 @@ static void encode_speech(const KpRepackConfig *c, Job *j)
 	size_t size = 0;
 	uint8_t *ogg = NULL;
 	int wav = ends_with(j->read->key, ".wav");
-	if (!wav && !ends_with(j->read->key, ".ogg")) return;
 	if (wav && (kp_wav_info(j->data, j->size, j->size, &w) != 0 || w.data_offset > KP_REPACK_WAV_HEAD)) return;
 	kp_sha256(j->data, j->size, j->wav_sha);
 	if (c->cache) {
@@ -472,12 +577,13 @@ static void encode_speech(const KpRepackConfig *c, Job *j)
 
 /* A 1.17 movie as WebM (kp_movie_smk_webm) from the cache, or transcoded and kept there (<SMK SHA-256>-<settings>.webm),
  * in its place; one that does not transcode fails the repack. */
-static void encode_movie(const KpRepackConfig *c, Job *j)
+static void encode_movie(const KpRepackConfig *c, Progress *progress, Job *j)
 {
 	char hex[2 * KP_SHA256_SIZE + 1], path[PATH], why[NOTE], clip[KP_REPACK_NAME];
 	uint8_t sha[KP_SHA256_SIZE], *webm = NULL;
 	size_t size = 0, dot;
 	KpMovieInfo info;
+	Movie ticked;
 	kp_sha256(j->data, j->size, sha);
 	if (c->cache) {
 		kp_sha256_hex(sha, hex);
@@ -487,7 +593,9 @@ static void encode_movie(const KpRepackConfig *c, Job *j)
 	if (!webm) {
 		snprintf(clip, sizeof clip, "%s", j->read->name); /* "smk\\blizzard.smk" as the clip's "smk\\blizzard" */
 		if ((dot = strlen(clip)) > 4 && strcmp(clip + dot - 4, ".smk") == 0) clip[dot - 4] = 0;
-		if (!(webm = kp_movie_smk_webm(j->data, j->size, clip, &size, &info, why, sizeof why))) {
+		ticked.progress = progress;
+		ticked.name = j->read->name;
+		if (!(webm = kp_movie_smk_webm(j->data, j->size, clip, movie_tick, &ticked, &size, &info, why, sizeof why))) {
 			snprintf(j->note, sizeof j->note, "%s", why);
 			j->failed = 1;
 			return;
@@ -503,33 +611,20 @@ static void encode_movie(const KpRepackConfig *c, Job *j)
 	j->status = KP_RES_CONVERTED;
 }
 
-/* The Ogg Vorbis of a WAV from the cache, or encoded and kept there; a language's speech's (encode_speech), a 1.17
- * movie's WebM (encode_movie). */
-static void encode(void *ctx, int k)
+/* The Ogg Vorbis of a WAV from the cache, or encoded and kept there, when it is smaller. */
+static void encode_wav(const KpRepackConfig *c, Job *j)
 {
-	Encoding *e = (Encoding *)ctx;
-	Job *j = &e->jobs[k];
 	KpWavInfo w;
 	char hex[2 * KP_SHA256_SIZE + 1], path[PATH], why[NOTE];
 	uint32_t serial;
 	size_t size = 0;
 	uint8_t *ogg = NULL;
-	if (j->data && j->read->movie >= 0) { /* a WebM with --wav too: its name is the WebM's */
-		encode_movie(e->c, j);
-		return;
-	}
-	if (e->c->wav) return; /* the sounds as they are */
-	if (j->data && j->read->raw) {
-		encode_speech(e->c, j);
-		return;
-	}
-	if (!j->data || !ends_with(j->read->key, ".wav")) return;
 	if (kp_wav_info(j->data, j->size, j->size, &w) != 0 || w.data_offset > KP_REPACK_WAV_HEAD) return;
 	kp_sha256(j->data, j->size, j->wav_sha);
 	serial = kp_ogg_serial(j->read->key);
-	if (e->c->cache) {
+	if (c->cache) {
 		kp_sha256_hex(j->wav_sha, hex);
-		snprintf(path, sizeof path, "%s/%s-q%d-s%u.ogg", e->c->cache, hex, (int)(KP_OGG_QUALITY * 10.0f + 0.5f), serial);
+		snprintf(path, sizeof path, "%s/%s-q%d-s%u.ogg", c->cache, hex, (int)(KP_OGG_QUALITY * 10.0f + 0.5f), serial);
 		ogg = kp_fs_read(path, &size, why, sizeof why);
 	}
 	if (!ogg) {
@@ -538,7 +633,7 @@ static void encode(void *ctx, int k)
 			return;
 		}
 		j->encoded = 1;
-		if (e->c->cache && kp_fs_write(path, ogg, size, why, sizeof why) != 0)
+		if (c->cache && kp_fs_write(path, ogg, size, why, sizeof why) != 0)
 			snprintf(j->note, sizeof j->note, "%s: the Ogg Vorbis is not kept: %s", j->read->name, why);
 	}
 	if (size >= j->size) { /* not smaller: the WAV as it is */
@@ -550,15 +645,31 @@ static void encode(void *ctx, int k)
 	j->header_size = w.data_offset;
 }
 
+/* A file of the window encoded where the repack does: a 1.17 movie as WebM (encode_movie; with --wav too, its name the
+ * WebM's), a WAV (encode_wav) or a language's line or voice (encode_speech) as Ogg Vorbis; counted in the progress,
+ * one the source lacks too. */
+static void encode(void *ctx, int k)
+{
+	Encoding *e = (Encoding *)ctx;
+	Job *j = &e->jobs[k];
+	if (j->read->movie >= 0) {
+		if (j->data) encode_movie(e->c, e->progress, j);
+		movie_done(e->progress, j);
+	} else if (is_sound(e->c, j->read)) {
+		if (j->data) {
+			if (j->read->raw) encode_speech(e->c, j);
+			else encode_wav(e->c, j);
+		}
+		kp_work_lock(e->progress->lock);
+		counted(e->progress, &e->progress->sounds, 1, "sounds");
+		kp_work_unlock(e->progress->lock);
+	}
+}
+
 static void report_name(char names[][KP_REPACK_NAME], int *count, const char *name)
 {
 	if (*count < KP_REPACK_NAMES) snprintf(names[*count], KP_REPACK_NAME, "%s", name);
 	(*count)++;
-}
-
-static void say(const KpRepackConfig *c, const char *line)
-{
-	if (c->log && line[0]) c->log(c->log_ctx, line);
 }
 
 /* A file's bytes into its group's archive under its MPQ name (a group read by ranges: stored as they are, placed in the
@@ -759,15 +870,15 @@ static int hd_put(Group *groups, int *group_count, const char *key, const char *
 
 /* An HD set built from the install's anims, tilesets and water (kp_hd_scr.h; a phone's transcoded, hd_phone) into its
  * group and its packs' heads into the root: 0, or -1 with err. */
-static int hd_write(KpRes *res, const KpRepackConfig *c, Hd *h, const char *set, Group *groups, int *group_count,
-	KpBuf *ranges, KpRepackReport *rep, char *err, size_t err_size)
+static int hd_write(KpRes *res, const KpRepackConfig *c, Progress *progress, Hd *h, const char *set, Group *groups,
+	int *group_count, KpBuf *ranges, KpRepackReport *rep, char *err, size_t err_size)
 {
 	const KpDatColumn *grp_file = kp_dat_column(&h->d.dat, "images", "grp_file");
 	int32_t *owner_of = NULL, images = grp_file ? (int32_t)grp_file->count : 0, i;
 	KpAnim *anims = NULL;
 	KpHdScrSheets sheets;
 	KpError e;
-	int variant, format, k, rc = -1;
+	int variant, format, k, rc = -1, containers = h->pack_count + KP_TILESETS + 1; /* hd_name's: packs, tilesets, water */
 	char key[KP_REPACK_NAME], head[KP_REPACK_NAME];
 	memset(&sheets, 0, sizeof sheets);
 	kp_hd_scr_set(set, &variant, &format);
@@ -784,6 +895,7 @@ static int hd_write(KpRes *res, const KpRepackConfig *c, Hd *h, const char *set,
 		snprintf(err, err_size, "out of memory");
 		goto done;
 	}
+	tell(progress, "the HD set %s: %d containers to %s", set, containers, format == KP_HD_FORMAT_BC ? "build" : "transcode");
 	for (k = 0; hd_name(h, set, k, 0, key, sizeof key) == 0; k++) {
 		uint8_t *data = NULL, *phone;
 		size_t size = 0;
@@ -821,6 +933,7 @@ static int hd_write(KpRes *res, const KpRepackConfig *c, Hd *h, const char *set,
 		}
 		free(data);
 		rep->hd_files++;
+		tell(progress, "the HD set %s: %d of %d containers", set, k + 1, containers);
 	}
 	rc = 0;
 done:
@@ -856,8 +969,8 @@ static void ui_key(int k, const int *variants, char *out, size_t size)
 
 /* A Remastered install's HD interface: the consoles' art (kp_hd_ui_scr_console) into the root, and each variant's
  * ui.kpd (kp_hd_ui_pack) into its ui group with its head into the root. 0, or -1 with err. */
-static int ui_write(KpRes *res, const KpRepackConfig *c, Hd *h, Group *groups, int *group_count, KpBuf *ranges,
-	KpRepackReport *rep, char *err, size_t err_size)
+static int ui_write(KpRes *res, const KpRepackConfig *c, Progress *progress, Hd *h, Group *groups, int *group_count,
+	KpBuf *ranges, KpRepackReport *rep, char *err, size_t err_size)
 {
 	int variants[KP_HD_SCR_VARIANTS], n = ui_variants(res, c, variants), k, rc = -1;
 	KpResReader *reader = kp_res_reader_new();
@@ -870,6 +983,7 @@ static int ui_write(KpRes *res, const KpRepackConfig *c, Hd *h, Group *groups, i
 		return -1;
 	}
 	if (kp_hd_ui_scr_held(res, KP_HD_SCR_HD2)) {
+		tell(progress, "the consoles' art");
 		ui_key(-1, variants, key, sizeof key);
 		if (!(data = kp_hd_ui_scr_console(res, reader, &h->d.files, &size, &e))) {
 			snprintf(err, err_size, "the consoles' art: %s", e.msg);
@@ -882,6 +996,7 @@ static int ui_write(KpRes *res, const KpRepackConfig *c, Hd *h, Group *groups, i
 	}
 	for (k = 0; k < n; k++) {
 		KpHdUiScr ui;
+		tell(progress, "the HD interface %s (%d of %d)", kp_hd_scr_variant_name(variants[k]), k + 1, n);
 		if (kp_hd_ui_scr_build(res, reader, &h->d.files, variants[k], &ui, &e) != 0) {
 			snprintf(err, err_size, "the HD interface: %s", e.msg);
 			goto done;
@@ -982,10 +1097,13 @@ int kp_repack_write(KpRes *res, const KpRepackConfig *c, KpRepackReport *rep, ch
 	Job *jobs = NULL;
 	KpBuf head, ranges;
 	Hd hd;
+	Progress progress;
 	int count = 0, group_count = 0, k, at, rc = -1, threads = c->threads > 0 ? c->threads : kp_work_processors();
 	int written = 0; /* the output's koprulu*.mpq replaced by this repack's */
 	memset(rep, 0, sizeof *rep);
 	memset(&hd, 0, sizeof hd);
+	memset(&progress, 0, sizeof progress);
+	progress.c = c;
 	kp_buf_init(&head);
 	kp_buf_init(&ranges);
 	if (kp_res_repacks(res) || (kind != KP_RES_SOURCE_MPQ && kind != KP_RES_SOURCE_CASC)) {
@@ -997,6 +1115,13 @@ int kp_repack_write(KpRes *res, const KpRepackConfig *c, KpRepackReport *rep, ch
 		snprintf(err, err_size, "the profile's movies (CINM) do not read");
 		return -1;
 	}
+	if (!(progress.lock = kp_work_lock_new())) {
+		snprintf(err, err_size, "out of memory");
+		goto done;
+	}
+	if (c->cache) tell(&progress, "this takes minutes the first time (what it encodes is kept in %s for the next)", c->cache);
+	else tell(&progress, "this takes minutes");
+	tell(&progress, "planning the files");
 	if ((c->hd_set_count > 0 || kind == KP_RES_SOURCE_CASC) && hd_init(&hd, res, c, err, err_size) != 0) goto done;
 	if (!(reads = plan(res, c, &hd.d, &catalog, kind == KP_RES_SOURCE_MPQ ? &catalog : NULL, &count, err, err_size))) goto done;
 	if (!(groups = (Group *)calloc(KP_REPACK_GROUPS, sizeof *groups)) || !(jobs = (Job *)calloc(WINDOW, sizeof *jobs))) {
@@ -1040,6 +1165,9 @@ int kp_repack_write(KpRes *res, const KpRepackConfig *c, KpRepackReport *rep, ch
 		if (!(groups[k].mpq = kp_mpq_create(path, (uint32_t)(groups[k].planned + SPARE_FILES), err, err_size))) goto done;
 	}
 	kp_buf_printf(&head, "%s\nprofile %s\nsource %s\n", KP_RES_LISTING_MAGIC, p->id, kind == KP_RES_SOURCE_MPQ ? "1.17" : "remastered");
+	progress_plan(&progress, reads, count);
+	tell(&progress, "reading %d files into %s (sounds to encode as Ogg Vorbis: %d, movies to transcode: %d)", count, c->out,
+		progress.sounds.total, progress.movies.total);
 	for (at = 0; at < count; at += WINDOW) {
 		int n = count - at < WINDOW ? count - at : WINDOW;
 		Encoding e;
@@ -1086,6 +1214,7 @@ int kp_repack_write(KpRes *res, const KpRepackConfig *c, KpRepackReport *rep, ch
 		}
 		e.c = c;
 		e.jobs = jobs;
+		e.progress = &progress;
 		kp_work_run(encode, &e, n, threads);
 		for (k = 0; k < n; k++) {
 			Job *j = &jobs[k];
@@ -1102,14 +1231,18 @@ int kp_repack_write(KpRes *res, const KpRepackConfig *c, KpRepackReport *rep, ch
 			free(j->ogg);
 			j->data = j->ogg = NULL;
 		}
+		counted(&progress, &progress.files, n, "files");
 	}
 	for (k = 0; k < c->hd_set_count; k++) {
-		if (hd_write(res, c, &hd, c->hd_sets[k], groups, &group_count, &ranges, rep, err, err_size) != 0) goto done;
+		if (hd_write(res, c, &progress, &hd, c->hd_sets[k], groups, &group_count, &ranges, rep, err, err_size) != 0) goto done;
 	}
-	if (kind == KP_RES_SOURCE_CASC && ui_write(res, c, &hd, groups, &group_count, &ranges, rep, err, err_size) != 0) goto done;
+	if (kind == KP_RES_SOURCE_CASC && ui_write(res, c, &progress, &hd, groups, &group_count, &ranges, rep, err, err_size) != 0)
+		goto done;
+	tell(&progress, "writing the archives' listings");
 	rc = finish(groups, group_count, root, kp_buf_text(&head), &ranges, c->out, rep, err, err_size);
 done:
 	hd_free(&hd);
+	kp_work_lock_free(progress.lock);
 	for (k = 0; jobs && k < WINDOW; k++) {
 		free(jobs[k].data);
 		free(jobs[k].ogg);

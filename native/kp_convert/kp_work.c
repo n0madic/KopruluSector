@@ -16,31 +16,77 @@
 
 #define KP_WORK_THREADS_MAX 64
 
+struct KpWorkLock {
+#ifdef _WIN32
+	CRITICAL_SECTION os;
+#else
+	pthread_mutex_t os;
+#endif
+};
+
 typedef struct {
 	KpWorkFn fn;
 	void *ctx;
 	int jobs, next;
-#ifdef _WIN32
-	CRITICAL_SECTION lock;
-#else
-	pthread_mutex_t lock;
-#endif
+	KpWorkLock lock;
 } Work;
+
+static void lock_init(KpWorkLock *l)
+{
+#ifdef _WIN32
+	InitializeCriticalSection(&l->os);
+#else
+	pthread_mutex_init(&l->os, NULL);
+#endif
+}
+
+static void lock_destroy(KpWorkLock *l)
+{
+#ifdef _WIN32
+	DeleteCriticalSection(&l->os);
+#else
+	pthread_mutex_destroy(&l->os);
+#endif
+}
+
+void kp_work_lock(KpWorkLock *l)
+{
+#ifdef _WIN32
+	EnterCriticalSection(&l->os);
+#else
+	pthread_mutex_lock(&l->os);
+#endif
+}
+
+void kp_work_unlock(KpWorkLock *l)
+{
+#ifdef _WIN32
+	LeaveCriticalSection(&l->os);
+#else
+	pthread_mutex_unlock(&l->os);
+#endif
+}
+
+KpWorkLock *kp_work_lock_new(void)
+{
+	KpWorkLock *l = (KpWorkLock *)malloc(sizeof *l);
+	if (l) lock_init(l);
+	return l;
+}
+
+void kp_work_lock_free(KpWorkLock *l)
+{
+	if (!l) return;
+	lock_destroy(l);
+	free(l);
+}
 
 static int take(Work *w)
 {
 	int k;
-#ifdef _WIN32
-	EnterCriticalSection(&w->lock);
-#else
-	pthread_mutex_lock(&w->lock);
-#endif
+	kp_work_lock(&w->lock);
 	k = w->next < w->jobs ? w->next++ : -1;
-#ifdef _WIN32
-	LeaveCriticalSection(&w->lock);
-#else
-	pthread_mutex_unlock(&w->lock);
-#endif
+	kp_work_unlock(&w->lock);
 	return k;
 }
 
@@ -84,12 +130,11 @@ void kp_work_run(KpWorkFn fn, void *ctx, int jobs, int threads)
 		for (k = 0; k < jobs; k++) fn(ctx, k);
 		return;
 	}
+	lock_init(&w.lock);
 #ifdef _WIN32
-	InitializeCriticalSection(&w.lock);
 	for (k = 1; k < threads; k++)
 		if ((t[started] = CreateThread(NULL, 0, worker, &w, 0, NULL)) != NULL) started++;
 #else
-	pthread_mutex_init(&w.lock, NULL);
 	for (k = 1; k < threads; k++)
 		if (pthread_create(&t[started], NULL, worker, &w) == 0) started++;
 #endif
@@ -99,11 +144,10 @@ void kp_work_run(KpWorkFn fn, void *ctx, int jobs, int threads)
 		WaitForSingleObject(t[k], INFINITE);
 		CloseHandle(t[k]);
 	}
-	DeleteCriticalSection(&w.lock);
 #else
 	for (k = 0; k < started; k++) pthread_join(t[k], NULL);
-	pthread_mutex_destroy(&w.lock);
 #endif
+	lock_destroy(&w.lock);
 }
 
 int kp_work_processors(void)

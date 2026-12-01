@@ -16,6 +16,9 @@
  * they are, with the base language's subtitles the install holds (KP_LOCALE_SUBTITLES; a language's own go with its
  * text). A movie that does not transcode stops the repack.
  *
+ * The repack takes minutes the first time (the movies' transcodes, the Ogg Vorbis encodes, the phones' HD sets):
+ * KpRepackConfig.progress is told what it does, "n of m" as it goes.
+ *
  * A WAV goes in as Ogg Vorbis when that is smaller (kp_ogg.h, the CRC-32 of its normalized name as the stream serial;
  * encoded once into the cache): the listing keeps the WAV's digest, size and header up to its data chunk, which the
  * runtime answers for the WAV's header (kp_res_head). A WAV the original's parser refuses, whose header is longer than
@@ -97,6 +100,12 @@ typedef struct {
 	int threads;            /* the encoder's threads (0: the processors) */
 	void (*log)(void *ctx, const char *line); /* warnings (a WAV kept as it is), NULL none */
 	void *log_ctx;
+	/* The progress, a line a call, NULL none: first that it takes minutes the first time, then each stage as it begins,
+	 * and "n of m" of its files, its sounds' Ogg Vorbis encodes and its movies' transcodes (those done, taken from the
+	 * cache or left out; a movie still transcoding told too) and of an HD set's containers. Called from any of the
+	 * repack's threads, one call at a time. */
+	void (*progress)(void *ctx, const char *line);
+	void *progress_ctx;
 } KpRepackConfig;
 
 typedef struct {

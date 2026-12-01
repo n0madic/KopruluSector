@@ -35,7 +35,6 @@
 #define CAPTION_NONE (-2)      /* no subtitle laid out yet: the next frame lays out the one shown */
 #define GPU_ERROR_LIMIT 4 /* --cine-check: the mean byte error of a GPU picture against the CPU's (the chroma sampled
                            * between its texels there, copied here; 0 for the sRGB movies) */
-#define SMK_FORMAT "smk\\%s.smk" /* a 1.17 install's movie by the profile's name */
 
 static const char *const VARIANT_NAME[2] = { "sd", "hd2" };
 
@@ -132,7 +131,7 @@ static void movie_name(const KpApp *a, int k, int variant, char *out, size_t siz
 		lower[i] = 0;
 		snprintf(out, size, KP_CINE_WEBM_FORMAT, KP_CINE_WEBM_FOLDER[variant], lower);
 	} else {
-		snprintf(out, size, SMK_FORMAT, name);
+		snprintf(out, size, KP_CINE_SMK_FORMAT, name);
 	}
 }
 

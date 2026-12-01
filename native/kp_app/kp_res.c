@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "kp_casc.h"
+#include "kp_cine.h"
 #include "kp_host.h"
 #include "kp_mpq.h"
 #include "kp_res_scr.h"
@@ -1019,6 +1020,24 @@ static uint8_t *read_repack(KpRes *r, const char *key, size_t *size, char *sourc
 	return NULL;
 }
 
+/* Whether the name (normalized) is one of the profile's movies: a file the input manifest does not hold by design, its
+ * copy checked by its reader against the profile's catalog instead (the player by its size, kp_convert's repack by its
+ * SHA-256 too). */
+static int profile_movie(const KpDefsProfile *p, const char *key)
+{
+	const KpDefsTable *cinm = kp_defs_table(p, "CINM");
+	KpCineCatalog catalog;
+	int k;
+	if (!cinm || kp_cine_catalog(&catalog, cinm->data, cinm->size) != 0) return 0;
+	for (k = 0; k < catalog.count; k++) {
+		char name[KP_RES_NAME], movie[KP_RES_NAME];
+		snprintf(name, sizeof name, KP_CINE_SMK_FORMAT, catalog.movies[k].name);
+		kp_ascii_path_key(name, movie, sizeof movie);
+		if (strcmp(movie, key) == 0) return 1;
+	}
+	return 0;
+}
+
 uint8_t *kp_res_read(KpRes *r, const char *name, size_t *size, KpResStatus *status, char *err, size_t err_size)
 {
 	char key[KP_RES_NAME], source[KP_RES_NAME];
@@ -1037,7 +1056,7 @@ uint8_t *kp_res_read(KpRes *r, const char *name, size_t *size, KpResStatus *stat
 	} else if (r->install == KP_RES_SOURCE_CASC) {
 		b = read_casc(r, key, 0, size, &st, source);
 	}
-	if (st == KP_RES_UNLISTED && !r->record && !map_find(&r->seen, key))
+	if (st == KP_RES_UNLISTED && !r->record && !map_find(&r->seen, key) && !profile_movie(r->profile, key))
 		say(r, "res: %s is not in the input manifest: read unchecked from %s", name, source);
 	if (st == KP_RES_DIFFERS && !map_find(&r->seen, key)) say(r, "res: %s differs from the 1.17 file: Remastered's %s is read", name, source);
 	seen(r, key, st, source);

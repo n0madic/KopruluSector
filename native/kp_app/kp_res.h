@@ -48,7 +48,7 @@ typedef enum {
 	KP_RES_EXACT,      /* from an install, the manifest's (1.17: a file that only shows or plays by its size) */
 	KP_RES_DERIVED,    /* rebuilt from Remastered's copy, or its own formats, to the manifest's digest */
 	KP_RES_DIFFERS,    /* Remastered's copy, which no rule brings to the manifest's digest */
-	KP_RES_UNLISTED,   /* a name the manifest does not hold, read unchecked */
+	KP_RES_UNLISTED,   /* a name the manifest does not hold, read unchecked (logged, but a profile's movie, CINM) */
 	KP_RES_REFUSED,    /* a 1.17 copy that differs from the manifest */
 	KP_RES_ERROR,      /* a source could not read it */
 	/* rebuilt from Remastered's own formats (kp_res_scr.c: DDS, XML, WebM) to other bytes than the 1.17 file's: */

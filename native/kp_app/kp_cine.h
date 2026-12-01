@@ -73,6 +73,8 @@ int kp_cine_subs_at(const KpCineSubs *s, uint64_t ms);
 /* --- the movies: 1.17's Smacker files, WebM by Remastered's names (ADR 0018, stage D7; ADR 0019, stage C4) --- */
 
 #define KP_CINE_NAME 32 /* a movie's name in the profile's table ("Terran1") with its NUL */
+/* A 1.17 install's movie by that name. The input manifest holds none: the profile's catalog (CINM) describes them. */
+#define KP_CINE_SMK_FORMAT "smk\\%s.smk"
 /* Remastered's movies by their raw names, a set's folder (variant 0 SD, 1 HD2) and the name in lower case; a repack
  * keeps a 1.17 install's movies, transcoded (kp_convert: kp_movie.h), as Remastered's SD set (ADR 0019, stage C4). */
 #define KP_CINE_WEBM_FORMAT "%s%s.webm"
