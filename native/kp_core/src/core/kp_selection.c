@@ -310,7 +310,9 @@ int kp_selection_commands(KpGame *g, const int64_t *units, int n, KpSelectComman
 	}
 	kp_selection_mirror_set(g, units, n);
 	if (adds + removes >= n) {
-		for (k = 0; k < n; k++) put_ref(g, out[0].bytes + 2 + 2 * k, units[n - 1 - k]); /* the last unit first */
+		/* the last unit first; KP_SLOTS says again what the check of n above does: GCC 13 loses it as it unrolls the
+		 * loop and refuses the write past the command's bytes (-Wstringop-overflow, x86-64, -O3 without LTO) */
+		for (k = 0; k < n && k < KP_SLOTS; k++) put_ref(g, out[0].bytes + 2 + 2 * k, units[n - 1 - k]);
 		finish(&out[0], CMD_SELECT, n);
 		return 1;
 	}
