@@ -215,7 +215,7 @@ endif()
 #   kp_app_flow: the product's flow (the session, the console, the seats and the turn hub, the scripts, the screens and
 #     the games, the flow's files)
 set(KP_APP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/native/kp_app)
-set(KP_APP_DATA_MODULES cine data hd_scr hd_ui_scr locale map_class mpq record rep res res_scr scr webm)
+set(KP_APP_DATA_MODULES cine data hd_scr hd_ui_scr install locale map_class mpq record rep res res_scr scr webm)
 set(KP_APP_NET_MODULES net net_lan net_sock net_thread netgame netplay netsave netui snet snp_udp transfer watch)
 set(KP_APP_FLOW_MODULES flow flow_files hub hud map_preview script script_flow seats session touch turns)
 file(GLOB KP_APP_SOURCES CONFIGURE_DEPENDS ${KP_APP_DIR}/*.c)
@@ -451,6 +451,21 @@ if(KP_APP)
 	endif()
 
 	file(GLOB KP_APP_SOURCES CONFIGURE_DEPENDS ${KP_APP_DIR}/sdl/*.c)
+	# the vector fonts (SIL OFL, third_party/fonts) as C arrays inside the program, the last place read_vector_fonts looks
+	# (kp_fonts.h; ADR 0029): a release build carries no data/ folder
+	set(KP_EMBED_FONTS exo2/Exo2.ttf michroma/Michroma-Regular.ttf) # KP_DATA_VECTOR_FONT_FILES' second members
+	set(KP_FONTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts)
+	set(KP_FONTS_C ${CMAKE_CURRENT_BINARY_DIR}/kp_fonts.c)
+	set(KP_EMBED_FONT_FILES "")
+	foreach(font ${KP_EMBED_FONTS})
+		list(APPEND KP_EMBED_FONT_FILES ${KP_FONTS_DIR}/${font})
+	endforeach()
+	add_custom_command(OUTPUT ${KP_FONTS_C}
+		COMMAND ${CMAKE_COMMAND} -DOUT=${KP_FONTS_C} -DDIR=${KP_FONTS_DIR} "-DFONTS=${KP_EMBED_FONTS}"
+			-P ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_fonts.cmake
+		DEPENDS ${KP_EMBED_FONT_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_fonts.cmake
+		COMMENT "Embedding the vector fonts" VERBATIM)
+	list(APPEND KP_APP_SOURCES ${KP_FONTS_C})
 	if(ANDROID)
 		add_library(main SHARED ${KP_APP_SOURCES}) # SDL's Java activity loads libmain.so
 		set(KP_APP_TARGET main)
@@ -468,7 +483,7 @@ if(KP_APP)
 	kp_target(${KP_APP_TARGET})
 	target_include_directories(${KP_APP_TARGET} PRIVATE ${KP_APP_DIR}/sdl)
 	# the application's version and identifier (SDL's metadata, the iOS bundle's)
-	set(KP_APP_VERSION 0.1)
+	set(KP_APP_VERSION 0.1 CACHE STRING "The application's version (SDL's metadata, the bundles' Info.plist): tools/release.sh passes the release's")
 	set(KP_APP_ID com.koprulusector.game)
 	target_compile_definitions(${KP_APP_TARGET} PRIVATE KP_APP_VERSION="${KP_APP_VERSION}" KP_APP_ID="${KP_APP_ID}")
 	target_link_libraries(${KP_APP_TARGET} PRIVATE kp_app_flow kp_gfx SDL3_mixer::SDL3_mixer-static ${KP_SDL_TARGET})

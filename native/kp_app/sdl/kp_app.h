@@ -395,6 +395,13 @@ void kp_app_data_free(KpApp *a);
  * the APK), and its end: the --res-log list. */
 int kp_app_res_open(KpApp *a, char *err, size_t err_size);
 void kp_app_res_close(KpApp *a);
+/* One more folder of original data (--data's: an install or a repack), logged when there is no room for it. */
+void kp_app_add_res_dir(KpAppFlags *f, const char *dir);
+/* The player's StarCraft install when no folder named one (ADR 0029; kp_app_install.c): the folder chosen before, the
+ * platform's usual folders, else a question and a folder dialog, the answer kept in the profile's folder. Only for a game
+ * a person plays on a desktop. 1: a folder added (kp_app_add_res_dir), 0: nothing to do or nothing found (kp_app_res_open
+ * and kp_app_load_data say so), -1: the player quit the question (or no dialog can be shown: said). */
+int kp_app_find_install(KpApp *a);
 /* size bytes at offset of an open stream, malloc'd (NULL when they are not all in it or cannot be read). */
 uint8_t *kp_io_read_at(SDL_IOStream *io, uint64_t offset, size_t size);
 /* size bytes at offset of the open stream ctx (an SDL_IOStream *) into out; 0, or -1 when they cannot all be read (the

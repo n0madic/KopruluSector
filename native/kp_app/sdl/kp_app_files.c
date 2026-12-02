@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "kp_fonts.h"
 #include "kp_mpq.h"
 
 #ifdef __EMSCRIPTEN__
@@ -155,7 +156,8 @@ uint8_t *kp_app_read_head(KpApp *a, const char *path, size_t want, size_t *size,
 
 /* The vector fonts of the interface's text at large scales (ADR 0011): SIL OFL fonts, not original data, under the
  * names the interface looks them up by (scdata/kpf/kpd.py VECTOR_FONTS); read from the data root's fonts/ (a
- * bundle's, tools/product.sh), else the source tree's third_party/fonts/ (the working directory's). */
+ * bundle's, tools/product.sh), else the source tree's third_party/fonts/ (the working directory's), else the copy the
+ * program carries (kp_fonts.h; ADR 0029). */
 
 /* A file outside the data root (the source tree's) in malloc'd bytes, or NULL. */
 static uint8_t *read_plain(const char *path, size_t *size)
@@ -166,6 +168,21 @@ static uint8_t *read_plain(const char *path, size_t *size)
 	if ((copy = (uint8_t *)malloc(*size ? *size : 1)) != NULL) memcpy(copy, bytes, *size);
 	SDL_free(bytes);
 	return copy;
+}
+
+/* A font the program carries (kp_fonts.h), in malloc'd bytes like the others: they are freed alike. */
+static uint8_t *read_embedded(const char *name, size_t *size)
+{
+	const KpEmbeddedFont *f;
+	for (f = KP_EMBEDDED_FONTS; f->name != NULL; f++) {
+		uint8_t *copy;
+		if (strcmp(f->name, name) != 0) continue;
+		if ((copy = (uint8_t *)malloc(f->size ? f->size : 1)) == NULL) return NULL;
+		memcpy(copy, f->data, f->size);
+		*size = f->size;
+		return copy;
+	}
+	return NULL;
 }
 
 static int read_vector_fonts(KpApp *a, KpUiFile *out)
@@ -180,8 +197,9 @@ static int read_vector_fonts(KpApp *a, KpUiFile *out)
 			snprintf(path, sizeof path, "third_party/fonts/%s", font[1]);
 			a->vector_fonts[k] = read_plain(path, &size);
 		}
+		if (!a->vector_fonts[k]) a->vector_fonts[k] = read_embedded(font[1], &size);
 		if (!a->vector_fonts[k]) {
-			SDL_Log("data: no fonts/%s in the data or third_party/fonts: the text drawn without it", font[1]);
+			SDL_Log("data: no fonts/%s in the data, third_party/fonts or the program: the text drawn without it", font[1]);
 			continue;
 		}
 		out[n].path = font[0];

@@ -27,15 +27,7 @@ cp -R "$STAGE" "$DEST/data"
 # icon theme (hicolor/256x256/apps), not a launcher of this directory
 if [ -f "$STAGE/generated/icon/icon-256.png" ]; then
   cp "$STAGE/generated/icon/icon-256.png" "$DEST/com.koprulusector.game.png"
-  cat >"$DEST/com.koprulusector.game.desktop" <<'DESKTOP'
-[Desktop Entry]
-Type=Application
-Name=Koprulu Sector
-Exec=koprulu
-Icon=com.koprulusector.game
-Categories=Game;StrategyGame;
-Terminal=false
-DESKTOP
+  sed 's|@ICON@|com.koprulusector.game|' "$ROOT/tools/native/com.koprulusector.game.desktop.in" >"$DEST/com.koprulusector.game.desktop"
 fi
 echo "product: $DEST/koprulu"
 if [ "${1:-}" = run ]; then

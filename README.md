@@ -11,7 +11,8 @@ campaigns, the interface, the computer players, network games and the platforms 
 > **No game data is included.** This repository holds only code and its own definitions. You need a legal copy of
 > StarCraft: Brood War 1.17.0.1 or StarCraft: Remastered. The game reads it on your machine, from the install itself
 > or from `kp_convert`'s repack of it. Packaged builds contain that data, so they are for your own use and must not be
-> shared.
+> shared. The [releases](https://github.com/n0madic/KopruluSector/releases) hold none: the program and the converter
+> alone.
 
 ## What you get
 
@@ -32,11 +33,19 @@ lighting is an approximation, because Remastered's code is encrypted.
 
 ## Quick start
 
-On a computer the game runs straight from your install, with nothing to convert. These steps are for macOS and Linux.
-For Windows, phones, the web and self-contained packages see [Build and run](#2-build-and-run).
+On a computer the game runs straight from your install, with nothing to convert.
 
-You need CMake 3.20+, Ninja, a C and a C++ compiler, curl and `patch`. On macOS you also need Xcode, on Linux
-`pkg-config` and SDL's development packages (see [Requirements](#requirements)).
+**From a release.** Download the archive for macOS (Apple silicon, macOS 15 or later), Windows or Linux from the
+[releases](https://github.com/n0madic/KopruluSector/releases), unpack it and start `KopruluSector.app`, `koprulu.exe` or
+`koprulu`. The game looks for your install in the usual folders (`/Applications/StarCraft` on macOS,
+`C:\Program Files (x86)\StarCraft` on Windows) and the folder you chose before; if it finds none it asks for the folder
+once and remembers it. `--data` names one yourself. The programs are not signed by a certificate, so macOS asks you to
+confirm the app (right-click, Open) and Windows SmartScreen may warn. Each archive holds `kp_convert` too
+([the converter](#1-convert-the-data)), which you do not need to play. [How releases are built](#release-builds).
+
+**From the source,** on macOS and Linux (for Windows, phones, the web and self-contained packages see
+[Build and run](#2-build-and-run)). You need CMake 3.20+, Ninja, a C and a C++ compiler, curl and `patch`. On macOS you
+also need Xcode, on Linux `pkg-config` and SDL's development packages (see [Requirements](#requirements)).
 
 ```bash
 tools/toolchain/fetch.sh    # downloads the pinned library sources
@@ -75,6 +84,10 @@ and runs the tests that need no game data. More: [implementation status](docs/im
 Koprulu reads the original files itself, as the game runs, into its own structures in memory. Nothing is converted
 first and nothing is cached on disk ([ADR 0018](docs/adr/0018-original-data-at-run-time.md)).
 
+- **Which folder:** `--data`, else the working folder's `generated/` or a bundle's `data/`, else the folder you chose
+  before and the platform's usual folders (macOS `/Applications/StarCraft`, Windows `%ProgramFiles(x86)%\StarCraft`), else
+  the game asks you for the folder in a dialog and remembers it (`install.txt` in the profile's folder). Only a game you
+  play asks: scripts and checks keep their error ([ADR 0029](docs/adr/0029-release-builds-without-data.md)).
 - **Where from:** a 1.17.0.1 install's MPQ archives are read with [StormLib](https://github.com/ladislav-zezula/StormLib),
   and StarCraft: Remastered's CASC storage with [CascLib](https://github.com/ladislav-zezula/CascLib). The few files
   that only Remastered's formats hold are rebuilt in the 1.17 form when they are read.
@@ -298,6 +311,18 @@ What goes into a bundle is chosen by environment variables. Each defaults to eve
 - **iOS:** the build is unsigned. Sign it in Xcode (`build/app-ios`) to install it on a device, or run the `ios-sim`
   build in the Simulator.
 
+### Release builds
+
+`tools/release.sh macos|windows|linux [VERSION]` builds what the [releases](https://github.com/n0madic/KopruluSector/releases)
+hold: the game and `kp_convert` of one platform with no original data, in `dist/release/koprulu-<VERSION>-<platform>.zip`
+(`.tar.gz` on Linux). It needs the tools of the platform's build (macOS: a Mac with Xcode; Windows: mingw-w64 and NASM
+on macOS or Linux; Linux: Docker, the build runs in Ubuntu 24.04's container so that the glibc it needs is 2.39) and
+checks the result: no file outside the list of `tools/release_check.sh`, the libraries it links, the oldest macOS and
+glibc it needs, and that the program starts. The `release` workflow runs it for a `v*` tag and opens a draft release;
+a manual run of the workflow only builds the archives. The vector fonts are built into the program, and the game's
+icon, which `kp_convert icon` makes from `StarCraft.exe`, is not in a release
+([ADR 0029](docs/adr/0029-release-builds-without-data.md)).
+
 ### Desktop build for development
 
 The [Quick start](#quick-start)'s commands. Run from the repository root without `--data`, `build/app/koprulu` finds
@@ -316,7 +341,7 @@ the settings for one run:
 
 | Option | Meaning |
 |---|---|
-| `--data DIR` | the data folder (default: the current folder when it holds `generated/`, else `data/` beside the executable; with no source named, its `generated/repack-single`, else `generated/repack`, is the original data); any number of times: a folder with a 1.17 install, StarCraft: Remastered's install or a repack (`koprulu.mpq`, or `koprulu-core.mpq` and its groups: `kp_convert repack`) is the original data, read and checked at run time ([ADR 0018](docs/adr/0018-original-data-at-run-time.md)): a 1.17 install or StarCraft: Remastered's runs the game, its interface, sounds and music with no conversion (Remastered's files that only its own formats hold, DDS, XML and WebM, rebuilt when read; its HD portraits read from it too; the cinematics played from it as they are, the 1.17 Smacker files or Remastered's WebM with the subtitles of its language, or from a repack's cinematics groups; the languages' text and speech built from it or from the repack's language groups; the HD world laid out from its anims and the HD interface by the placement table, or read from the repack's HD sets and interface groups) |
+| `--data DIR` | the data folder (default: the current folder when it holds `generated/`, else `data/` beside the executable; with no source named, its `generated/repack-single`, else `generated/repack`, is the original data; with none of these, the folder you chose before, the platform's usual folders or a folder dialog, see [how the game reads your files](#how-the-game-reads-your-files)); any number of times: a folder with a 1.17 install, StarCraft: Remastered's install or a repack (`koprulu.mpq`, or `koprulu-core.mpq` and its groups: `kp_convert repack`) is the original data, read and checked at run time ([ADR 0018](docs/adr/0018-original-data-at-run-time.md)): a 1.17 install or StarCraft: Remastered's runs the game, its interface, sounds and music with no conversion (Remastered's files that only its own formats hold, DDS, XML and WebM, rebuilt when read; its HD portraits read from it too; the cinematics played from it as they are, the 1.17 Smacker files or Remastered's WebM with the subtitles of its language, or from a repack's cinematics groups; the languages' text and speech built from it or from the repack's language groups; the HD world laid out from its anims and the HD interface by the placement table, or read from the repack's HD sets and interface groups) |
 | `--res-log PATH` | the original files read, their status and source, written when the program ends |
 | `--graphics original\|hd2\|hd` | the art (HD needs a Remastered install or the repack's HD sets) |
 | `--lighting on\|off` | the HD sprites' lighting |
@@ -364,6 +389,10 @@ map in with Play Custom's **Import**; the network's Create Game then lists it.
 **Do I have to run `kp_convert`?** No. On a computer the game runs straight from your StarCraft install, see the
 [Quick start](#quick-start). `kp_convert` is for packaged builds (phones, the web, self-contained apps) and for the
 tests.
+
+**Where do I get a build to play?** From the [releases](https://github.com/n0madic/KopruluSector/releases) for macOS
+(Apple silicon), Windows and Linux ([Quick start](#quick-start)); they carry no game data, you bring your own StarCraft.
+Phones, the web and the other platforms are built from the source ([Build and run](#2-build-and-run)).
 
 **Which versions of StarCraft does it need?** StarCraft: Brood War 1.17.0.1 or StarCraft: Remastered. Other versions,
 1.16 included, are not supported: everything is built and checked against 1.17.0.1, and nothing else has been tried.

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Koprulu Sector
+Exec=koprulu
+Icon=@ICON@
+Categories=Game;StrategyGame;
+Terminal=false

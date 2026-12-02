@@ -368,6 +368,8 @@ if [ -z "$macos_floor" ] || ! grep -qF "#define METAL_MACOS \"$macos_floor\"" na
 fi
 step "the native core's boundaries (tools/boundaries.sh: no mutable static state, the application's layers, ADR 0023)"
 tools/boundaries.sh
+step "the release's guard refuses a package that holds the game's data (tools/release_check.sh --self-test, ADR 0029)"
+tools/release_check.sh --self-test
 step "the documents' links and their headings (tools/doc_links.py)"
 "$PYTHON" tools/doc_links.py
 step "kp_core's defs tables are current (tools/defs_c.py: the profile and its input manifest, ADR 0018)"

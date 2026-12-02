@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# The release builds (ADR 0029): the game and the converter of one desktop platform with no original data, packed to be
+# published (a GitHub release). The game reads the player's StarCraft install as it runs; nothing is converted first.
+#   tools/release.sh macos|windows|linux [VERSION]
+# VERSION is the release's, "0.2.0" (the tag without its v; default: git describe over the v* tags). The result is
+# dist/release/koprulu-<VERSION>-<platform>.zip (.tar.gz on Linux), made of one folder of the same name:
+#   macos    macos-arm64: KopruluSector.app (ad-hoc signed: not notarized), kp_convert; built on a Mac
+#   windows  windows-x86_64: koprulu.exe, kp_convert.exe, static (no DLLs); cross-compiled with mingw-w64 (needs NASM)
+#   linux    linux-<the host's machine>: koprulu, kp_convert, the desktop entry; built in a container of
+#            tools/native/linux-release.Dockerfile (Ubuntu 24.04: glibc 2.39), so it needs Docker
+# Each package holds the project's licence and those of the libraries built in (LICENSES/), and tools/release_check.sh's
+# guard must pass: no file outside the list, none of the original data. Neither the icon (made from StarCraft.exe by
+# kp_convert icon) nor any data goes in. The program is started once without data, as the check that it runs: Windows'
+# only where wine is installed. Settings:
+#   KOPRULU_MACOS_MIN     the oldest macOS the program is built for (default: the metallibs' floor, kp_gfx_gpu_gen's
+#                         METAL_MACOS, ADR 0028: the systems below it compile every stage's MSL at the start; checked
+#                         in the executables)
+#   KOPRULU_GLIBC_MAX     the newest glibc symbol the Linux executables may need (default 2.39)
+#   KOPRULU_RELEASE_SMOKE=0  no start of the program (a machine with no display)
+#   KOPRULU_RELEASE_NO_NASM=1  without NASM the video decoders are plain C: slower cinematics; said, not a default
+#   KOPRULU_WERROR=ON     the compiler's warnings are errors (off: a newer compiler's new warning stops no release)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+
+die() { echo "release: $*" >&2; exit 1; }
+
+PLATFORM="${1:-}"
+case "$PLATFORM" in macos | windows | linux) ;; *) echo "usage: tools/release.sh macos|windows|linux [VERSION]" >&2; exit 2 ;; esac
+VERSION="${2:-}"
+MACOS_MIN="${KOPRULU_MACOS_MIN:-$(sed -n 's/^#define METAL_MACOS "\(.*\)"$/\1/p' native/kp_gfx/tools/kp_gfx_gpu_gen.c)}"
+[ -n "$MACOS_MIN" ] || die "no oldest macOS: KOPRULU_MACOS_MIN, or METAL_MACOS in native/kp_gfx/tools/kp_gfx_gpu_gen.c"
+GLIBC_MAX="${KOPRULU_GLIBC_MAX:-2.39}"
+WERROR="${KOPRULU_WERROR:-OFF}"
+IN_CONTAINER="${KOPRULU_IN_RELEASE_CONTAINER:-}"
+
+# The folder tools/release.sh builds under; one run at a time (the container's run is the host's)
+if [ -z "$IN_CONTAINER" ]; then
+  . tools/build_lock.sh
+  kp_build_lock "tools/release.sh $*"
+fi
+
+if [ -z "$VERSION" ]; then
+  VERSION="$(git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null || true)"
+  VERSION="${VERSION#v}"
+  [ -n "$VERSION" ] || VERSION="0.0.0-g$(git rev-parse --short HEAD)"
+fi
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([-+][0-9A-Za-z.+-]+)?$ ]]; then
+  die "the version $VERSION is not 1.2, 1.2.3 or 1.2.3-text"
+fi
+VERSION_NUMBER="${VERSION%%[-+]*}" # the bundle's CFBundleShortVersionString takes digits and dots only
+
+# Linux is built in its container: this script again inside it, with the folder mounted and the caller's user, so that
+# build/ and dist/ stay the caller's
+if [ "$PLATFORM" = linux ] && [ -z "$IN_CONTAINER" ]; then
+  command -v docker >/dev/null || die "Linux's release is built in Docker (tools/native/linux-release.Dockerfile)"
+  tools/toolchain/fetch.sh all >/dev/null
+  IMAGE=koprulu-linux-release
+  docker build -q -t "$IMAGE" -f tools/native/linux-release.Dockerfile tools/native >/dev/null
+  exec docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e KOPRULU_IN_RELEASE_CONTAINER=1 \
+    -e KOPRULU_GLIBC_MAX="$GLIBC_MAX" -e KOPRULU_WERROR="$WERROR" -e KOPRULU_RELEASE_SMOKE="${KOPRULU_RELEASE_SMOKE:-1}" \
+    -e KOPRULU_RELEASE_NO_NASM="${KOPRULU_RELEASE_NO_NASM:-}" -v "$ROOT:/src" -w /src "$IMAGE" \
+    tools/release.sh linux "$VERSION"
+fi
+
+case "$PLATFORM" in
+  macos) TAG=macos-arm64 ;;
+  windows) TAG=windows-x86_64 ;;
+  linux) TAG="linux-$(uname -m)" ;;
+esac
+NAME="koprulu-$VERSION-$TAG"
+OUT="$ROOT/dist/release"
+PKG="$OUT/$NAME"
+BUILD="$ROOT/build/release/$TAG"
+
+case "$(uname -s):$PLATFORM" in
+  Darwin:macos | Darwin:windows | Linux:linux | Linux:windows) ;;
+  *) die "$PLATFORM's release is not built on $(uname -s)" ;;
+esac
+# the video decoders' SIMD (libvpx's x86 assembly) needs NASM; the Macs' arm64 has NEON in C
+if [ "$PLATFORM" != macos ] && ! command -v nasm >/dev/null; then
+  [ "${KOPRULU_RELEASE_NO_NASM:-}" = 1 ] || die "no NASM: the x86-64 release would decode the cinematics in plain C (KOPRULU_RELEASE_NO_NASM=1 accepts that)"
+  echo "release: no NASM: the video decoders are plain C" >&2
+fi
+
+tools/toolchain/fetch.sh all >/dev/null
+rm -rf "$PKG" "$OUT/$NAME.zip" "$OUT/$NAME.tar.gz"
+mkdir -p "$PKG"
+
+# --- the builds: the game (the product's program, as tools/product.sh builds it) and the converter (with the encoders,
+# and the Arm encoder of the phones' HD sets) in builds of their own, as the hosted CI's ---
+PLATFORM_ARGS=()
+case "$PLATFORM" in
+  macos) PLATFORM_ARGS=(-DCMAKE_OSX_ARCHITECTURES=arm64 "-DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOS_MIN") ;;
+  windows) PLATFORM_ARGS=("-DCMAKE_TOOLCHAIN_FILE=$ROOT/tools/toolchain/cross-windows.cmake" -DKP_APP_ICON=) ;;
+  # the C++ runtime inside: libstdc++ comes with the compiler (CascLib is C++), not with every distribution
+  linux) PLATFORM_ARGS=("-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc") ;;
+esac
+build_game() {
+  cmake -S . -B "$BUILD/app" -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_APP=ON -DKP_TOOLS=OFF "-DKP_WERROR=$WERROR" \
+    "-DKP_APP_VERSION=$VERSION" "${PLATFORM_ARGS[@]}" >/dev/null
+  cmake --build "$BUILD/app" --target koprulu
+}
+build_converter() {
+  cmake -S . -B "$BUILD/convert" -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_APP=OFF -DKP_TOOLS=OFF -DKP_ENCODERS=ON \
+    -DKP_ASTC=ON "-DKP_WERROR=$WERROR" "${PLATFORM_ARGS[@]}" >/dev/null
+  cmake --build "$BUILD/convert" --target kp_convert
+}
+build_game
+build_converter
+
+# --- what goes in besides the programs: the licence of the project and of every library built in ---
+# the one file a pinned source's folder holds under a name (a version in it may change: fetch.sh)
+source_file() { # <glob>
+  local match=("$@")
+  [ -f "${match[0]}" ] && [ "${#match[@]}" = 1 ] || die "no single file for $1: the licence of a pinned source"
+  echo "${match[0]}"
+}
+assemble_licenses() { # <folder>
+  local dir="$1" tc=tools/toolchain index="$1/INDEX.txt"
+  mkdir -p "$dir"
+  : >"$index"
+  add() { # <name> <file> <what>
+    cp "$(source_file $2)" "$dir/$1.txt"
+    echo "$1.txt: $3" >>"$index"
+  }
+  add SDL3 "$tc/sdl/SDL3-*/LICENSE.txt" "SDL 3: windows, input, audio and files (zlib license)"
+  add SDL3_mixer "$tc/sdl/SDL3_mixer-*/LICENSE.txt" "SDL_mixer 3: the sound mixer, with the decoders it holds (zlib license)"
+  add StormLib "$tc/data/StormLib-*/LICENSE" "StormLib: the 1.17 install's MPQ archives (MIT)"
+  add CascLib "$tc/data/CascLib-*/LICENSE" "CascLib: StarCraft: Remastered's CASC storage (MIT)"
+  add zlib "$tc/data/zlib-*/LICENSE" "zlib (zlib license)"
+  add bzip2 "$tc/data/bzip2-*/LICENSE" "bzip2 (BSD style)"
+  add libvpx "$tc/vpx/libvpx-*/LICENSE" "libvpx: the VP8 and VP9 decoders, and the encoder of kp_convert (BSD)"
+  add libvpx-PATENTS "$tc/vpx/libvpx-*/PATENTS" "libvpx's patent grant"
+  add nestegg "$tc/vpx/nestegg-*/LICENSE" "nestegg: the WebM demuxer (ISC)"
+  add libogg "$tc/vorbis/libogg-*/COPYING" "libogg: kp_convert's Ogg files (BSD)"
+  add libvorbis "$tc/vorbis/libvorbis-*/COPYING" "libvorbis: kp_convert's Vorbis encoder (BSD)"
+  add astcenc "$tc/astc/astc-encoder-*/LICENSE.txt" "Arm ASTC Encoder: kp_convert's phone HD sets (Apache 2.0)"
+  add Exo2-OFL third_party/fonts/exo2/OFL.txt "Exo 2, the vector text's font, built into the program (SIL Open Font License 1.1)"
+  add Michroma-OFL third_party/fonts/michroma/OFL.txt "Michroma, the wide menu font's vector font, built into the program (SIL Open Font License 1.1)"
+  echo "stb_truetype: public domain or MIT, the end of third_party/stb/stb_truetype.h (built into the program)" >>"$index"
+}
+package_common() { # <folder>
+  cp LICENSE "$1/LICENSE"
+  assemble_licenses "$1/LICENSES"
+  sed "s|@VERSION@|$VERSION|" tools/release/README.txt >"$1/README.txt"
+}
+
+# --- the checks of the built programs ---
+# the program started once without data: it opens SDL, the window and the drawing, then says what it lacks
+smoke() { # <the program and what runs it...>
+  [ "${KOPRULU_RELEASE_SMOKE:-1}" = 0 ] && return 0
+  local out
+  out="$("$@" --headless --data "$BUILD/no-such-install" 2>&1 || true)"
+  case "$out" in
+    *"no original data"*) echo "release: $PLATFORM's program starts" ;;
+    *) echo "$out" >&2; die "the program did not start as it should: no \"no original data\" line (its output above)" ;;
+  esac
+}
+smoke_converter() { # <the converter and what runs it...>
+  [ "${KOPRULU_RELEASE_SMOKE:-1}" = 0 ] && return 0
+  local out
+  out="$("$@" 2>&1 || true)" # without arguments it prints its usage and fails
+  case "$out" in
+    *"usage: kp_convert COMMAND"*) ;;
+    *) echo "$out" >&2; die "kp_convert did not print its usage (its output above)" ;;
+  esac
+}
+version_at_most() { # <version> <limit>
+  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$2" ]
+}
+
+# --- the packages ---
+case "$PLATFORM" in
+  macos)
+    APP="$PKG/KopruluSector.app"
+    mkdir -p "$APP/Contents/MacOS"
+    cp "$BUILD/app/koprulu" "$APP/Contents/MacOS/koprulu"
+    . tools/native/info_plist.sh
+    kp_write_info_plist "$APP/Contents/Info.plist" "$VERSION_NUMBER" "" "$MACOS_MIN"
+    cp "$BUILD/convert/kp_convert" "$PKG/kp_convert"
+    package_common "$PKG"
+    # an ad-hoc signature (Apple Silicon runs signed code only); notarizing needs a developer account
+    codesign --force --sign - "$PKG/kp_convert"
+    codesign --force --sign - "$APP"
+    for bin in "$APP/Contents/MacOS/koprulu" "$PKG/kp_convert"; do
+      minos="$(otool -l "$bin" | awk '/LC_BUILD_VERSION/ { f = 1 } f && /minos/ { print $2; exit }')"
+      [ -n "$minos" ] && version_at_most "$minos" "$MACOS_MIN" || die "$bin needs macOS ${minos:-?}, over $MACOS_MIN"
+      # only the system's own libraries: nothing from this machine's Homebrew goes with it
+      if otool -L "$bin" | tail -n +2 | awk '{ print $1 }' | grep -v -e '^/usr/lib/' -e '^/System/Library/'; then
+        die "$bin links libraries that are not the system's (above)"
+      fi
+    done
+    smoke "$APP/Contents/MacOS/koprulu"
+    smoke_converter "$PKG/kp_convert"
+    tools/release_check.sh "$PKG"
+    ARCHIVE="$OUT/$NAME.zip"
+    ditto -c -k --keepParent "$PKG" "$ARCHIVE" ;;
+  windows)
+    cp "$BUILD/app/koprulu.exe" "$BUILD/convert/kp_convert.exe" "$PKG/"
+    package_common "$PKG"
+    for bin in "$PKG/koprulu.exe" "$PKG/kp_convert.exe"; do
+      # system DLLs only: mingw's libgcc, libstdc++ and winpthread are linked in (cross-windows.cmake, -static)
+      if x86_64-w64-mingw32-objdump -p "$bin" | awk '/DLL Name:/ { print $3 }' | grep -i '^lib'; then
+        die "$bin needs a runtime DLL that does not ship with Windows (above)"
+      fi
+    done
+    if command -v wine >/dev/null; then
+      smoke wine "$PKG/koprulu.exe"
+      smoke_converter wine "$PKG/kp_convert.exe"
+    else
+      echo "release: no wine: Windows' program was not started" >&2
+    fi
+    tools/release_check.sh "$PKG"
+    ARCHIVE="$OUT/$NAME.zip"
+    (cd "$OUT" && zip -qr "$NAME.zip" "$NAME") ;;
+  linux)
+    cp "$BUILD/app/koprulu" "$BUILD/convert/kp_convert" "$PKG/"
+    # a generic theme icon: the game's own comes from StarCraft.exe, which a release does not carry
+    sed 's|@ICON@|applications-games|' tools/native/com.koprulusector.game.desktop.in >"$PKG/com.koprulusector.game.desktop"
+    package_common "$PKG"
+    for bin in "$PKG/koprulu" "$PKG/kp_convert"; do
+      needed="$(readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
+      for lib in $needed; do
+        case "$lib" in
+          libc.so.6 | libm.so.6 | libdl.so.2 | libpthread.so.0 | librt.so.1 | libGL.so.1 | ld-linux-*) ;;
+          *) die "$bin needs $lib, which a release leaves to the system only for libc, libm and OpenGL" ;;
+        esac
+      done
+      newest="$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)"
+      version_at_most "${newest:-0}" "$GLIBC_MAX" || die "$bin needs glibc $newest, over $GLIBC_MAX"
+      echo "release: $(basename "$bin") needs glibc $newest at most"
+    done
+    if [ "${KOPRULU_RELEASE_SMOKE:-1}" != 0 ]; then
+      # Xvfb by hand: xvfb-run waits for a ready signal that never comes in a container
+      Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp >/dev/null 2>&1 &
+      XVFB=$!
+      sleep 2
+      export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy
+      smoke "$PKG/koprulu"
+      smoke_converter "$PKG/kp_convert"
+      kill "$XVFB" 2>/dev/null || true
+    fi
+    tools/release_check.sh "$PKG"
+    ARCHIVE="$OUT/$NAME.tar.gz"
+    tar -C "$OUT" --sort=name --owner=0 --group=0 --numeric-owner -czf "$ARCHIVE" "$NAME" ;;
+esac
+
+echo "release: $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"
+if command -v sha256sum >/dev/null; then sha256sum "$ARCHIVE"; else shasum -a 256 "$ARCHIVE"; fi

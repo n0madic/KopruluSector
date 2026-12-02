@@ -36,6 +36,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/build_lock.sh
+. tools/native/info_plist.sh
 kp_build_lock "tools/product.sh $*" # build/product, build/app-*, dist/product: one run at a time (inherited from ci.sh)
 ROOT="$(pwd)"
 PLATFORM="${1:-macos}"
@@ -240,20 +241,7 @@ case "$PLATFORM" in
     mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
     cp build/app-macos/koprulu "$APP/Contents/MacOS/koprulu"
     cp -R "$STAGE" "$APP/Contents/Resources/data"
-    cat > "$APP/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleExecutable</key><string>koprulu</string>
-  <key>CFBundleIconFile</key><string>KopruluSector</string>
-  <key>CFBundleIdentifier</key><string>com.koprulusector.game</string>
-  <key>CFBundleName</key><string>Koprulu Sector</string>
-  <key>CFBundleDisplayName</key><string>Koprulu Sector</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-PLIST
+    kp_write_info_plist "$APP/Contents/Info.plist" 0.1 KopruluSector ""
     [ -n "$ICON" ] && cp "$ICON/icon.icns" "$APP/Contents/Resources/KopruluSector.icns"
     echo "product: $APP" ;;
   web)

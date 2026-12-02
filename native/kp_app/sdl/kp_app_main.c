@@ -70,10 +70,10 @@ static int has_generated(const char *dir)
 	return SDL_GetPathInfo(probe, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
 }
 
-static void add_res_dir(KpAppFlags *f, const char *dir)
+void kp_app_add_res_dir(KpAppFlags *f, const char *dir)
 {
 	if (f->res_dir_count < KP_APP_RES_DIRS) snprintf(f->res_dirs[f->res_dir_count++], sizeof f->res_dirs[0], "%s", dir);
-	else SDL_Log("data: --data %s: more than %d folders of original data", dir, KP_APP_RES_DIRS);
+	else SDL_Log("data: %s: more than %d folders of original data", dir, KP_APP_RES_DIRS);
 }
 
 /* --data DIR: the original data's when it holds a repack or an install (kp_res_detect), the converted data's root when
@@ -82,7 +82,7 @@ static void add_res_dir(KpAppFlags *f, const char *dir)
 static void data_dir(KpAppFlags *f, const char *dir)
 {
 	int original = kp_res_detect(dir, NULL) != KP_RES_SOURCE_NONE;
-	if (original) add_res_dir(f, dir);
+	if (original) kp_app_add_res_dir(f, dir);
 	if (!f->data[0] && (!original || has_generated(dir))) snprintf(f->data, sizeof f->data, "%s", dir);
 }
 
@@ -236,7 +236,7 @@ static void data_root(KpAppFlags *f)
 	}
 #endif
 	/* the root itself when it is a source, else its repack (kp_data_dir) */
-	if (!f->res_dir_count && f->data[0] && kp_data_dir(f->data, dir, sizeof dir)) add_res_dir(f, dir);
+	if (!f->res_dir_count && f->data[0] && kp_data_dir(f->data, dir, sizeof dir)) kp_app_add_res_dir(f, dir);
 #else
 	(void)f;
 #endif
@@ -299,6 +299,10 @@ static int start_data(Main *m)
 {
 	KpApp *a = &m->app;
 	system_locales(&a->flags);
+	if (kp_app_find_install(a) < 0) { /* the player quit the question about the install (said there): no error to show */
+		m->error[0] = 0;
+		return -1;
+	}
 	if (kp_app_res_open(a, m->error, sizeof m->error) != 0 || kp_app_load_data(a, m->error, sizeof m->error) != 0) return -1;
 	kp_audio_init(&a->audio);
 	kp_app_cine_open(a);
@@ -799,6 +803,10 @@ static SDL_AppResult start_failed(Main *m)
 {
 	KpApp *a = &m->app;
 	m->failed = 1;
+	if (!m->error[0]) { /* the player's own answer (start_data): not a failure */
+		SDL_Log("koprulu: no StarCraft install chosen");
+		return SDL_APP_SUCCESS;
+	}
 	SDL_Log("%s", m->error);
 	if (a->script) { /* its mission is checked here, against the loaded list */
 		kp_dev_line("script: %s", m->error);
