@@ -3,6 +3,11 @@
 A from-scratch reimplementation of **StarCraft + Brood War 1.17** in C over SDL3: the campaigns, games against
 computers and local network play, running natively on today's systems.
 
+StarCraft is one of the author's favourite games, and this is a way to play it, with the iconic campaign missions, the
+music and the cinematics, on a phone, in a browser or on a computer of today. [OpenBW](https://github.com/OpenBW/openbw),
+the other open reimplementation, centres on the simulation, for replays and bots. This one is made to be played: the
+campaigns, the interface, the computer players, network games and the platforms below.
+
 > **No game data is included.** This repository holds only code and its own definitions. You need a legal copy of
 > StarCraft: Brood War 1.17.0.1 or StarCraft: Remastered. The game reads it on your machine, from the install itself
 > or from `kp_convert`'s repack of it. Packaged builds contain that data, so they are for your own use and must not be
@@ -65,24 +70,57 @@ repository cannot run them as it is. The public CI builds the game on macOS and 
 and runs the tests that need no game data. More: [implementation status](docs/implementation-status.md),
 [decisions](docs/adr/) and [reverse-engineering notes](docs/research/).
 
+## How the game reads your files
+
+Koprulu reads the original files itself, as the game runs, into its own structures in memory. Nothing is converted
+first and nothing is cached on disk ([ADR 0018](docs/adr/0018-original-data-at-run-time.md)).
+
+- **Where from:** a 1.17.0.1 install's MPQ archives are read with [StormLib](https://github.com/ladislav-zezula/StormLib),
+  and StarCraft: Remastered's CASC storage with [CascLib](https://github.com/ladislav-zezula/CascLib). The few files
+  that only Remastered's formats hold are rebuilt in the 1.17 form when they are read.
+- **What it takes:** the DAT tables (units, weapons, upgrades and so on), the iscript animations, the AI scripts, the
+  string tables, palettes, fonts, tilesets, GRP sprites and interface dialogs, the sounds, the music, the Smacker
+  cinematics (Remastered's WebM ones play as they are), and each mission's map (CHK) with its triggers. What the
+  original builds when a map loads, such as the walkable regions, is computed in C the same way.
+- **What is checked:** every file against a manifest of sizes and SHA-256 digests (`defs/scr/inputs-<profile>.json`).
+  A 1.17 file the simulation is built from that differs stops the game and names the file, so a damaged or different
+  install cannot silently play another game.
+- **The repack:** the `koprulu*.mpq` that `kp_convert` writes holds the same files in their original formats, for
+  packaged builds, and the game prefers it to the install. See [Packaged builds](#packaged-builds-with-make).
+
 ## Requirements
+
+To build and play on a computer you need only the first table. The rest is for other platforms and for the
+tools around the game.
+
+### To build the game
 
 | What | For |
 |---|---|
-| Python 3.10+ | no part of the game or of its data ([ADR 0019](docs/adr/0019-install-or-repack-converter-in-c.md)): the web build's server (`tools/web_serve.py`) and its runs (`tools/web_run.py`), the compiled tables' generator (`tools/defs_c.py`), the research tools and their readers (`tools/research/scdata`), the checks of `tools/ci.sh`, and the Android build (`tools/native/android_app.sh` patches SDL's Java with it). The standard library is enough for these. Optional packages: [Pillow](https://pypi.org/project/Pillow/) for the research raster test (`python3 -m pip install Pillow`; the test is skipped without it), and `unicorn`, `capstone`, `pefile` for the reverse-engineering scripts in `tools/research` and `tools/oracle`, which also need the original executable |
-| Google Chrome or Chromium (optional) | `tools/web_run.py`, the web build's headless runs that `tools/ci.sh` makes (`KOPRULU_CHROME` names the binary when it is not Google Chrome on macOS or `google-chrome`, `chromium`, `chromium-browser` on the `PATH`) |
-| [StormLib](https://github.com/ladislav-zezula/StormLib) (`brew install stormlib`, Debian/Ubuntu `libstorm-dev`) | the research tools and their tests, which read the 1.17 install's MPQ archives. `kp_convert` and the game build their own from the sources `tools/toolchain/fetch.sh` downloads. `KOPRULU_STORMLIB` names the library when the loader does not find it (on Windows `StormLib.dll` or `storm.dll`) |
-| GNU make (optional) | the shortcuts of the [Makefile](#packaged-builds-with-make) |
-| FFmpeg (`ffmpeg`, `ffprobe` on the `PATH`) (optional) | research only: the golden of the 1.17 movies' decodes (`tools/oracle/export_smk_ffmpeg.py`, which `tools/ci.sh` checks when FFmpeg is there) and the research readers' Remastered movies. The game decodes, and `kp_convert` encodes, the movies, sounds, music and speech with their own libraries |
 | CMake 3.20+ (3.24+ for Android), Ninja, a C compiler (Clang or GCC) and a C++ compiler | every build (the sources are C99, checked as C++11; CascLib and the Arm ASTC encoder are C++) |
 | curl, `patch` | `tools/toolchain/fetch.sh` downloads the pinned SDL 3.4 sources, the readers of the original data (StormLib, CascLib, zlib, bzip2), the video decoders (libvpx, nestegg) and the encoders of the tools (libvpx's VP9, libogg, libvorbis) and checks them by SHA-256 |
 | `pkg-config` and SDL's development packages (Debian/Ubuntu: `pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libgl-dev libegl-dev libgles-dev libpulse-dev libasound2-dev`) | the [desktop build for development](#desktop-build-for-development) on Linux |
 | Xcode | macOS and iOS |
+
+### For other platforms
+
+| What | For |
+|---|---|
 | Emscripten (`emcmake` on the `PATH`) | the web |
 | Android SDK, NDK 29, a JDK, a macOS host | Android (`ANDROID_HOME`, default `~/Library/Android/sdk`; the script uses macOS's `sed -i ''`). Gradle 9.7.1 and the Android Gradle plugin 9.1.1 are the script's pinned versions (`GRADLE_VERSION`, `AGP_VERSION`) |
 | mingw-w64 (`x86_64-w64-mingw32-gcc`) | Windows, cross-compiled from macOS or Linux |
 | Docker | Linux (the build runs in the container of `tools/native/linux.Dockerfile`) |
-| NASM 2.14+ (optional) | faster cinematics decoding on x86-64 |
+
+### Optional
+
+| What | For |
+|---|---|
+| NASM 2.14+ | faster cinematics decoding on x86-64 |
+| Python 3.10+ | no part of the game or of its data ([ADR 0019](docs/adr/0019-install-or-repack-converter-in-c.md)): the web build's server (`tools/web_serve.py`) and its runs (`tools/web_run.py`), the compiled tables' generator (`tools/defs_c.py`), the research tools and their readers (`tools/research/scdata`), the checks of `tools/ci.sh`, and the Android build (`tools/native/android_app.sh` patches SDL's Java with it). The standard library is enough for these. Optional packages: [Pillow](https://pypi.org/project/Pillow/) for the research raster test (`python3 -m pip install Pillow`; the test is skipped without it), and `unicorn`, `capstone`, `pefile` for the reverse-engineering scripts in `tools/research` and `tools/oracle`, which also need the original executable |
+| [StormLib](https://github.com/ladislav-zezula/StormLib) (`brew install stormlib`, Debian/Ubuntu `libstorm-dev`) | the research tools and their tests, which read the 1.17 install's MPQ archives. `kp_convert` and the game build their own from the sources `tools/toolchain/fetch.sh` downloads. `KOPRULU_STORMLIB` names the library when the loader does not find it (on Windows `StormLib.dll` or `storm.dll`) |
+| GNU make | the shortcuts of the [Makefile](#packaged-builds-with-make) |
+| Google Chrome or Chromium | `tools/web_run.py`, the web build's headless runs that `tools/ci.sh` makes (`KOPRULU_CHROME` names the binary when it is not Google Chrome on macOS or `google-chrome`, `chromium`, `chromium-browser` on the `PATH`) |
+| FFmpeg (`ffmpeg`, `ffprobe` on the `PATH`) | research only: the golden of the 1.17 movies' decodes (`tools/oracle/export_smk_ffmpeg.py`, which `tools/ci.sh` checks when FFmpeg is there) and the research readers' Remastered movies. The game decodes, and `kp_convert` encodes, the movies, sounds, music and speech with their own libraries |
 
 ## Packaged builds with make
 
@@ -320,6 +358,28 @@ or iPad finds games by their address; the first search asks for access to the lo
 
 A phone has no maps of its own. A phone that joins downloads the host's map, as any joiner does. To host, first copy a
 map in with Play Custom's **Import**; the network's Create Game then lists it.
+
+## FAQ
+
+**Do I have to run `kp_convert`?** No. On a computer the game runs straight from your StarCraft install, see the
+[Quick start](#quick-start). `kp_convert` is for packaged builds (phones, the web, self-contained apps) and for the
+tests.
+
+**Which versions of StarCraft does it need?** StarCraft: Brood War 1.17.0.1 or StarCraft: Remastered. Other versions,
+1.16 included, are not supported: everything is built and checked against 1.17.0.1, and nothing else has been tried.
+
+**Has every mission been played by hand?** No. A script wins each of the 64 missions and Koprulu is compared with the
+original along the way ([what is verified](#what-is-verified)). The campaigns are long, and the author has not played
+them through by hand.
+
+**Why are there no screenshots or videos here?** The repository holds nothing from the original game, screenshots
+included, and a screenshot would look almost the same as the original's.
+
+**Can I play online?** Not through Battle.net. Games run on a local network, and over the internet by the host's address
+([how](#network-play-over-the-internet)).
+
+**Was an LLM used to write this?** Yes. A project of this size is more than one person could write alone. What the result
+rests on is the comparison with the original, see [what is verified](#what-is-verified).
 
 ## Legal
 
