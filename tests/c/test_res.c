@@ -248,6 +248,31 @@ static const char *read_text(KpT *T, KpRes *r, const char *name, KpResStatus *st
 	return s;
 }
 
+/* An install copied to a case-sensitive file system keeps the names it had: archives named in no case the profile gives
+ * (a case-insensitive file system finds them the first try, so this only fails where the names matter) */
+static void res_finds_an_install_in_any_case(KpT *T)
+{
+	static const char *const A[] = { "a\\one.dat", ONE, NULL };
+	static const char *const B[] = { "a\\one.dat", ONE_SHADOWED, "a\\two.dat", TWO_CHANGED, "a\\extra.txt", "unlisted", NULL };
+	Profile p;
+	Dir *d = dir_new(T);
+	KpRes *r;
+	KpResStatus st;
+	char err[512];
+	const char *s, *dirs[1];
+	profile_init(T, &p);
+	dir_write(T, d, "gAMe.eXe", "MZ");
+	dir_mpq(T, d, "a.mPq", A);
+	dir_mpq(T, d, "b.MPq", B);
+	kp_t_eq(T, kp_res_detect(d->dir, &p.profile), KP_RES_SOURCE_MPQ, "detected by an archive of no listed case");
+	dirs[0] = d->dir;
+	r = open_res(T, &p, dirs, 1);
+	kp_t_eq(T, kp_res_install(r), KP_RES_SOURCE_MPQ, "the install");
+	kp_t_ok(T, strstr(p.log, "has no A.mpq") == NULL && strstr(p.log, "has no B.mpq") == NULL, "both found: %s", p.log);
+	s = read_text(T, r, "A\\ONE.dat", &st, err, sizeof err);
+	kp_t_eq_str(T, s, ONE, "the first archive's copy");
+}
+
 static void res_reads_a_1_17_install_checked(KpT *T)
 {
 	Profile p;
@@ -1543,6 +1568,7 @@ static const KpTest TESTS[] = {
 	{ "res_log_lists_the_reads", res_log_lists_the_reads, 0 },
 	{ "res_casc_rebuilds_the_tilesets", res_casc_rebuilds_the_tilesets, 0 },
 	{ "res_build_info_text_locale", res_build_info_text_locale, 0 },
+	{ "res_finds_an_install_in_any_case", res_finds_an_install_in_any_case, 0 },
 	{ "res_reads_the_1_17_install", res_reads_the_1_17_install, 0 },
 	{ "res_reads_the_remastered_install", res_reads_the_remastered_install, 0 },
 	{ "sha1_vectors", sha1_vectors, 0 },

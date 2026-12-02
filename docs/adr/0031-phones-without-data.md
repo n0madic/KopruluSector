@@ -114,10 +114,10 @@ two things: a way to be told where the data is, and a way to put the data into t
 
 ## Not done
 
-- The hosted workflow's Android and iOS jobs have not run (Ubuntu's SDK and NDK installs, the secrets' key): `tools/release.sh
-  android` and `ios` were run on a Mac only, where the APK came out signed by the project's key (its certificate equal to the
-  pinned one, `apksigner` verify), the IPA unsigned, and `kp_convert package` signed and verified a package made of each.
-  The released APK has not been installed on a device.
+- The released APK has not been installed on a device. The hosted workflow's manual run of 2026-12-02 (`0.2.0-dev`) built
+  both packages (Ubuntu's SDK and NDK installs, the secrets' key; macOS 15) and the downloaded APK passed `apksigner verify`
+  with the pinned certificate; on a Mac `kp_convert package` signed and verified a package made of each. The runner's
+  `apksigner` prints the digest on a line named `V2 Signer:`, the Mac's on `Signer #1`, which `tools/release.sh` accepts.
 - A real iPhone and the Galaxy Z Fold7 are not tried: the Android package was installed and played on an emulator, the IPA and
   the iOS folder picker on the iOS Simulator (a folder picked, its bookmark opened again at the next start, the Documents
   folder found); iCloud Drive files that are not downloaded, a folder without a repack in it (the second question's text) and

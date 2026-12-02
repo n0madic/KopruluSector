@@ -2,6 +2,7 @@
 #include "kp_res.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -180,7 +181,26 @@ static int file_exists(const char *path)
 	return 1;
 }
 
-/* dir/name as given, else in lower or upper case (an install copied to a case-sensitive file system): 1 and its path */
+/* The file of dir that is name in any case: 1 and its path. A case-sensitive file system keeps the names an install had
+ * when it was copied there, "Starcraft.mpq" or "BroodWar.MPQ" as well as "StarCraft.mpq" (the other two tries of
+ * find_file name a file in the one case it was given or in all lower or all upper). */
+static int find_any_case(const char *dir, const char *name, char *out, size_t size)
+{
+	DIR *d;
+	struct dirent *e;
+	int found = 0;
+	if (strchr(name, '/') || !(d = opendir(dir))) return 0;
+	while (!found && (e = readdir(d)) != NULL) {
+		if (kp_ascii_casecmp(e->d_name, name) != 0) continue;
+		snprintf(out, size, "%s/%s", dir, e->d_name);
+		found = file_exists(out);
+	}
+	closedir(d);
+	return found;
+}
+
+/* dir/name as given, else in lower or upper case, else in any case (an install copied to a case-sensitive file system):
+ * 1 and its path */
 static int find_file(const char *dir, const char *name, char *out, size_t size)
 {
 	char alt[KP_RES_NAME];
@@ -193,7 +213,7 @@ static int find_file(const char *dir, const char *name, char *out, size_t size)
 		snprintf(out, size, "%s/%s", dir, alt);
 		if (file_exists(out)) return 1;
 	}
-	return 0;
+	return find_any_case(dir, name, out, size);
 }
 
 #define BUILD_INFO_MAX (1u << 20)
