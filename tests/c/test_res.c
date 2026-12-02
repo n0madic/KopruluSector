@@ -12,6 +12,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "kp_data.h"
 #include "kp_map_class.h"
 #include "kp_mpq.h"
 #include "kp_res.h"
@@ -478,6 +479,45 @@ static void res_hashes_only_what_the_simulation_reads(KpT *T)
 	s = read_text(T, r, "a/wire.pcx", &st, err, sizeof err);
 	kp_t_eq_str(T, s, WIRE_EDITED, "a repack's picture of its listed size");
 	kp_t_eq(T, st, KP_RES_REPACKED, "the wireframe's status");
+}
+
+/* A phone's player is shown a folder (ADR 0031): the repack's own folder, the one that holds repack/ (kp_convert repack's
+ * output), or a working tree's generated/repack, the computer's single file first */
+static void data_dir_finds_the_repack_in_a_chosen_folder(KpT *T)
+{
+	Dir *own = dir_new(T), *holds = dir_new(T), *tree = dir_new(T), *both = dir_new(T), *empty = dir_new(T);
+	char sub[320], out[512], want[512];
+	Dir in;
+	memset(&in, 0, sizeof in);
+	in.dir = sub;
+	/* the folder of the files itself */
+	dir_write(T, own, "koprulu-core.mpq", "core");
+	kp_t_eq(T, kp_data_dir(own->dir, out, sizeof out), 1, "the repack's own folder");
+	kp_t_eq_str(T, out, own->dir, "is the folder itself");
+	/* the folder that holds repack/ */
+	snprintf(sub, sizeof sub, "%s/repack", holds->dir);
+	kp_t_eq(T, kp_t_mkdir(sub), 0, "repack/ made");
+	dir_write(T, &in, "koprulu-core.mpq", "core");
+	kp_t_eq(T, kp_data_dir(holds->dir, out, sizeof out), 1, "the folder that holds repack/");
+	kp_t_eq_str(T, out, sub, "is repack/");
+	/* a working tree's generated/repack, before repack/ beside it */
+	snprintf(sub, sizeof sub, "%s/generated", tree->dir);
+	kp_t_eq(T, kp_t_mkdir(sub), 0, "generated/ made");
+	snprintf(sub, sizeof sub, "%s/generated/repack", tree->dir);
+	kp_t_eq(T, kp_t_mkdir(sub), 0, "generated/repack/ made");
+	dir_write(T, &in, "koprulu-core.mpq", "core");
+	snprintf(want, sizeof want, "%s", sub);
+	snprintf(sub, sizeof sub, "%s/repack", tree->dir);
+	kp_t_eq(T, kp_t_mkdir(sub), 0, "repack/ made");
+	dir_write(T, &in, "koprulu-core.mpq", "core");
+	kp_t_eq(T, kp_data_dir(tree->dir, out, sizeof out), 1, "a working tree");
+	kp_t_eq_str(T, out, want, "generated/repack comes first");
+	/* a repack/ without the core is no repack; a folder without any is none */
+	snprintf(sub, sizeof sub, "%s/repack", both->dir);
+	kp_t_eq(T, kp_t_mkdir(sub), 0, "an empty repack/ made");
+	kp_t_eq(T, kp_data_dir(both->dir, out, sizeof out), 0, "repack/ holds no core");
+	kp_t_eq_str(T, out, "", "nothing in out");
+	kp_t_eq(T, kp_data_dir(empty->dir, out, sizeof out), 0, "an empty folder");
 }
 
 static void res_repack_comes_before_the_install(KpT *T)
@@ -1488,6 +1528,7 @@ static const KpTest TESTS[] = {
 	{ "res_records_the_reference_reads", res_records_the_reference_reads, 0 },
 	{ "res_install_needs_its_core_archives", res_install_needs_its_core_archives, 0 },
 	{ "res_hashes_only_what_the_simulation_reads", res_hashes_only_what_the_simulation_reads, 0 },
+	{ "data_dir_finds_the_repack_in_a_chosen_folder", data_dir_finds_the_repack_in_a_chosen_folder, 0 },
 	{ "res_repack_comes_before_the_install", res_repack_comes_before_the_install, 0 },
 	{ "res_repack_of_another_profile_is_ignored", res_repack_of_another_profile_is_ignored, 0 },
 	{ "res_repack_without_its_profile_leaves_nothing", res_repack_without_its_profile_leaves_nothing, 0 },

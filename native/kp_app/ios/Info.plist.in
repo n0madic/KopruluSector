@@ -3,7 +3,8 @@
 <!-- The iOS bundle's Info.plist (CMake's MacOSXBundleInfo.plist.in with the phone's keys, ADR 0014 point 6): the
      icons (loose files, which tools/product.sh ios copies from the converter's generated/icon/ios); a launch screen,
      without which iOS runs the app in an old screen size's compatibility mode; every orientation but upside down; no
-     status bar. -->
+     status bar; the Files app shows the app's Documents folder (file sharing, ADR 0031), where the repack can be put
+     and is found without a picker. -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
@@ -44,8 +45,12 @@
 	<string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
 	<key>CFBundleVersion</key>
 	<string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Network play finds and joins games on your local network.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

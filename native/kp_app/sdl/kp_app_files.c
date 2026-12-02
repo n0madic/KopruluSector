@@ -264,10 +264,28 @@ static void res_log(void *ctx, const char *line)
 #if defined(SDL_PLATFORM_ANDROID)
 #define REPACK_ASSETS "generated/repack/" /* tools/product.sh: the repack's groups in the APK's assets */
 
+/* An open descriptor's slice of a repack file kept for StormLib to read in place (kp_mpq_slice_name): the descriptors stay
+ * open while the data is (kp_app_res_close). 1 with the slice's name in out, -1 with the reason (the descriptor closed). */
+static int keep_slice(KpApp *a, int fd, uint64_t start, uint64_t length, const char *file, char *out, size_t size)
+{
+	if (a->repack_fd_count >= KP_APP_REPACK_FDS) {
+		close(fd);
+		snprintf(out, size, "the repack's %s: more than %d files", file, KP_APP_REPACK_FDS);
+		return -1;
+	}
+	if (kp_mpq_slice_name(fd, start, length, out, size) != 0) {
+		close(fd);
+		snprintf(out, size, "the repack's %s: its slice's name does not fit", file);
+		return -1;
+	}
+	a->repack_fds[a->repack_fd_count++] = fd;
+	return 1;
+}
+
 /* KpResConfig.repack_file over the APK's assets: a group stored uncompressed (tools/native/android_app.sh's
  * noCompress) as the APK's descriptor, the group's offset and its length (AAsset_openFileDescriptor64), which StormLib
- * reads in place (kp_mpq_slice_name); the descriptors stay open while the data is (kp_app_res_close). The groups' bytes
- * are not hashed: the APK's signature covers them, which the system checks when it installs the APK. */
+ * reads in place. The groups' bytes are not hashed: the APK's signature covers them, which the system checks when it
+ * installs the APK. */
 static int apk_repack_file(void *ctx, const char *file, char *out, size_t size)
 {
 	KpApp *a = (KpApp *)ctx;
@@ -276,10 +294,6 @@ static int apk_repack_file(void *ctx, const char *file, char *out, size_t size)
 	AAsset *aa;
 	off64_t start = 0, length = 0;
 	int fd;
-	if (a->apk_fd_count >= KP_APP_APK_FDS) {
-		snprintf(out, size, "the repack's %s: more than %d files in the APK", file, KP_APP_APK_FDS);
-		return -1;
-	}
 	snprintf(asset, sizeof asset, "%s%s", REPACK_ASSETS, file);
 	if (!(io = SDL_IOFromFile(asset, "rb"))) return 0;
 	aa = (AAsset *)SDL_GetPointerProperty(SDL_GetIOProperties(io), SDL_PROP_IOSTREAM_ANDROID_AASSET_POINTER, NULL);
@@ -290,23 +304,37 @@ static int apk_repack_file(void *ctx, const char *file, char *out, size_t size)
 			"noCompress)", file);
 		return -1;
 	}
-	if (kp_mpq_slice_name(fd, (uint64_t)start, (uint64_t)length, out, size) != 0) {
-		close(fd);
-		snprintf(out, size, "the repack's %s: its slice's name does not fit", file);
-		return -1;
-	}
-	a->apk_fds[a->apk_fd_count++] = fd;
+	return keep_slice(a, fd, (uint64_t)start, (uint64_t)length, file, out, size);
+}
+
+/* KpResConfig.repack_file over the folder the player chose (kp_app_tree.c): a file of it as a whole-file slice. Its
+ * bytes are not covered by the APK's signature: the core's listing checks the sizes and the SHA-256 of what is read
+ * (kp_res.h). */
+static int tree_repack_file(void *ctx, const char *file, char *out, size_t size)
+{
+	KpApp *a = (KpApp *)ctx;
+	uint64_t length = 0;
+	int fd = -1, r = kp_app_tree_open(file, &fd, &length, out, size);
+	if (r <= 0) return r;
+	return keep_slice(a, fd, 0, length, file, out, size);
+}
+
+int kp_app_apk_has_repack(void)
+{
+	SDL_IOStream *io = SDL_IOFromFile(REPACK_ASSETS "koprulu-core.mpq", "rb");
+	if (!io) return 0;
+	SDL_CloseIO(io);
 	return 1;
 }
 #endif
 
-/* The descriptors apk_repack_file opened (Android), closed */
-static void apk_close(KpApp *a)
+/* The descriptors the repack's files were opened through (Android), closed */
+static void repack_close(KpApp *a)
 {
 #if defined(SDL_PLATFORM_ANDROID)
 	int k;
-	for (k = 0; k < a->apk_fd_count; k++) close(a->apk_fds[k]);
-	a->apk_fd_count = 0;
+	for (k = 0; k < a->repack_fd_count; k++) close(a->repack_fds[k]);
+	a->repack_fd_count = 0;
 #else
 	(void)a;
 #endif
@@ -320,15 +348,15 @@ int kp_app_res_open(KpApp *a, char *err, size_t err_size)
 	memset(&config, 0, sizeof config);
 	config.log = res_log;
 #if defined(SDL_PLATFORM_ANDROID)
-	if (!a->flags.res_dir_count) { /* no --data: the APK's repack */
-		config.repack_file = apk_repack_file;
+	if (!a->flags.res_dir_count) { /* no --data: the APK's repack, or the folder the player chose (kp_app_find_install) */
+		config.repack_file = a->repack_tree ? tree_repack_file : apk_repack_file;
 		config.repack_ctx = a;
 	}
 #endif
 	if (!a->flags.res_dir_count && !config.repack_file) return 0;
 	for (k = 0; k < a->flags.res_dir_count; k++) dirs[k] = a->flags.res_dirs[k];
 	if (!(a->res = kp_res_open(dirs, a->flags.res_dir_count, &config, err, err_size))) {
-		apk_close(a);
+		repack_close(a);
 		return -1;
 	}
 	if (kp_res_install(a->res) == KP_RES_SOURCE_NONE)
@@ -350,7 +378,7 @@ void kp_app_res_close(KpApp *a)
 	if (a->flags.res_log[0] && kp_res_write_log(a->res, a->flags.res_log, err, sizeof err) != 0) SDL_Log("data: %s", err);
 	kp_res_close(a->res);
 	a->res = NULL;
-	apk_close(a);
+	repack_close(a);
 }
 
 void kp_app_pref_path(KpApp *a, const char *file, char *out, size_t size) { snprintf(out, size, "%s%s", a->pref, file); }

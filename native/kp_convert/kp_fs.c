@@ -1,5 +1,6 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64 /* the 64-bit offsets of kp_fs_seek and kp_fs_truncate on a 32-bit host too */
 #endif
 #include "kp_fs.h"
 
@@ -92,6 +93,36 @@ uint8_t *kp_fs_read(const char *path, size_t *size, char *err, size_t err_size)
 	return b;
 }
 
+int kp_fs_seek(FILE *f, uint64_t offset)
+{
+#ifdef _WIN32
+	return _fseeki64(f, (__int64)offset, SEEK_SET) == 0 ? 0 : -1;
+#else
+	return fseeko(f, (off_t)offset, SEEK_SET) == 0 ? 0 : -1;
+#endif
+}
+
+int kp_fs_truncate(FILE *f, uint64_t size)
+{
+	if (fflush(f) != 0) return -1;
+#ifdef _WIN32
+	return _chsize_s(_fileno(f), (__int64)size) == 0 ? 0 : -1;
+#else
+	return ftruncate(fileno(f), (off_t)size) == 0 ? 0 : -1;
+#endif
+}
+
+int kp_fs_replace(const char *from, const char *to, char *err, size_t err_size)
+{
+#ifdef _WIN32
+	int ok = MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+	int ok = rename(from, to) == 0;
+#endif
+	if (!ok) snprintf(err, err_size, "cannot rename %s to %s", from, to);
+	return ok ? 0 : -1;
+}
+
 static unsigned long process_id(void)
 {
 #ifdef _WIN32
@@ -115,11 +146,7 @@ int kp_fs_write(const char *path, const void *data, size_t size, char *err, size
 	}
 	ok = fwrite(data, 1, size, f) == size;
 	ok = fclose(f) == 0 && ok;
-#ifdef _WIN32
-	ok = ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING);
-#else
-	ok = ok && rename(tmp, path) == 0;
-#endif
+	ok = ok && kp_fs_replace(tmp, path, err, err_size) == 0;
 	if (!ok) {
 		remove(tmp);
 		snprintf(err, err_size, "cannot write %s", path);

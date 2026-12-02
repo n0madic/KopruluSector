@@ -53,6 +53,7 @@
 typedef struct {
 	KpApp app;
 	int loaded;   /* the data loaded (the web waits for its files first) */
+	int starting; /* start_data is running: a question it asks turns the run loop, and iOS's display calls SDL_AppIterate in it */
 	int ready;    /* the flow started too (the web fetches its languages' groups first) */
 	int failed;
 	int code;     /* the exit code a script's refusal leaves (KP_SCRIPT_EXIT_*), 0 none */
@@ -821,13 +822,18 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 {
 	Main *m = (Main *)appstate;
 	KpApp *a = &m->app;
+	if (m->starting) return SDL_APP_CONTINUE; /* the question about the install (kp_app_find_install) is open: no frame yet */
 	if (!m->ready && !m->failed) {
 #ifdef __EMSCRIPTEN__
 		if (!EM_ASM_INT(return Module.kp_synced;)) return SDL_APP_CONTINUE;
 #endif
 		if (!m->loaded) {
+			int failed;
 			m->loaded = 1;
-			if (start_data(m) != 0) return start_failed(m);
+			m->starting = 1;
+			failed = start_data(m);
+			m->starting = 0;
+			if (failed != 0) return start_failed(m);
 		}
 		if (!kp_app_flow_languages(a)) { /* the web fetches the start's language: asked again on the next frame */
 			kp_app_groups_frame(a);

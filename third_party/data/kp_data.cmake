@@ -41,6 +41,33 @@ kp_data_quiet(kp_bzip2)
 add_library(kp_jenkins STATIC ${KP_STORM_DIR}/src/jenkins/lookup3.c)
 kp_data_quiet(kp_jenkins)
 
+# kp_convert package's archives and signature (ADR 0031), the host's only: zlib's contrib/minizip (reads an IPA's entries,
+# appends the repack to an APK's or IPA's archive; its encryption, Info-ZIP's crypt.h, is left out, and on Windows its
+# own file functions open files over 2 GiB) and micro-ecc (ECDSA P-256 of an APK's signature, a commit of its last
+# release before a rewrite)
+if(KP_ENCODERS)
+	set(KP_MINIZIP_DIR ${KP_ZLIB_DIR}/contrib/minizip)
+	set(KP_UECC_DIR ${KP_DATA_DIR}/micro-ecc-24c60e243580c7868f4334a1ba3123481fe1aa48)
+	foreach(probe ${KP_MINIZIP_DIR}/zip.c ${KP_UECC_DIR}/uECC.c)
+		if(NOT EXISTS ${probe})
+			message(FATAL_ERROR "kp_convert package needs its sources: run tools/toolchain/fetch.sh data")
+		endif()
+	endforeach()
+	set(KP_MINIZIP_SOURCES zip.c unzip.c ioapi.c)
+	if(WIN32)
+		list(APPEND KP_MINIZIP_SOURCES iowin32.c)
+	endif()
+	list(TRANSFORM KP_MINIZIP_SOURCES PREPEND ${KP_MINIZIP_DIR}/)
+	add_library(kp_minizip STATIC ${KP_MINIZIP_SOURCES})
+	target_include_directories(kp_minizip PUBLIC ${KP_MINIZIP_DIR})
+	target_compile_definitions(kp_minizip PRIVATE NOCRYPT NOUNCRYPT)
+	target_link_libraries(kp_minizip PUBLIC kp_zlib)
+	kp_data_quiet(kp_minizip)
+	add_library(kp_uecc STATIC ${KP_UECC_DIR}/uECC.c)
+	target_include_directories(kp_uecc SYSTEM PUBLIC ${KP_UECC_DIR})
+	kp_data_quiet(kp_uecc)
+endif()
+
 set(KP_STORM_SOURCES
 	src/adpcm/adpcm.cpp src/huffman/huff.cpp src/lzma/C/LzFind.c src/lzma/C/LzmaDec.c
 	src/lzma/C/LzmaEnc.c src/pklib/explode.c src/pklib/implode.c src/sparse/sparse.cpp src/FileStream.cpp

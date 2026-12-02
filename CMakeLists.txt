@@ -272,7 +272,7 @@ if(KP_ENCODERS)
 		-ffp-contract=off)
 	target_include_directories(kp_convert_lib PUBLIC ${KP_CONVERT_DIR})
 	find_package(Threads REQUIRED) # the encoders' workers
-	target_link_libraries(kp_convert_lib PUBLIC kp_app_data kp_json kp_vorbis Threads::Threads)
+	target_link_libraries(kp_convert_lib PUBLIC kp_app_data kp_json kp_vorbis kp_minizip kp_uecc Threads::Threads)
 	if(WIN32)
 		target_link_libraries(kp_convert_lib PUBLIC ws2_32) # kp_serve's Winsock
 	endif()
@@ -292,7 +292,7 @@ if(KP_ENCODERS)
 	endif()
 	# the C++ check sees the encoders' halves (kp_convert, test_encoders) too
 	get_target_property(KP_VORBIS_INCLUDES kp_vorbis INTERFACE_INCLUDE_DIRECTORIES)
-	set(KP_CXX_ENCODERS_INCLUDE -DKP_ENCODERS=1 -I${KP_CONVERT_DIR})
+	set(KP_CXX_ENCODERS_INCLUDE -DKP_ENCODERS=1 -I${KP_CONVERT_DIR} -isystem ${KP_MINIZIP_DIR} -isystem ${KP_UECC_DIR})
 	foreach(dir ${KP_VORBIS_INCLUDES})
 		list(APPEND KP_CXX_ENCODERS_INCLUDE -isystem ${dir})
 	endforeach()
@@ -470,6 +470,12 @@ if(KP_APP)
 		DEPENDS ${KP_EMBED_FONT_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_fonts.cmake
 		COMMENT "Embedding the vector fonts" VERBATIM)
 	list(APPEND KP_APP_SOURCES ${KP_FONTS_C})
+	if(IOS) # the document picker that chooses the repack's folder (ADR 0031): Objective-C, with ARC
+		enable_language(OBJC)
+		set(KP_IOS_FOLDER ${KP_APP_DIR}/ios/kp_app_folder.m)
+		set_source_files_properties(${KP_IOS_FOLDER} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+		list(APPEND KP_APP_SOURCES ${KP_IOS_FOLDER})
+	endif()
 	if(ANDROID)
 		add_library(main SHARED ${KP_APP_SOURCES}) # SDL's Java activity loads libmain.so
 		set(KP_APP_TARGET main)
@@ -492,16 +498,18 @@ if(KP_APP)
 	target_compile_definitions(${KP_APP_TARGET} PRIVATE KP_APP_VERSION="${KP_APP_VERSION}" KP_APP_ID="${KP_APP_ID}")
 	target_link_libraries(${KP_APP_TARGET} PRIVATE kp_app_flow kp_gfx SDL3_mixer::SDL3_mixer-static ${KP_SDL_TARGET})
 	if(EMSCRIPTEN)
-		# the page's shell with the build's one choice written in (KP_WEB_FETCH_CORE)
+		# the page's shell with the build's choices written in: whether it fetches its core (KP_WEB_FETCH_CORE) and the links of
+		# its icons (a marker in the built page could not be replaced afterwards: Emscripten's HTML minifier drops comments)
+		set(KP_WEB_ICONS "" CACHE STRING "The page's icon links, as HTML (tools/product.sh web: the favicons it puts beside the page)")
 		if(KP_WEB_FETCH_CORE)
 			set(KP_WEB_FETCH_CORE_JS 1)
-			# the release has no icon of the game's (made from StarCraft.exe): an empty one keeps the browser from asking the
-			# server for /favicon.ico on every load (a link in the shell, not a marker for a later edit: Emscripten's HTML
-			# minifier drops comments)
-			set(KP_WEB_NO_ICON "<link rel=\"icon\" href=\"data:,\">")
+			if(NOT KP_WEB_ICONS)
+				# the release has no icon of the game's (made from StarCraft.exe): an empty one keeps the browser from asking
+				# the server for /favicon.ico on every load
+				set(KP_WEB_ICONS "<link rel=\"icon\" href=\"data:,\">")
+			endif()
 		else()
 			set(KP_WEB_FETCH_CORE_JS 0)
-			set(KP_WEB_NO_ICON "")
 		endif()
 		configure_file(${KP_APP_DIR}/web/shell.html ${CMAKE_CURRENT_BINARY_DIR}/shell.html @ONLY)
 		set_target_properties(koprulu PROPERTIES SUFFIX ".html" LINK_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/shell.html)
@@ -511,7 +519,7 @@ if(KP_APP)
 	elseif(ANDROID)
 		target_link_libraries(main PRIVATE GLESv3 log android)
 	elseif(IOS)
-		target_link_libraries(koprulu PRIVATE "-framework OpenGLES")
+		target_link_libraries(koprulu PRIVATE "-framework OpenGLES" "-framework UIKit" "-framework UniformTypeIdentifiers")
 		if(KP_APP_RESOURCES) # the staged data (tools/product.sh ios) as the bundle's data/
 			add_custom_command(TARGET koprulu POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory ${KP_APP_RESOURCES}
 				$<TARGET_BUNDLE_CONTENT_DIR:koprulu>/data)

@@ -137,7 +137,7 @@ assemble_licenses() { # <folder>
   add SDL3_mixer "$tc/sdl/SDL3_mixer-*/LICENSE.txt" "SDL_mixer 3: the sound mixer, with the decoders it holds (zlib license)"
   add StormLib "$tc/data/StormLib-*/LICENSE" "StormLib: the 1.17 install's MPQ archives (MIT)"
   add CascLib "$tc/data/CascLib-*/LICENSE" "CascLib: StarCraft: Remastered's CASC storage (MIT)"
-  add zlib "$tc/data/zlib-*/LICENSE" "zlib (zlib license)"
+  add zlib "$tc/data/zlib-*/LICENSE" "zlib, with its contrib minizip that kp_convert package writes APKs and IPAs with (zlib license)"
   add bzip2 "$tc/data/bzip2-*/LICENSE" "bzip2 (BSD style)"
   add libvpx "$tc/vpx/libvpx-*/LICENSE" "libvpx: the VP8 and VP9 decoders, and the encoder of kp_convert (BSD)"
   add libvpx-PATENTS "$tc/vpx/libvpx-*/PATENTS" "libvpx's patent grant"
@@ -156,6 +156,7 @@ assemble_licenses() { # <folder>
     add libogg "$tc/vorbis/libogg-*/COPYING" "libogg: kp_convert's Ogg files (BSD)"
     add libvorbis "$tc/vorbis/libvorbis-*/COPYING" "libvorbis: kp_convert's Vorbis encoder (BSD)"
     add astcenc "$tc/astc/astc-encoder-*/LICENSE.txt" "Arm ASTC Encoder: kp_convert's phone HD sets (Apache 2.0)"
+    add micro-ecc "$tc/data/micro-ecc-*/LICENSE.txt" "micro-ecc: the ECDSA P-256 signature of kp_convert's Android packages (BSD 2-clause)"
   fi
   add Exo2-OFL third_party/fonts/exo2/OFL.txt "Exo 2, the vector text's font, built into the program (SIL Open Font License 1.1)"
   add Michroma-OFL third_party/fonts/michroma/OFL.txt "Michroma, the wide menu font's vector font, built into the program (SIL Open Font License 1.1)"
@@ -268,13 +269,12 @@ case "$PLATFORM" in
   web)
     cp "$BUILD/app/koprulu.html" "$PKG/index.html"
     cp "$BUILD/app/koprulu.js" "$BUILD/app/koprulu.wasm" "$PKG/"
-    # no icon: it is made from StarCraft.exe (kp_convert icon), which a release does not carry
-    sed -i.bak 's|<!--KP_ICONS-->||' "$PKG/index.html" && rm "$PKG/index.html.bak"
     package_common "$PKG" tools/release/README-web.txt
     # a page with data of its own would be a build with --preload-file: its data file, or the page's loader for one
     [ ! -e "$BUILD/app/koprulu.data" ] || die "the web build made a data file (koprulu.data): it preloads data"
     grep -q "generated/repack/koprulu-core.mpq" "$PKG/index.html" || die "the page does not fetch the core from beside itself"
-    # the empty icon (CMakeLists.txt KP_WEB_FETCH_CORE) that keeps the browser from asking the server for /favicon.ico
+    # no icon of the game's: it is made from StarCraft.exe (kp_convert icon), which a release does not carry; the page links
+    # an empty one (CMakeLists.txt KP_WEB_ICONS), so that the browser does not ask the server for /favicon.ico
     grep -q "data:," "$PKG/index.html" || die "the page has no empty icon link"
     ! grep -q "koprulu.data" "$PKG/koprulu.js" "$PKG/index.html" || die "the page loads a koprulu.data"
     [ "$(head -c 4 "$PKG/koprulu.wasm" | od -An -c | tr -d ' ')" = '\0asm' ] || die "koprulu.wasm is no WebAssembly module"

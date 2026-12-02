@@ -35,7 +35,7 @@
 #define KP_APP_PROFILE "profile.kpprof"
 #define KP_APP_WINDOW_W 1280 /* the desktop window's first size (--window W H) */
 #define KP_APP_WINDOW_H 960
-#define KP_APP_APK_FDS 128 /* Android: the repack's groups read in place from the APK (kp_app_files.c apk_repack_file) */
+#define KP_APP_REPACK_FDS 128 /* Android: the repack's groups read in place from the APK or from the folder the player chose */
 #ifdef KP_GFX_GPU
 /* SDL_GPU's driver on this platform and its name in the video options (ADR 0028: Metal on macOS, Vulkan on the other
  * desktops; TODO: D3D12 on Windows) */
@@ -284,8 +284,9 @@ struct KpApp {
 	KpAppFlags flags;
 	KpRes *res;           /* the original data (--data's installs and repacks), or NULL */
 #if defined(SDL_PLATFORM_ANDROID)
-	int apk_fds[KP_APP_APK_FDS]; /* the APK's descriptors its repack's groups are read through (kp_app_files.c) */
-	int apk_fd_count;
+	int repack_fds[KP_APP_REPACK_FDS]; /* the descriptors its repack's groups are read through (kp_app_files.c) */
+	int repack_fd_count;
+	int repack_tree; /* 1: the repack is the folder the player chose (kp_app_find_install), 0: the APK's */
 #endif
 	SDL_Window *window;
 	SDL_GLContext gl;
@@ -400,8 +401,21 @@ void kp_app_add_res_dir(KpAppFlags *f, const char *dir);
 /* The player's StarCraft install when no folder named one (ADR 0029; kp_app_install.c): the folder chosen before, the
  * platform's usual folders, else a question and a folder dialog, the answer kept in the profile's folder. Only for a game
  * a person plays on a desktop. 1: a folder added (kp_app_add_res_dir), 0: nothing to do or nothing found (kp_app_res_open
- * and kp_app_load_data say so), -1: the player quit the question (or no dialog can be shown: said). */
+ * and kp_app_load_data say so), -1: the player quit the question (or no dialog can be shown: said). On Android a game
+ * without its repack in the APK asks for the folder of the repack the same way (ADR 0031: the system's folder picker, the
+ * choice kept; 1 with a->repack_tree set). On iOS a game without its repack in the bundle looks in the app's Documents
+ * folder (the Files app's "On My iPhone"), then at the folder chosen before (a bookmark), then asks for the folder with
+ * the system's document picker (ios/kp_app_folder.m): 1 with the folder added. */
 int kp_app_find_install(KpApp *a);
+#if defined(SDL_PLATFORM_IOS)
+/* The folder a bookmark file keeps, its security scope opened for the process's life: 1 with its path in path, 0 when
+ * there is no bookmark or its folder cannot be opened any more. */
+int kp_app_ios_folder_resume(const char *bookmark_file, char *path, size_t size);
+/* The system's folder picker shown over window, waited for with the run loop turning (the game's frames pause): the folder
+ * chosen is kept in bookmark_file and its security scope opened for the process's life. 1 with its path in path, 0 when
+ * none was chosen (cancelled, or a folder that cannot be opened), -1 when the picker cannot be shown (said). */
+int kp_app_ios_folder_pick(SDL_Window *window, const char *bookmark_file, char *path, size_t size);
+#endif
 /* size bytes at offset of an open stream, malloc'd (NULL when they are not all in it or cannot be read). */
 uint8_t *kp_io_read_at(SDL_IOStream *io, uint64_t offset, size_t size);
 /* size bytes at offset of the open stream ctx (an SDL_IOStream *) into out; 0, or -1 when they cannot all be read (the
@@ -430,6 +444,17 @@ void kp_app_pick_free(void);
  * out (returns "Ljava/lang/String;"; empty: none), or none (returns "V", out NULL); NULL text passes null. On the main
  * thread, which SDL attached to the VM. */
 void kp_app_android_call(const char *method, const char *returns, const char *text, char *out, size_t size);
+/* kp_app_files.c: 1 when the APK carries the repack's core (a package with its data inside), 0 for a bundle without it. */
+int kp_app_apk_has_repack(void);
+/* kp_app_tree.c: the repack folder a player chose through the Storage Access Framework (ADR 0031; SDLActivity's kpTree*
+ * methods). use: the folder's grant checked and its repack's files listed, their number (0: no repack in it), -1 when it
+ * cannot be read (the grant is gone, the folder deleted). pick: the system's folder picker, waited for (the player's
+ * answer comes after the activity's return): 1 a folder URI in out, 0 none chosen, -1 the player quit. open: a file of the
+ * folder as a read-only descriptor with its size, 1; 0 when the folder holds no such file; -1 when it does but cannot be
+ * read as a file (err says why). */
+int kp_app_tree_use(const char *uri);
+int kp_app_tree_pick(char *out, size_t size);
+int kp_app_tree_open(const char *file, int *fd, uint64_t *size, char *err, size_t err_size);
 #endif
 
 /* kp_app_audio.c: the mixer of the interface's sound commands */

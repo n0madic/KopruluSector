@@ -14,7 +14,7 @@ const char *const KP_DATA_VECTOR_FONT_FILES[KP_DATA_VECTOR_FONTS][2] = {
 
 int kp_data_dir(const char *root, char *out, size_t size)
 {
-	static const char *const REPACKS[] = { "generated/repack-single", "generated/repack" };
+	static const char *const REPACKS[] = { "generated/repack-single", "generated/repack", "repack" };
 	size_t k;
 	if (kp_res_detect(root, NULL) != KP_RES_SOURCE_NONE) {
 		snprintf(out, size, "%s", root);

@@ -77,10 +77,8 @@ player with `kp_convert` (already in the releases) on their own computer.
 
 ## Not done
 
-- The phones' players: an Android APK that finds the repack in its own folder (`adb push` or MTP), an iOS IPA with file
-  sharing for the repack, signing and sideloading, and the release jobs for them.
-- `kp_convert repack --for web|android|ios`: the choice of sets and the layout `tools/product.sh` makes in bash (languages,
-  cinematics, the phones' texture formats), so that nobody needs the repository.
+- The phones' players: [ADR 0031](0031-phones-without-data.md) takes them (a folder the Android player is shown, the repack put
+  into a built APK or IPA by `kp_convert package`, signing, the release jobs); `kp_convert repack --for` is built there too.
 - A page hosted by the project that reads a local folder through the browser (File System Access API) by the page's own
   range layer (`kp_app_fetch.c`), so that nothing is served.
 - Multi-range requests, HTTPS, and a cache key for the core.

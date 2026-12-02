@@ -19,7 +19,6 @@ typedef SOCKET KpSock;
 #define KP_NO_SOCK INVALID_SOCKET
 #define sock_close closesocket
 #define sock_poll WSAPoll
-#define seek64 _fseeki64
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -33,7 +32,6 @@ typedef int KpSock;
 #define KP_NO_SOCK (-1)
 #define sock_close close
 #define sock_poll poll
-#define seek64 fseeko
 #endif
 
 #define PATH 1024
@@ -461,7 +459,7 @@ static void send_file(KpServer *s, KpSock c, const KpServeTarget *t, const char 
 		fclose(f);
 		return;
 	}
-	if (seek64(f, (long long)start, SEEK_SET) != 0 || !(buf = (char *)malloc(CHUNK))) {
+	if (kp_fs_seek(f, start) != 0 || !(buf = (char *)malloc(CHUNK))) {
 		fclose(f);
 		return; /* the head is out: the connection just ends short */
 	}

@@ -63,18 +63,32 @@ done
 
 tools/toolchain/fetch.sh >/dev/null
 
+# KOPRULU_REPACK=none: a phone's player without the repack (ADR 0031), the program and the fonts only: it asks for the
+# folder of the repack (Android), or kp_convert package puts the repack into it
+NO_REPACK=0
+if [ "${KOPRULU_REPACK:-}" = none ]; then
+  case "$PLATFORM:$VARIANT" in
+    android:release | ios:release | ios-sim:release) NO_REPACK=1 ;;
+    *) echo "product: KOPRULU_REPACK=none is for the android, ios and ios-sim release builds" >&2; exit 2 ;;
+  esac
+  echo "product: no repack in the bundle (KOPRULU_REPACK=none)" >&2
+fi
+
 # The repack (ADR 0018): a computer's one file, a phone's and the web's groups (each read or fetched when needed)
+# TODO: the choice of files below is also kp_package_select's (`kp_convert package --list --for PLATFORM`, ADR 0031), equal to it for
+# the phones and the web; take it from there once every caller of this script has kp_convert built (and the computers' --single added)
 case "$PLATFORM" in
   web|android|ios|ios-sim) REPACK=repack; REPACK_HINT="kp_convert repack DIR, make repack SC=DIR|SCR=DIR" ;;
   *) REPACK=repack-single; REPACK_HINT="kp_convert repack DIR --single, make repack SC=DIR|SCR=DIR" ;;
 esac
-if [ ! -f "$GENERATED/$REPACK/koprulu-core.mpq" ] && [ ! -f "$GENERATED/$REPACK/koprulu.mpq" ]; then
+if [ "$NO_REPACK" = 0 ] && [ ! -f "$GENERATED/$REPACK/koprulu-core.mpq" ] && [ ! -f "$GENERATED/$REPACK/koprulu.mpq" ]; then
   echo "product: no $GENERATED/$REPACK ($REPACK_HINT)" >&2
   exit 1
 fi
 # the cinematics' groups (the repack's, kept apart with --single too): a set's group by its name
 cine_group() { if [ "$1" = sd ]; then echo koprulu-cinematics.mpq; else echo "koprulu-cinematics-$1.mpq"; fi; }
 CINEMATICS="${KOPRULU_CINEMATICS:-auto}"
+[ "$NO_REPACK" = 0 ] || CINEMATICS=none # nothing of the repack goes into a bundle without it, whatever the repack here has
 if [ "$CINEMATICS" = auto ]; then # the best set the repack has, none where it has none
   CINEMATICS=none
   for v in hd2 sd; do
@@ -112,6 +126,7 @@ case "$PLATFORM" in
     HD_SETS="hd2-$blocks" ;;
   *) HD_SETS="hd2 hd" ;;
 esac
+[ "$NO_REPACK" = 0 ] || HD_SETS=""
 HD_GROUPS="" # each name with a space before it (repack_files looks for " NAME ")
 UI_GROUPS=""  # the HD interface's of the sets' variants (stage C6) and the portraits' with any set
 for set in $HD_SETS; do
@@ -124,12 +139,13 @@ done
 if [ -n "$HD_GROUPS" ] && [ -f "$GENERATED/$REPACK/koprulu-portraits.mpq" ]; then
   UI_GROUPS="$UI_GROUPS koprulu-portraits.mpq"
 fi
-echo "product: HD sets${HD_GROUPS:- none}${UI_GROUPS:+, interface$UI_GROUPS} (the repack's of $HD_SETS: kp_convert repack --hd from StarCraft: Remastered)" >&2
+[ "$NO_REPACK" = 1 ] || echo "product: HD sets${HD_GROUPS:- none}${UI_GROUPS:+, interface$UI_GROUPS} (the repack's of $HD_SETS: kp_convert repack --hd from StarCraft: Remastered)" >&2
 # the files of the repack a bundle carries (relative to $GENERATED): the cinematics' groups KOPRULU_CINEMATICS
 # stages; the HD sets' groups of the platform and their interface's; the languages' groups (their texts and speech) KOPRULU_LOCALES stages
-GENERATED_DIR="$(cd "$GENERATED" && pwd)"
+GENERATED_DIR="$(cd "$GENERATED" 2>/dev/null && pwd || echo "$ROOT/$GENERATED")" # a bundle without the repack needs none
 LANGUAGE_GROUPS="" # each name with a space before it (repack_files looks for " NAME ")
 LOCALES="${KOPRULU_LOCALES:-auto}"
+[ "$NO_REPACK" = 0 ] || LOCALES=none
 case "$LOCALES" in
   auto) for group in "$GENERATED_DIR/$REPACK"/koprulu-locale-*.mpq; do
       if [ -f "$group" ]; then LANGUAGE_GROUPS="$LANGUAGE_GROUPS $(basename "$group")"; fi
@@ -146,6 +162,7 @@ case "$LOCALES" in
 esac
 repack_files() {
   local f
+  [ "$NO_REPACK" = 0 ] || return 0
   (cd "$GENERATED_DIR" && find "$REPACK" -name 'koprulu*.mpq' | sort) | while read -r f; do
     case "$(basename "$f")" in
       koprulu-locale-*) case "$LANGUAGE_GROUPS " in *" $(basename "$f") "*) echo "$f" ;; esac ;;
@@ -163,7 +180,7 @@ echo "product: languages ${languages:-none} (KOPRULU_LOCALES: the repack's langu
 stage_data() {
   rm -rf "$STAGE"
   mkdir -p "$STAGE/generated"
-  (cd "$GENERATED"
+  [ "$NO_REPACK" = 0 ] && (cd "$GENERATED"
     {
       # the web preloads the core, the other groups lie beside the page (stage_web_fetched)
       if [ "$PLATFORM" = web ]; then repack_files | grep '/koprulu-core\.mpq$'; else repack_files; fi
@@ -212,17 +229,17 @@ stage_web_fetched() {
   done
 }
 
-# The web page's icons: favicon.ico, the PNG favicons and the touch icon beside it, and the links where the shell
-# page (native/kp_app/web/shell.html) has the marker; without the icons the marker goes.
-web_icons() {
-  local links=""
-  if [ -n "$ICON" ]; then
-    cp "$ICON"/web/favicon.ico "$ICON"/web/favicon-16x16.png "$ICON"/web/favicon-32x32.png \
-      "$ICON"/web/apple-touch-icon.png "$OUT/"
-    links='<link rel="icon" href="favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png"><link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png"><link rel="apple-touch-icon" href="apple-touch-icon.png">'
-  fi
-  sed "s|<!--KP_ICONS-->|$links|" "$OUT/index.html" >"$OUT/index.html.tmp"
-  mv "$OUT/index.html.tmp" "$OUT/index.html"
+# The web page's icons: favicon.ico, the PNG favicons and the touch icon beside it, and their links, which the build
+# writes into the shell page (native/kp_app/web/shell.html, KP_WEB_ICONS: Emscripten's HTML minifier would drop a marker
+# to replace afterwards). Without the icons there are no links.
+web_icon_links() {
+  [ -n "$ICON" ] || return 0
+  printf '%s' '<link rel="icon" href="favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png"><link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png"><link rel="apple-touch-icon" href="apple-touch-icon.png">'
+}
+web_icon_files() {
+  [ -n "$ICON" ] || return 0
+  cp "$ICON"/web/favicon.ico "$ICON"/web/favicon-16x16.png "$ICON"/web/favicon-32x32.png \
+    "$ICON"/web/apple-touch-icon.png "$OUT/"
 }
 
 configure_build() { # <build dir> <cmake args...>
@@ -247,14 +264,14 @@ case "$PLATFORM" in
   web)
     stage_data
     emcmake cmake -S . -B build/app-web -G Ninja -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DKP_APP=ON "$WERROR" \
-      "-DKP_WEB_LINK=--preload-file;$STAGE@/data" >/dev/null
+      "-DKP_WEB_LINK=--preload-file;$STAGE@/data" "-DKP_WEB_ICONS=$(web_icon_links)" >/dev/null
     rm -f build/app-web/koprulu.html # the link packs the staged data, which Ninja does not track
     cmake --build build/app-web --target koprulu
     rm -rf "$OUT"
     mkdir -p "$OUT"
     cp build/app-web/koprulu.html "$OUT/index.html"
     cp build/app-web/koprulu.js build/app-web/koprulu.wasm build/app-web/koprulu.data "$OUT/"
-    web_icons
+    web_icon_files
     stage_web_fetched
     echo "product: $OUT/index.html" ;;
   android)

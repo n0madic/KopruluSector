@@ -61,7 +61,7 @@ BUILD_TYPE=Release
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 
 # The template's edition: a project of an earlier one is made again.
-TEMPLATE_EDITION=6
+TEMPLATE_EDITION=7
 if [ ! -d "$OUT/app/jni" ] || [ "$(cat "$OUT/.kp_template" 2>/dev/null)" != "$TEMPLATE_EDITION" ]; then
   rm -rf "$OUT"
   mkdir -p "$OUT"
@@ -161,6 +161,135 @@ helpers = ("    /* Koprulu: the next save dialog's suggested name. */\n"
            "        }\n"
            "    }\n\n")
 assert s.count(old) == 1, "SDLActivity.showFileDialog changed"
+open(p, "w").write(s.replace(old, helpers + old))
+PY
+  # The player's repack folder (kp_app_tree.c, ADR 0031): a release player carries no data, so the folder of the repack
+  # is chosen once with the system's folder picker (the Storage Access Framework: any disk the system shows), kept by a
+  # read grant that outlives the process, and its files are opened as descriptors that StormLib reads in place
+  python3 - "$OUT/app/src/main/java/org/libsdl/app/SDLActivity.java" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = "        super.onActivityResult(requestCode, resultCode, data);\n"
+assert s.count(old) == 1, "SDLActivity.onActivityResult changed"
+s = s.replace(old, old + ("\n        if (requestCode == KP_TREE_REQUEST) {\n"
+                          "            kpTreeAnswer(resultCode, data);\n"
+                          "            return;\n"
+                          "        }\n"))
+old = "    public static boolean showFileDialog("
+assert s.count(old) == 1, "SDLActivity.showFileDialog changed"
+helpers = r'''    /* Koprulu: the player's repack folder (kp_app_tree.c): the folder picker's answer, the folder in use and its
+     * repack's files by name (display name to document URI). */
+    static final int KP_TREE_REQUEST = 0x4b50;
+    static volatile String kpTreePicked;
+    static java.util.HashMap<String, String> kpTreeFiles = new java.util.HashMap<>();
+
+    /* The system's folder picker, with a read grant that outlives the process asked for. */
+    public static void kpTreePick(String unused) {
+        kpTreePicked = null;
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            mSingleton.startActivityForResult(intent, KP_TREE_REQUEST);
+        } catch (Exception e) {
+            Log.w(TAG, "folder picker: " + e);
+            kpTreePicked = "";
+        }
+    }
+
+    static void kpTreeAnswer(int resultCode, Intent data) {
+        Uri uri = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
+        if (uri != null) {
+            try {
+                mSingleton.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception e) {
+                Log.w(TAG, "folder grant kept for this run only: " + e);
+            }
+        }
+        kpTreePicked = uri != null ? uri.toString() : "";
+    }
+
+    /* The picker's answer: "wait", "none" (cancelled), or the folder's URI. */
+    public static String kpTreeResult(String unused) {
+        String picked = kpTreePicked;
+        if (picked == null) {
+            return "wait";
+        }
+        return picked.isEmpty() ? "none" : picked;
+    }
+
+    /* The folder's files, or the ones of its subfolder repack or generated/repack, when it has the repack's core. */
+    static boolean kpTreeScan(Uri tree, String id, int depth) {
+        java.util.HashMap<String, String> files = new java.util.HashMap<>();
+        java.util.HashMap<String, String> dirs = new java.util.HashMap<>();
+        Uri children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
+        try (android.database.Cursor c = mSingleton.getContentResolver().query(children, new String[] {
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE }, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                if (android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) {
+                    dirs.put(c.getString(1), c.getString(0));
+                } else {
+                    files.put(c.getString(1),
+                        android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)).toString());
+                }
+            }
+        }
+        if (files.containsKey("koprulu-core.mpq")) {
+            kpTreeFiles = files;
+            return true;
+        }
+        if (depth > 0) {
+            for (String name : new String[] { "repack", "generated" }) {
+                String sub = dirs.get(name);
+                if (sub != null && kpTreeScan(tree, sub, depth - 1)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /* The folder taken into use: the number of the repack's files ("0": it holds no repack), "" when it cannot be read
+     * (the grant is gone, the folder deleted). */
+    public static String kpTreeUse(String uri) {
+        kpTreeFiles = new java.util.HashMap<>();
+        try {
+            Uri tree = Uri.parse(uri);
+            kpTreeScan(tree, android.provider.DocumentsContract.getTreeDocumentId(tree), 2);
+            return String.valueOf(kpTreeFiles.size());
+        } catch (Exception e) {
+            Log.w(TAG, "folder " + uri + ": " + e);
+            return "";
+        }
+    }
+
+    /* A file of the repack as "descriptor size" (the caller closes the descriptor), "absent" when the folder has no
+     * such file, "" when it cannot be opened. */
+    public static String kpTreeOpen(String name) {
+        String uri = kpTreeFiles.get(name);
+        if (uri == null) {
+            return "absent";
+        }
+        try {
+            ParcelFileDescriptor pfd = mSingleton.getContentResolver().openFileDescriptor(Uri.parse(uri), "r");
+            if (pfd == null) {
+                return "";
+            }
+            long size = pfd.getStatSize();
+            if (size < 0) {
+                pfd.close();
+                return "";
+            }
+            return pfd.detachFd() + " " + size;
+        } catch (Exception e) {
+            Log.w(TAG, "folder file " + name + ": " + e);
+            return "";
+        }
+    }
+
+'''
 open(p, "w").write(s.replace(old, helpers + old))
 PY
   # the safe area (SDL_GetWindowSafeArea) is what the system bars, the display's cutout and the mandatory gesture zones

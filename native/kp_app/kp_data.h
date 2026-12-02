@@ -66,8 +66,8 @@ typedef struct {
 } KpData;
 
 /* The folder of original data under root: root itself when it is a source (kp_res_detect), else its
- * generated/repack-single (a computer's single file), else its generated/repack (a phone's and the web's groups); 1
- * with it in out, 0 for none. */
+ * generated/repack-single (a computer's single file), else its generated/repack (a phone's and the web's groups), else
+ * its repack (a folder the player of a phone chose: kp_convert repack's output folder); 1 with it in out, 0 for none. */
 int kp_data_dir(const char *root, char *out, size_t size);
 
 /* Builds d over res (borrowed: it must outlive d) with the interface's vector fonts (NULL, 0: none; their bytes must

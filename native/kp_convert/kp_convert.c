@@ -23,6 +23,7 @@
  *       the game's icon for the product's bundles (kp_icon.h), from a 1.17 install's StarCraft.exe (the profile's, by
  *       its SHA-256): <out>/icon/ with icon-<size>.png, icon.ico, icon.icns and the ios/, web/ and android/res/ files
  *   repack DIR [--out DIR] [--single] [--wav] [--res-log FILE] [--cache DIR] [--threads N] [--locales LIST] [--hd LIST]
+ *           [--for android|ios|ios-sim|web]
  *       the koprulu*.mpq repack of an install (kp_repack.h): its groups into generated/repack, or with --single one
  *       koprulu.mpq (the movies' sets' and the languages' groups beside it) into generated/repack-single; a WAV as Ogg
  *       Vorbis when that is smaller (--wav keeps the WAVs), a 1.17 movie as WebM (each encoded once into --cache,
@@ -34,7 +35,9 @@
  *       --hd: the HD sets that go in, each its koprulu-<set>.mpq (the packs, tilesets and water built from a
  *       Remastered install's anims; "hd2", "hd", for phones "hd2-astc", "hd2-etc2": transcoded once into --cache;
  *       "none"; by default the install's hd2 and hd), their variants' interface, each koprulu-ui-<variant>.mpq,
- *       and the HD portraits, koprulu-portraits.mpq (the consoles' art goes in the core from any Remastered install)
+ *       and the HD portraits, koprulu-portraits.mpq (the consoles' art goes in the core from any Remastered install);
+ *       --for: the repack of one platform's player, the groups (not --single) and the one HD set it plays (the web's
+ *       hd2; a phone's hd2-astc, the iOS Simulator's hd2-etc2: --hd and --for do not go together)
  *   locale-check DIR [--locale L|all] [--out generated]
  *       each language (all: every one of the profile's but the base's the install holds) built from the source's
  *       files as the game builds it (kp_locale.h): its texts, every campaign mission's strings and the glyphs, a
@@ -65,6 +68,22 @@
  *       working folder's generated/repack) is read in place, nothing is copied. It listens on 127.0.0.1 (--host: another
  *       address, 0.0.0.0 for the local network), port 8793 (--port 0: any free one), and answers until it is stopped
  *
+ *   package PACKAGE.apk|PACKAGE.ipa [--repack DIR] [--out FILE] [--key FILE] [--for android|ios|ios-sim] [--blocks astc|etc2]
+ *           [--cinematics auto|none|sd|hd2|both] [--locales auto|none|LIST] [--threads N]
+ *       the repack put into a release's data-free APK or IPA (ADR 0031; kp_package.h): PACKAGE is the release's
+ *       koprulu-VERSION-android.apk or -ios.ipa, --repack the repack's folder (the folder of koprulu-core.mpq, or the
+ *       one that holds repack or generated/repack; by default the working folder's generated/repack: kp_convert repack
+ *       DIR --for android makes it), --out the result (by default PACKAGE's name with -with-data before the extension).
+ *       The files a phone plays from (tools/product.sh's choice: the core, the missions, the music; the HD set of the
+ *       platform, ASTC unless --blocks etc2, with its interface and the portraits; the cinematics, --cinematics: the
+ *       best set the repack has; the languages, --locales) are appended stored to the archive, an APK's
+ *       assets/generated/repack/, an IPA's Payload/NAME.app/data/generated/repack/, and an APK is signed again with APK
+ *       Signature Scheme v2 and the key in --key (koprulu-android.key in the working folder, made at the first package:
+ *       keep it, an APK signed with another key cannot update this one). The package stays under 4 GB. No build
+ *       environment, no Android SDK or Xcode, is needed; an IPA is signed by the tool that installs it.
+ *   package --list --for android|ios|ios-sim|web [--repack DIR] [--blocks astc|etc2] [--cinematics ..] [--locales ..]
+ *       the repack's file names a package of the platform carries, a line each (tools/product.sh's list)
+ *
  * DIR is the folder --data names: an install, or for verify a repack too.
  */
 #ifndef _WIN32
@@ -87,6 +106,7 @@
 #include "kp_manifest.h"
 #include "kp_mission.h"
 #include "kp_ogg.h"
+#include "kp_package.h"
 #include "kp_present.h"
 #include "kp_repack.h"
 #include "kp_res.h"
@@ -495,6 +515,7 @@ static int cmd_repack(int argc, char **argv)
 	KpRepackConfig c;
 	KpRepackReport *rep;
 	const char *dir = NULL, *res_log = NULL, *locales_spec = NULL, *locales[LOCALES_MAX], *hd_spec = NULL, *hd_sets[HD_SETS_MAX];
+	const char *target = NULL;
 	char err[MESSAGE], **extra = NULL, *log_text = NULL, ids[LOCALES_MAX][LIST_ID];
 	char hd_ids[HD_SETS_MAX][LIST_ID];
 	int i, shown = 0, rc, files = 0, statuses_shown = 0;
@@ -512,10 +533,20 @@ static int cmd_repack(int argc, char **argv)
 		else if (strcmp(argv[i], "--threads") == 0 && i + 1 < argc) c.threads = atoi(argv[++i]);
 		else if (strcmp(argv[i], "--locales") == 0 && i + 1 < argc) locales_spec = argv[++i];
 		else if (strcmp(argv[i], "--hd") == 0 && i + 1 < argc) hd_spec = argv[++i];
+		else if (strcmp(argv[i], "--for") == 0 && i + 1 < argc) target = argv[++i];
 		else if (argv[i][0] == '-' || dir) return -1;
 		else dir = argv[i];
 	}
 	if (!dir) return -1;
+	if (target) { /* a phone's or the web's repack: the groups, and the one HD set its platform plays (kp_package.h) */
+		KpPackagePlatform platform;
+		if (kp_package_platform(target, &platform) != 0 || hd_spec || c.single) {
+			if (kp_package_platform(target, &platform) != 0) fprintf(stderr, "kp_convert: --for is android, ios, ios-sim or web\n");
+			else fprintf(stderr, "kp_convert: --for chooses the HD set and the groups: leave out --hd and --single\n");
+			return 2;
+		}
+		hd_spec = platform == KP_PACKAGE_WEB ? "hd2" : platform == KP_PACKAGE_IOS_SIM ? "hd2-etc2" : "hd2-astc";
+	}
 	if (!c.out) c.out = c.single ? "generated/repack-single" : "generated/repack";
 	if (res_log && !(extra = unlisted_names(res_log, &log_text, &c.extra_count))) return 2;
 	c.extra = (const char *const *)extra;
@@ -1167,23 +1198,6 @@ static int cmd_manifest(int argc, char **argv)
 	return changed ? 1 : 0;
 }
 
-/* The repack folder of serve: DIR itself when it holds the core, else the repack folder under it. */
-static int repack_folder(const char *dir, char *out, size_t size)
-{
-	static const char *const UNDER[] = { "", "/repack", "/generated/repack" };
-	size_t k;
-	uint64_t bytes;
-	char path[PATH];
-	for (k = 0; k < sizeof UNDER / sizeof UNDER[0]; k++) {
-		snprintf(path, sizeof path, "%s%s/koprulu-core.mpq", dir, UNDER[k]);
-		if (kp_fs_size(path, &bytes) == 0) {
-			snprintf(out, size, "%s%s", dir, UNDER[k]);
-			return 0;
-		}
-	}
-	return -1;
-}
-
 static void serve_line(void *ctx, const char *line)
 {
 	(void)ctx;
@@ -1221,7 +1235,7 @@ static int cmd_serve(int argc, char **argv)
 		fprintf(stderr, "kp_convert: %s holds no web player (no index.html: the folder of the release's koprulu-VERSION-web.zip)\n", player);
 		return 2;
 	}
-	if (repack_folder(repack, folder, sizeof folder) != 0) {
+	if (kp_package_repack_folder(repack, folder, sizeof folder) != 0) {
 		snprintf(path, sizeof path, "%s/koprulu.mpq", repack);
 		fprintf(stderr, "kp_convert: no koprulu-core.mpq in %s%s\n", repack, kp_fs_size(path, &bytes) == 0 ?
 			": that is a computer's single repack, the web plays from the groups (kp_convert repack DIR, without --single)" :
@@ -1264,6 +1278,73 @@ static int cmd_serve(int argc, char **argv)
 	return 0;
 }
 
+static void package_line(void *ctx, const char *line)
+{
+	(void)ctx;
+	fprintf(stderr, "package: %s\n", line);
+}
+
+static int cmd_package(int argc, char **argv)
+{
+	KpPackageConfig c;
+	KpPackageReport rep;
+	const char *target = NULL;
+	char err[MESSAGE], folder[PATH], summary[512], **names;
+	int i, list = 0, count = 0, k;
+	memset(&c, 0, sizeof c);
+	c.repack = "generated";
+	c.log = package_line;
+	for (i = 0; i < argc; i++) {
+		if (strcmp(argv[i], "--repack") == 0 && i + 1 < argc) c.repack = argv[++i];
+		else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) c.out = argv[++i];
+		else if (strcmp(argv[i], "--key") == 0 && i + 1 < argc) c.key = argv[++i];
+		else if (strcmp(argv[i], "--for") == 0 && i + 1 < argc) target = argv[++i];
+		else if (strcmp(argv[i], "--blocks") == 0 && i + 1 < argc) c.select.blocks = argv[++i];
+		else if (strcmp(argv[i], "--cinematics") == 0 && i + 1 < argc) c.select.cinematics = argv[++i];
+		else if (strcmp(argv[i], "--locales") == 0 && i + 1 < argc) c.select.locales = argv[++i];
+		else if (strcmp(argv[i], "--threads") == 0 && i + 1 < argc) c.threads = atoi(argv[++i]);
+		else if (strcmp(argv[i], "--list") == 0) list = 1;
+		else if (argv[i][0] == '-' || c.package) return -1;
+		else c.package = argv[i];
+	}
+	/* the platform: --for, else the package's (an .apk is Android's, an .ipa iOS's) */
+	if (target) {
+		if (kp_package_platform(target, &c.select.platform) != 0) return -1;
+	} else if (c.package && strlen(c.package) > 4 && strcmp(c.package + strlen(c.package) - 4, ".apk") == 0) {
+		c.select.platform = KP_PACKAGE_ANDROID;
+	} else if (c.package && strlen(c.package) > 4 && strcmp(c.package + strlen(c.package) - 4, ".ipa") == 0) {
+		c.select.platform = KP_PACKAGE_IOS;
+	} else {
+		return -1;
+	}
+	if (list) { /* the files a package of the platform would carry, one a line: tools/product.sh's list */
+		if (kp_package_repack_folder(c.repack, folder, sizeof folder) != 0) {
+			fprintf(stderr, "kp_convert: no koprulu-core.mpq in %s (--repack names the repack's folder)\n", c.repack);
+			return 2;
+		}
+		if (!(names = kp_package_select(folder, &c.select, &count, summary, sizeof summary, err, sizeof err))) {
+			fprintf(stderr, "kp_convert: %s\n", err);
+			return 2;
+		}
+		for (k = 0; k < count; k++) printf("%s\n", names[k]);
+		fprintf(stderr, "package: %d files of %s: %s\n", count, folder, summary);
+		kp_package_free(names, count);
+		return 0;
+	}
+	if (!c.package) return -1;
+	if (kp_package_write(&c, &rep, err, sizeof err) != 0) {
+		fprintf(stderr, "kp_convert: %s\n", err);
+		return 2;
+	}
+	if (rep.key_created) {
+		fprintf(stderr, "package: made the signing key %s: keep it, an APK signed with another key cannot update this one, and whoever "
+			"has the file can sign as you\n", c.key ? c.key : "koprulu-android.key");
+	}
+	printf("%s: %d files, %.1f MB of the repack (%s)\n", rep.out, rep.files, (double)rep.data_bytes / 1e6, rep.summary);
+	printf("%s: %.1f MB%s\n", rep.out, (double)rep.out_bytes / 1e6, rep.signed_apk ? ", signed (APK Signature Scheme v2)" : "");
+	return 0;
+}
+
 static const struct {
 	const char *name, *usage;
 	int (*run)(int argc, char **argv);
@@ -1272,14 +1353,16 @@ static const struct {
 	{ "digests", "digests DIR --out PATH", cmd_digests },
 	{ "extract", "extract DIR NAME OUT", cmd_extract },
 	{ "icon", "icon DIR [--out DIR]", cmd_icon },
-	{ "repack", "repack DIR [--out DIR] [--single] [--wav] [--res-log FILE] [--cache DIR] [--threads N] [--locales LIST] [--hd LIST]",
-		cmd_repack },
+	{ "repack", "repack DIR [--out DIR] [--single] [--wav] [--res-log FILE] [--cache DIR] [--threads N] [--locales LIST] [--hd LIST] "
+		"[--for android|ios|ios-sim|web]", cmd_repack },
 	{ "locale-check", "locale-check DIR [--locale L|all] [--out DIR]", cmd_locale_check },
 	{ "scenarios", "scenarios DIR [--specs DIR] [--out DIR]", cmd_scenarios },
 	{ "terrain", "terrain DIR [--out DIR]", cmd_terrain },
 	{ "hd-ui-table", "hd-ui-table DIR [--out PATH]", cmd_hd_ui_table },
 	{ "manifest", "manifest DIR [--out PATH] [--check]", cmd_manifest },
 	{ "serve", "serve PLAYER [--repack DIR] [--port N] [--host ADDR]", cmd_serve },
+	{ "package", "package PACKAGE.apk|PACKAGE.ipa [--repack DIR] [--out FILE] [--key FILE] [--for android|ios|ios-sim] [--blocks astc|etc2] "
+		"[--cinematics auto|none|sd|hd2|both] [--locales auto|none|LIST] [--threads N] | package --list --for PLATFORM [--repack DIR]", cmd_package },
 };
 
 static int usage(void)

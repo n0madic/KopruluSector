@@ -4,7 +4,9 @@
 # under patches/<name>-<version>/ (tracked; patch(1) applies them) are applied when it is extracted: SDL3's (AAudio),
 # StormLib's (an archive within another file: Android reads the repack in place from its APK).
 # `fetch.sh data` fetches the readers of the original data under data/ (ADR 0018): StormLib 9.40 (the 1.17 install's
-# MPQ archives), CascLib 3.0 (StarCraft: Remastered's CASC storage) and the zlib 1.3.2 and bzip2 1.0.8 they share.
+# MPQ archives), CascLib 3.0 (StarCraft: Remastered's CASC storage) and the zlib 1.3.2 and bzip2 1.0.8 they share;
+# micro-ecc (the ECDSA P-256 signature of kp_convert package's APKs, a commit of kmackay/micro-ecc: its last release before
+# a rewrite) is fetched with them, and zlib's contrib/minizip is built from the zlib source.
 # `fetch.sh vpx` fetches the libvpx 1.17.0 source and nestegg (the WebM demuxer, a commit of mozilla/nestegg: it has no
 # releases) under vpx/ (VP8 and VP9 decoders: the cinematics, ADR 0015, and Remastered's WebM, ADR 0018);
 # `fetch.sh vorbis` fetches libogg 1.3.6 and libvorbis 1.3.7 under vorbis/ (the Ogg Vorbis encoder of the host's
@@ -39,6 +41,8 @@ ZLIB_SHA256=bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
 BZIP2_VERSION=1.0.8
 BZIP2_SHA256=ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269
 ASTC_SHA256=7c1b28ece59c9c2737e297123a9910c1c548676c7aed87a09d5734e2fa7bdaf0
+UECC_COMMIT=24c60e243580c7868f4334a1ba3123481fe1aa48
+UECC_SHA256=e3f5830c8a1c25d5db4d514b703616cc9384ebff7169b3503080ef97213b3d9c
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PATCH_STAMP=.kp-patches
@@ -106,6 +110,10 @@ if [ "$WHAT" = default ] || [ "$WHAT" = data ] || [ "$WHAT" = all ]; then
   fetch_source data bzip2 "$BZIP2_VERSION" \
     "https://sourceware.org/pub/bzip2/bzip2-${BZIP2_VERSION}.tar.gz" \
     "$BZIP2_SHA256"
+  # a commit's archive unpacks to micro-ecc-<commit>
+  fetch_source data micro-ecc "$UECC_COMMIT" \
+    "https://github.com/kmackay/micro-ecc/archive/${UECC_COMMIT}.tar.gz" \
+    "$UECC_SHA256"
 fi
 if [ "$WHAT" = default ] || [ "$WHAT" = vpx ] || [ "$WHAT" = all ]; then
   # GitHub's tag archive unpacks to libvpx-<version> (without the v), a commit's to nestegg-<commit>
