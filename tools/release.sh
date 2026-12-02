@@ -316,8 +316,10 @@ case "$PLATFORM" in
       *"Verified using v2 scheme (APK Signature Scheme v2): true"*) ;;
       *) die "the APK has no v2 signature (apksigner's report: $sign_info)" ;;
     esac
-    CERT_SHA256="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$sign_info")"
-    [ -n "$CERT_SHA256" ] || die "apksigner gave no certificate digest"
+    # the first signer's: its line reads "Signer #1 certificate SHA-256 digest: ..." (the key's range of SDKs may stand in
+    # place of "#1": any signer line)
+    CERT_SHA256="$(awk -F': ' '/^Signer.*certificate SHA-256 digest/ { print $2; exit }' <<<"$sign_info")"
+    [ -n "$CERT_SHA256" ] || die "apksigner gave no certificate digest (its report: $sign_info)"
     if [ -z "${KOPRULU_KEYSTORE:-}" ]; then
       [ "${KOPRULU_ANDROID_DEBUG_KEY:-}" = 1 ] || die "no key: KOPRULU_KEYSTORE (the project's, from the repository's secrets), or KOPRULU_ANDROID_DEBUG_KEY=1 for a try that is not published"
       echo "release: signed with Android's debug key: not a release" >&2
