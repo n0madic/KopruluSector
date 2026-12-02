@@ -58,6 +58,12 @@
  *       compiles it; a damaged copy keeps that file's row). DIR is the reference install: the profile's executable and
  *       its archives' sizes. --check: any copy of the release (the executable checked), the manifest compared with
  *       PATH, the exit status 1 when they differ (tools/ci.sh: a file the runtime starts or stops reading)
+ *   serve PLAYER [--repack DIR] [--port N] [--host ADDR]
+ *       the release's web player (ADR 0030: PLAYER, the folder of index.html, koprulu.js and koprulu.wasm, which holds no
+ *       data) and the repack it plays from, on one address with HTTP Range requests (kp_serve.h): the repack folder
+ *       (--repack: the folder of koprulu-core.mpq, or the one that holds generated/repack or repack; by default the
+ *       working folder's generated/repack) is read in place, nothing is copied. It listens on 127.0.0.1 (--host: another
+ *       address, 0.0.0.0 for the local network), port 8793 (--port 0: any free one), and answers until it is stopped
  *
  * DIR is the folder --data names: an install, or for verify a repack too.
  */
@@ -85,6 +91,7 @@
 #include "kp_repack.h"
 #include "kp_res.h"
 #include "kp_scenario.h"
+#include "kp_serve.h"
 #include "kp_sha256.h"
 #include "kp_text.h"
 #include "kp_work.h"
@@ -1160,6 +1167,103 @@ static int cmd_manifest(int argc, char **argv)
 	return changed ? 1 : 0;
 }
 
+/* The repack folder of serve: DIR itself when it holds the core, else the repack folder under it. */
+static int repack_folder(const char *dir, char *out, size_t size)
+{
+	static const char *const UNDER[] = { "", "/repack", "/generated/repack" };
+	size_t k;
+	uint64_t bytes;
+	char path[PATH];
+	for (k = 0; k < sizeof UNDER / sizeof UNDER[0]; k++) {
+		snprintf(path, sizeof path, "%s%s/koprulu-core.mpq", dir, UNDER[k]);
+		if (kp_fs_size(path, &bytes) == 0) {
+			snprintf(out, size, "%s%s", dir, UNDER[k]);
+			return 0;
+		}
+	}
+	return -1;
+}
+
+static void serve_line(void *ctx, const char *line)
+{
+	(void)ctx;
+	fprintf(stderr, "serve: %s\n", line);
+}
+
+static int cmd_serve(int argc, char **argv)
+{
+	const char *player = NULL, *repack = "generated", *host = NULL;
+	char folder[PATH], path[PATH], err[MESSAGE], *end;
+	int i, port = 8793, kept = 0;
+	long number;
+	uint64_t bytes;
+	KpServeConfig config;
+	KpServer *server;
+	char *text;
+	for (i = 0; i < argc; i++) {
+		if (strcmp(argv[i], "--repack") == 0 && i + 1 < argc) {
+			repack = argv[++i];
+		} else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+			number = strtol(argv[++i], &end, 10);
+			if (end == argv[i] || *end || number < 0 || number > 65535) return -1; /* "abc" is no port, and 0 would mean any */
+			port = (int)number;
+		} else if (strcmp(argv[i], "--host") == 0 && i + 1 < argc) {
+			host = argv[++i];
+		} else if (argv[i][0] == '-' || player) {
+			return -1;
+		} else {
+			player = argv[i];
+		}
+	}
+	if (!player) return -1;
+	snprintf(path, sizeof path, "%s/index.html", player);
+	if (kp_fs_size(path, &bytes) != 0) {
+		fprintf(stderr, "kp_convert: %s holds no web player (no index.html: the folder of the release's koprulu-VERSION-web.zip)\n", player);
+		return 2;
+	}
+	if (repack_folder(repack, folder, sizeof folder) != 0) {
+		snprintf(path, sizeof path, "%s/koprulu.mpq", repack);
+		fprintf(stderr, "kp_convert: no koprulu-core.mpq in %s%s\n", repack, kp_fs_size(path, &bytes) == 0 ?
+			": that is a computer's single repack, the web plays from the groups (kp_convert repack DIR, without --single)" :
+			" (--repack names the folder of the repack: kp_convert repack DIR writes generated/repack)");
+		return 2;
+	}
+	/* what the page will fetch by ranges, said: the groups a repack leaves out leave their art out of the page */
+	if (!(text = kp_serve_folder_sizes(folder, &kept, NULL, err, sizeof err))) {
+		fprintf(stderr, "kp_convert: %s\n", err);
+		return 2;
+	}
+	printf("serve: the repack %s, %d groups\n", folder, kept);
+	printf("serve: fetched by ranges: %s\n", strstr(text, "koprulu-cinematics") ? "cinematics" : "no cinematics");
+	printf("serve: HD art: %s\n", strstr(text, "koprulu-hd2.mpq") ? "HD2" :
+		"none (the repack has no koprulu-hd2.mpq: kp_convert repack DIR --hd hd2, from StarCraft: Remastered)");
+	free(text);
+	memset(&config, 0, sizeof config);
+	config.player = player;
+	config.repack = folder;
+	config.host = host;
+	config.port = port;
+	config.log = serve_line;
+	if (!(server = kp_serve_start(&config, err, sizeof err))) {
+		fprintf(stderr, "kp_convert: %s\n", err);
+		return 2;
+	}
+	if (host && strcmp(host, "127.0.0.1") != 0 && strcmp(host, "localhost") != 0) {
+		fprintf(stderr, "serve: anyone who reaches %s can read the repack, which is your own copy of the game's data: "
+			"use a network you trust\n", host);
+	}
+	if (host && strcmp(host, "0.0.0.0") == 0) {
+		printf("serve: the player %s on every address of this machine, port %d: http://ADDRESS:%d/ with the address of this machine "
+			"on the network (Ctrl+C stops it)\n", player, kp_serve_port(server), kp_serve_port(server));
+	} else {
+		printf("serve: the player %s on http://%s:%d/ (Ctrl+C stops it)\n", player, host ? host : "127.0.0.1", kp_serve_port(server));
+	}
+	fflush(stdout);
+	kp_serve_run(server);
+	kp_serve_free(server);
+	return 0;
+}
+
 static const struct {
 	const char *name, *usage;
 	int (*run)(int argc, char **argv);
@@ -1175,6 +1279,7 @@ static const struct {
 	{ "terrain", "terrain DIR [--out DIR]", cmd_terrain },
 	{ "hd-ui-table", "hd-ui-table DIR [--out PATH]", cmd_hd_ui_table },
 	{ "manifest", "manifest DIR [--out PATH] [--check]", cmd_manifest },
+	{ "serve", "serve PLAYER [--repack DIR] [--port N] [--host ADDR]", cmd_serve },
 };
 
 static int usage(void)

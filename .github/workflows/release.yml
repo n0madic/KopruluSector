@@ -1,8 +1,9 @@
 name: release
-# The game and the converter of each desktop without any original data (ADR 0029; tools/release.sh builds them, and
-# tools/release_check.sh stops a package that holds anything else). A v* tag builds the packages and opens a DRAFT
-# release with them and their SHA-256 sums: publishing it is the maintainer's. A manual run (Actions, "Run workflow")
-# builds the packages as the run's artifacts and opens no release: the way to try this workflow before tagging.
+# The game and the converter of each desktop, and the web player, without any original data (ADR 0029, ADR 0030;
+# tools/release.sh builds them, and tools/release_check.sh stops a package that holds anything else). A v* tag builds
+# the packages and opens a DRAFT release with them and their SHA-256 sums: publishing it is the maintainer's. A manual
+# run (Actions, "Run workflow") builds the packages as the run's artifacts and opens no release: the way to try this
+# workflow before tagging.
 on:
   push:
     tags: ["v[0-9]*"]
@@ -25,6 +26,8 @@ jobs:
           # cross-compiled with mingw-w64, as the CI's build job does
           - { platform: linux, os: ubuntu-24.04 }
           - { platform: windows, os: ubuntu-24.04 }
+          # the web player: Emscripten on Linux, no converter in it (the desktops' packages hold kp_convert)
+          - { platform: web, os: ubuntu-24.04 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +41,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build nasm zip gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+      - name: Install the tools (web)
+        if: matrix.platform == 'web'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build zip
+      - name: Install Emscripten (web)
+        if: matrix.platform == 'web'
+        # a third-party action, pinned to a commit (v14); the SDK is the version the player was tested with
+        uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+        with:
+          version: 7.0.1
       - name: Build the package
         env:
           INPUT_VERSION: ${{ inputs.version }}

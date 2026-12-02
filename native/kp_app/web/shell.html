@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Koprulu Sector</title>
-<!--KP_ICONS-->
+<!--KP_ICONS-->@KP_WEB_NO_ICON@
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { display: block; outline: none; }
@@ -25,6 +25,68 @@
     print: function (text) { console.log(text); },
     printErr: function (text) { console.error(text); }
   };
+
+  // The release's player holds no data (ADR 0030): the repack's core and the sizes of the groups fetched by ranges come
+  // from beside the page before the program runs (kp_convert serve lays them out), written where a preloaded build has
+  // them. A product build (tools/product.sh web) has both preloaded and fetches nothing here.
+  if (@KP_WEB_FETCH_CORE_JS@) {
+    var dataFiles = [
+      { url: 'generated/repack/koprulu-core.mpq', path: '/data/generated/repack/koprulu-core.mpq', needed: true },
+      { url: 'generated/web_sizes.txt', path: '/data/generated/web_sizes.txt', needed: false }
+    ];
+    var megabytes = function (n) { return (n / 1048576).toFixed(1); };
+    var fetchFile = function (file) {
+      return fetch(file.url, { cache: 'no-cache' }).then(function (response) {
+        if (!response.ok) throw new Error(file.url + ': HTTP ' + response.status);
+        var total = +response.headers.get('Content-Length') || 0, got = 0, chunks = [];
+        var reader = response.body.getReader();
+        var step = function () {
+          return reader.read().then(function (r) {
+            if (r.done) return chunks;
+            chunks.push(r.value);
+            got += r.value.length;
+            if (file.needed) Module.setStatus('Loading the game data: ' + megabytes(got) + (total ? ' of ' + megabytes(total) : '') + ' MB');
+            return step();
+          });
+        };
+        return step().then(function (parts) {
+          var bytes = new Uint8Array(got), at = 0;
+          parts.forEach(function (part) { bytes.set(part, at); at += part.length; });
+          return bytes;
+        });
+      });
+    };
+    var failed = function (error, message) {
+      // the run dependency stays: the program does not start without its core, and the page keeps the message
+      loading.style.color = '#e88';
+      loading.style.display = 'block';
+      loading.textContent = message || ('The game data is not beside this page (' + error.message + '). Make the repack with ' +
+        'kp_convert repack, then serve this page and the repack with kp_convert serve (see README.txt).');
+      console.error(error);
+    };
+    Module.preRun = [function () {
+      Module.addRunDependency('kp_data');
+      Promise.all(dataFiles.map(function (file) {
+        return fetchFile(file).then(function (bytes) { return { file: file, bytes: bytes }; }, function (error) {
+          if (file.needed) throw error;
+          console.warn('no ' + file.url + ': the HD art and the cinematics stay out');
+          return null;
+        });
+      })).then(function (got) {
+        try {
+          got.forEach(function (item) {
+            if (!item) return;
+            Module.FS.mkdirTree(item.file.path.replace(/\/[^\/]*$/, ''));
+            Module.FS.writeFile(item.file.path, item.bytes);
+          });
+        } catch (error) { // the data came, it did not fit the page's memory: not a missing core
+          failed(error, 'The game data was fetched but could not be put in the page\'s memory (' + error.message + ').');
+          return;
+        }
+        Module.removeRunDependency('kp_data');
+      }, failed);
+    }];
+  }
   window.addEventListener('keydown', function (e) {
     // the browser's own actions on the interface's accelerators (Ctrl+R, F5, Ctrl+S, F1): their defaults go, the game
     // still gets the keys; the Command key's shortcuts stay the browser's, and so do AltGr's characters

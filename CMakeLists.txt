@@ -20,6 +20,7 @@ option(KP_APP "Build the product: kp_app over SDL 3.4 and SDL3_mixer, kp_gfx (pl
 option(KP_TOOLS "Build the tools and the C suites" ON)
 option(KP_FUZZ "Build libFuzzer's targets fuzz_rep, fuzz_chk, fuzz_save, fuzz_commands, fuzz_turns, fuzz_udp, fuzz_snet, fuzz_lobby, fuzz_transfer, fuzz_game, fuzz_watch (clang with libFuzzer, with KP_SANITIZE; tools/fuzz.sh, ADR 0022)" OFF)
 option(KP_ASTC "Build the phones' HD sets in ASTC (kp_convert, kp_hd_phone) over the Arm ASTC encoder (tools/toolchain/fetch.sh astc; ADR 0013)" OFF)
+option(KP_WEB_FETCH_CORE "The web page fetches the repack's core and the groups' sizes from beside itself as it starts, so that the build holds no data (the release's player, tools/release.sh web; ADR 0030); off: the core is preloaded into the page's data (tools/product.sh web)" OFF)
 # off by default: a newer compiler's new warning, a false positive among them, then stops no user's build
 option(KP_WERROR "Make the project's warnings errors (every CI build: tools/ci.sh, tools/fuzz.sh, .github/workflows/ci.yml)" OFF)
 
@@ -272,6 +273,9 @@ if(KP_ENCODERS)
 	target_include_directories(kp_convert_lib PUBLIC ${KP_CONVERT_DIR})
 	find_package(Threads REQUIRED) # the encoders' workers
 	target_link_libraries(kp_convert_lib PUBLIC kp_app_data kp_json kp_vorbis Threads::Threads)
+	if(WIN32)
+		target_link_libraries(kp_convert_lib PUBLIC ws2_32) # kp_serve's Winsock
+	endif()
 	if(KP_ASTC) # the phones' HD sets in ASTC (kp_hd_transcode.c; ADR 0013), the Arm encoder
 		include(${CMAKE_CURRENT_SOURCE_DIR}/third_party/astcenc/kp_astcenc.cmake)
 		target_compile_definitions(kp_convert_lib PUBLIC KP_ASTC=1)
@@ -488,10 +492,22 @@ if(KP_APP)
 	target_compile_definitions(${KP_APP_TARGET} PRIVATE KP_APP_VERSION="${KP_APP_VERSION}" KP_APP_ID="${KP_APP_ID}")
 	target_link_libraries(${KP_APP_TARGET} PRIVATE kp_app_flow kp_gfx SDL3_mixer::SDL3_mixer-static ${KP_SDL_TARGET})
 	if(EMSCRIPTEN)
-		set_target_properties(koprulu PROPERTIES SUFFIX ".html" LINK_DEPENDS ${KP_APP_DIR}/web/shell.html)
+		# the page's shell with the build's one choice written in (KP_WEB_FETCH_CORE)
+		if(KP_WEB_FETCH_CORE)
+			set(KP_WEB_FETCH_CORE_JS 1)
+			# the release has no icon of the game's (made from StarCraft.exe): an empty one keeps the browser from asking the
+			# server for /favicon.ico on every load (a link in the shell, not a marker for a later edit: Emscripten's HTML
+			# minifier drops comments)
+			set(KP_WEB_NO_ICON "<link rel=\"icon\" href=\"data:,\">")
+		else()
+			set(KP_WEB_FETCH_CORE_JS 0)
+			set(KP_WEB_NO_ICON "")
+		endif()
+		configure_file(${KP_APP_DIR}/web/shell.html ${CMAKE_CURRENT_BINARY_DIR}/shell.html @ONLY)
+		set_target_properties(koprulu PROPERTIES SUFFIX ".html" LINK_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/shell.html)
 		target_link_options(koprulu PRIVATE -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1
 			-sALLOW_MEMORY_GROWTH=1 ${KP_WASM_STACK} -sINITIAL_MEMORY=268435456 -lidbfs.js -sFETCH=1
-			"-sEXPORTED_RUNTIME_METHODS=['FS']" --shell-file ${KP_APP_DIR}/web/shell.html ${KP_WEB_LINK})
+			"-sEXPORTED_RUNTIME_METHODS=['FS','addRunDependency','removeRunDependency']" --shell-file ${CMAKE_CURRENT_BINARY_DIR}/shell.html ${KP_WEB_LINK})
 	elseif(ANDROID)
 		target_link_libraries(main PRIVATE GLESv3 log android)
 	elseif(IOS)

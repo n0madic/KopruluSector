@@ -5,16 +5,19 @@
 # it is called, and one whose size says something large went in.
 #   tools/release_check.sh DIR          DIR: the package's folder (the archive's top folder)
 #   tools/release_check.sh --self-test  the guard on made-up folders: a good one passes, each bad one fails
-# KOPRULU_RELEASE_MAX_MB: the most the folder may hold (default 80; the program and the converter are about 25).
+# KOPRULU_RELEASE_MAX_MB: the most the folder may hold (default 80; the program and the converter are about 25, the web
+# player about 10).
 set -euo pipefail
 
 MAX_MB="${KOPRULU_RELEASE_MAX_MB:-80}"
 
 # What a package may hold, by path under its folder: the program and the converter of each platform, the notes and the
-# licences' texts (release.sh's names), the macOS bundle's executable, its plist and its signature, the Linux desktop entry.
+# licences' texts (release.sh's names), the macOS bundle's executable, its plist and its signature, the Linux desktop entry,
+# the web player's page, script and module (no data file: koprulu.data is not on the list).
 allowed() {
   case "$1" in
     koprulu | koprulu.exe | kp_convert | kp_convert.exe | LICENSE | README.txt | com.koprulusector.game.desktop) return 0 ;;
+    index.html | koprulu.js | koprulu.wasm) return 0 ;; # the web player
     LICENSES/*.txt) case "${1#LICENSES/}" in */*) return 1 ;; esac; return 0 ;;
     KopruluSector.app/Contents/Info.plist | KopruluSector.app/Contents/MacOS/koprulu) return 0 ;;
     KopruluSector.app/Contents/_CodeSignature/*) return 0 ;;
@@ -64,6 +67,9 @@ self_test() {
     fi
   }
   mk good; expect pass "a package of the allowed files"
+  mk web; : >"$g/index.html"; : >"$g/koprulu.js"; : >"$g/koprulu.wasm"; expect pass "the web player's files"
+  mk webdata; : >"$g/index.html"; : >"$g/koprulu.data"; expect fail "the web build's data file"
+  mk webrepack; mkdir -p "$g/generated/repack"; : >"$g/generated/repack/koprulu-core.mpq"; expect fail "a repack beside the web player"
   mk repack; : >"$g/koprulu.mpq"; expect fail "a repack beside the program"
   mk data; mkdir -p "$g/data/generated"; : >"$g/data/generated/koprulu.mpq"; expect fail "a bundle's data folder"
   mk inlicenses; : >"$g/LICENSES/StarDat.mpq"; expect fail "an archive among the licences"

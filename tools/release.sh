@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# The release builds (ADR 0029): the game and the converter of one desktop platform with no original data, packed to be
-# published (a GitHub release). The game reads the player's StarCraft install as it runs; nothing is converted first.
-#   tools/release.sh macos|windows|linux [VERSION]
+# The release builds (ADR 0029, ADR 0030): the game and the converter of one desktop platform, or the web player, with no
+# original data, packed to be published (a GitHub release). The game reads the player's StarCraft install as it runs;
+# nothing is converted first. The web player plays from a repack the player makes (kp_convert repack) and serves
+# (kp_convert serve).
+#   tools/release.sh macos|windows|linux|web [VERSION]
 # VERSION is the release's, "0.2.0" (the tag without its v; default: git describe over the v* tags). The result is
 # dist/release/koprulu-<VERSION>-<platform>.zip (.tar.gz on Linux), made of one folder of the same name:
 #   macos    macos-arm64: KopruluSector.app (ad-hoc signed: not notarized), kp_convert; built on a Mac
 #   windows  windows-x86_64: koprulu.exe, kp_convert.exe, static (no DLLs); cross-compiled with mingw-w64 (needs NASM)
 #   linux    linux-<the host's machine>: koprulu, kp_convert, the desktop entry; built in a container of
 #            tools/native/linux-release.Dockerfile (Ubuntu 24.04: glibc 2.39), so it needs Docker
+#   web      web: index.html, koprulu.js, koprulu.wasm (a page that fetches the repack from beside itself, no data of its
+#            own, no converter: the desktops' archives hold kp_convert); built with Emscripten (emcc on the PATH)
 # Each package holds the project's licence and those of the libraries built in (LICENSES/), and tools/release_check.sh's
 # guard must pass: no file outside the list, none of the original data. Neither the icon (made from StarCraft.exe by
 # kp_convert icon) nor any data goes in. The program is started once without data, as the check that it runs: Windows'
@@ -26,7 +30,7 @@ ROOT="$(pwd)"
 die() { echo "release: $*" >&2; exit 1; }
 
 PLATFORM="${1:-}"
-case "$PLATFORM" in macos | windows | linux) ;; *) echo "usage: tools/release.sh macos|windows|linux [VERSION]" >&2; exit 2 ;; esac
+case "$PLATFORM" in macos | windows | linux | web) ;; *) echo "usage: tools/release.sh macos|windows|linux|web [VERSION]" >&2; exit 2 ;; esac
 VERSION="${2:-}"
 MACOS_MIN="${KOPRULU_MACOS_MIN:-$(sed -n 's/^#define METAL_MACOS "\(.*\)"$/\1/p' native/kp_gfx/tools/kp_gfx_gpu_gen.c)}"
 [ -n "$MACOS_MIN" ] || die "no oldest macOS: KOPRULU_MACOS_MIN, or METAL_MACOS in native/kp_gfx/tools/kp_gfx_gpu_gen.c"
@@ -67,6 +71,7 @@ case "$PLATFORM" in
   macos) TAG=macos-arm64 ;;
   windows) TAG=windows-x86_64 ;;
   linux) TAG="linux-$(uname -m)" ;;
+  web) TAG=web ;;
 esac
 NAME="koprulu-$VERSION-$TAG"
 OUT="$ROOT/dist/release"
@@ -74,11 +79,11 @@ PKG="$OUT/$NAME"
 BUILD="$ROOT/build/release/$TAG"
 
 case "$(uname -s):$PLATFORM" in
-  Darwin:macos | Darwin:windows | Linux:linux | Linux:windows) ;;
+  Darwin:macos | Darwin:windows | Linux:linux | Linux:windows | Darwin:web | Linux:web) ;;
   *) die "$PLATFORM's release is not built on $(uname -s)" ;;
 esac
-# the video decoders' SIMD (libvpx's x86 assembly) needs NASM; the Macs' arm64 has NEON in C
-if [ "$PLATFORM" != macos ] && ! command -v nasm >/dev/null; then
+# the video decoders' SIMD (libvpx's x86 assembly) needs NASM; the Macs' arm64 has NEON in C and the web has none
+if [ "$PLATFORM" != macos ] && [ "$PLATFORM" != web ] && ! command -v nasm >/dev/null; then
   [ "${KOPRULU_RELEASE_NO_NASM:-}" = 1 ] || die "no NASM: the x86-64 release would decode the cinematics in plain C (KOPRULU_RELEASE_NO_NASM=1 accepts that)"
   echo "release: no NASM: the video decoders are plain C" >&2
 fi
@@ -95,9 +100,13 @@ case "$PLATFORM" in
   windows) PLATFORM_ARGS=("-DCMAKE_TOOLCHAIN_FILE=$ROOT/tools/toolchain/cross-windows.cmake" -DKP_APP_ICON=) ;;
   # the C++ runtime inside: libstdc++ comes with the compiler (CascLib is C++), not with every distribution
   linux) PLATFORM_ARGS=("-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc") ;;
+  # the page fetches its core from beside itself: nothing is preloaded (CMakeLists.txt KP_WEB_FETCH_CORE, ADR 0030)
+  web) PLATFORM_ARGS=(-DKP_WEB_FETCH_CORE=ON) ;;
 esac
 build_game() {
-  cmake -S . -B "$BUILD/app" -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_APP=ON -DKP_TOOLS=OFF "-DKP_WERROR=$WERROR" \
+  local configure=(cmake)
+  [ "$PLATFORM" = web ] && { command -v emcmake >/dev/null || die "no Emscripten (emcmake) on the PATH"; configure=(emcmake cmake); }
+  "${configure[@]}" -S . -B "$BUILD/app" -G Ninja -DCMAKE_BUILD_TYPE=Release -DKP_APP=ON -DKP_TOOLS=OFF "-DKP_WERROR=$WERROR" \
     "-DKP_APP_VERSION=$VERSION" "${PLATFORM_ARGS[@]}" >/dev/null
   cmake --build "$BUILD/app" --target koprulu
 }
@@ -107,7 +116,7 @@ build_converter() {
   cmake --build "$BUILD/convert" --target kp_convert
 }
 build_game
-build_converter
+[ "$PLATFORM" = web ] || build_converter
 
 # --- what goes in besides the programs: the licence of the project and of every library built in ---
 # the one file a pinned source's folder holds under a name (a version in it may change: fetch.sh)
@@ -133,17 +142,29 @@ assemble_licenses() { # <folder>
   add libvpx "$tc/vpx/libvpx-*/LICENSE" "libvpx: the VP8 and VP9 decoders, and the encoder of kp_convert (BSD)"
   add libvpx-PATENTS "$tc/vpx/libvpx-*/PATENTS" "libvpx's patent grant"
   add nestegg "$tc/vpx/nestegg-*/LICENSE" "nestegg: the WebM demuxer (ISC)"
-  add libogg "$tc/vorbis/libogg-*/COPYING" "libogg: kp_convert's Ogg files (BSD)"
-  add libvorbis "$tc/vorbis/libvorbis-*/COPYING" "libvorbis: kp_convert's Vorbis encoder (BSD)"
-  add astcenc "$tc/astc/astc-encoder-*/LICENSE.txt" "Arm ASTC Encoder: kp_convert's phone HD sets (Apache 2.0)"
+  if [ "$PLATFORM" = web ]; then # the runtime Emscripten links into the page and the module (its notices are to go with them)
+    local em
+    em="$(em-config EMSCRIPTEN_ROOT)"
+    local em_license="$em/LICENSE"
+    [ -f "$em_license" ] || em_license="$em/../LICENSE" # Homebrew's package keeps it beside libexec
+    add Emscripten "$em_license" "Emscripten: the page's JavaScript runtime and system libraries (MIT or University of Illinois/NCSA)"
+    add musl "$em/system/lib/libc/musl/COPYRIGHT" "musl libc: the C library of the module (MIT)"
+    add libcxx "$em/system/lib/libcxx/LICENSE.TXT" "LLVM libc++: the C++ library of the module (Apache 2.0 with LLVM exceptions)"
+    add libcxxabi "$em/system/lib/libcxxabi/LICENSE.TXT" "LLVM libc++abi: the C++ runtime of the module (Apache 2.0 with LLVM exceptions)"
+    add compiler-rt "$em/system/lib/compiler-rt/LICENSE.TXT" "LLVM compiler-rt: the module's builtins (Apache 2.0 with LLVM exceptions)"
+  else # kp_convert's, which the web player does not hold
+    add libogg "$tc/vorbis/libogg-*/COPYING" "libogg: kp_convert's Ogg files (BSD)"
+    add libvorbis "$tc/vorbis/libvorbis-*/COPYING" "libvorbis: kp_convert's Vorbis encoder (BSD)"
+    add astcenc "$tc/astc/astc-encoder-*/LICENSE.txt" "Arm ASTC Encoder: kp_convert's phone HD sets (Apache 2.0)"
+  fi
   add Exo2-OFL third_party/fonts/exo2/OFL.txt "Exo 2, the vector text's font, built into the program (SIL Open Font License 1.1)"
   add Michroma-OFL third_party/fonts/michroma/OFL.txt "Michroma, the wide menu font's vector font, built into the program (SIL Open Font License 1.1)"
   echo "stb_truetype: public domain or MIT, the end of third_party/stb/stb_truetype.h (built into the program)" >>"$index"
 }
-package_common() { # <folder>
+package_common() { # <folder> [README template]
   cp LICENSE "$1/LICENSE"
   assemble_licenses "$1/LICENSES"
-  sed "s|@VERSION@|$VERSION|" tools/release/README.txt >"$1/README.txt"
+  sed "s|@VERSION@|$VERSION|" "${2:-tools/release/README.txt}" >"$1/README.txt"
 }
 
 # --- the checks of the built programs ---
@@ -244,6 +265,22 @@ case "$PLATFORM" in
     tools/release_check.sh "$PKG"
     ARCHIVE="$OUT/$NAME.tar.gz"
     tar -C "$OUT" --sort=name --owner=0 --group=0 --numeric-owner -czf "$ARCHIVE" "$NAME" ;;
+  web)
+    cp "$BUILD/app/koprulu.html" "$PKG/index.html"
+    cp "$BUILD/app/koprulu.js" "$BUILD/app/koprulu.wasm" "$PKG/"
+    # no icon: it is made from StarCraft.exe (kp_convert icon), which a release does not carry
+    sed -i.bak 's|<!--KP_ICONS-->||' "$PKG/index.html" && rm "$PKG/index.html.bak"
+    package_common "$PKG" tools/release/README-web.txt
+    # a page with data of its own would be a build with --preload-file: its data file, or the page's loader for one
+    [ ! -e "$BUILD/app/koprulu.data" ] || die "the web build made a data file (koprulu.data): it preloads data"
+    grep -q "generated/repack/koprulu-core.mpq" "$PKG/index.html" || die "the page does not fetch the core from beside itself"
+    # the empty icon (CMakeLists.txt KP_WEB_FETCH_CORE) that keeps the browser from asking the server for /favicon.ico
+    grep -q "data:," "$PKG/index.html" || die "the page has no empty icon link"
+    ! grep -q "koprulu.data" "$PKG/koprulu.js" "$PKG/index.html" || die "the page loads a koprulu.data"
+    [ "$(head -c 4 "$PKG/koprulu.wasm" | od -An -c | tr -d ' ')" = '\0asm' ] || die "koprulu.wasm is no WebAssembly module"
+    tools/release_check.sh "$PKG"
+    ARCHIVE="$OUT/$NAME.zip"
+    (cd "$OUT" && zip -qr "$NAME.zip" "$NAME") ;;
 esac
 
 echo "release: $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"

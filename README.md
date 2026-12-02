@@ -43,6 +43,19 @@ once and remembers it. `--data` names one yourself. The programs are not signed 
 confirm the app (right-click, Open) and Windows SmartScreen may warn. Each archive holds `kp_convert` too
 ([the converter](#1-convert-the-data)), which you do not need to play. [How releases are built](#release-builds).
 
+**In a browser, from a release.** `koprulu-<version>-web.zip` is the web player: three files and no data. Make a repack
+of your own install with the converter of your computer, then serve the player and the repack together (a Range-capable
+server is needed, so `kp_convert` has one):
+
+```bash
+kp_convert repack /path/to/StarCraft                  # once: writes generated/repack
+kp_convert serve /path/to/unpacked/web-player         # then open http://127.0.0.1:8793/
+```
+
+The page fetches the repack's core (about 50 MB), then the HD art, the cinematics and a mission's files as the game
+asks. The server listens on this machine only unless `--host` says otherwise, and the repack is read in place, never
+copied ([ADR 0030](docs/adr/0030-players-without-data-web.md)).
+
 **From the source,** on macOS and Linux (for Windows, phones, the web and self-contained packages see
 [Build and run](#2-build-and-run)). You need CMake 3.20+, Ninja, a C and a C++ compiler, curl and `patch`. On macOS you
 also need Xcode, on Linux `pkg-config` and SDL's development packages (see [Requirements](#requirements)).
@@ -313,15 +326,17 @@ What goes into a bundle is chosen by environment variables. Each defaults to eve
 
 ### Release builds
 
-`tools/release.sh macos|windows|linux [VERSION]` builds what the [releases](https://github.com/n0madic/KopruluSector/releases)
+`tools/release.sh macos|windows|linux|web [VERSION]` builds what the [releases](https://github.com/n0madic/KopruluSector/releases)
 hold: the game and `kp_convert` of one platform with no original data, in `dist/release/koprulu-<VERSION>-<platform>.zip`
-(`.tar.gz` on Linux). It needs the tools of the platform's build (macOS: a Mac with Xcode; Windows: mingw-w64 and NASM
-on macOS or Linux; Linux: Docker, the build runs in Ubuntu 24.04's container so that the glibc it needs is 2.39) and
-checks the result: no file outside the list of `tools/release_check.sh`, the libraries it links, the oldest macOS and
-glibc it needs, and that the program starts. The `release` workflow runs it for a `v*` tag and opens a draft release;
+(`.tar.gz` on Linux), or the web player (`koprulu-<VERSION>-web.zip`: `index.html`, `koprulu.js`, `koprulu.wasm`, no
+converter). It needs the tools of the platform's build (macOS: a Mac with Xcode; Windows: mingw-w64 and NASM
+on macOS or Linux; Linux: Docker, the build runs in Ubuntu 24.04's container so that the glibc it needs is 2.39; the
+web: Emscripten) and checks the result: no file outside the list of `tools/release_check.sh`, the libraries it links,
+the oldest macOS and glibc it needs, and that the program starts (the web player: that it fetches its core and holds
+no data file). The `release` workflow runs it for a `v*` tag and opens a draft release;
 a manual run of the workflow only builds the archives. The vector fonts are built into the program, and the game's
 icon, which `kp_convert icon` makes from `StarCraft.exe`, is not in a release
-([ADR 0029](docs/adr/0029-release-builds-without-data.md)).
+([ADR 0029](docs/adr/0029-release-builds-without-data.md), [ADR 0030](docs/adr/0030-players-without-data-web.md)).
 
 ### Desktop build for development
 
@@ -392,7 +407,8 @@ tests.
 
 **Where do I get a build to play?** From the [releases](https://github.com/n0madic/KopruluSector/releases) for macOS
 (Apple silicon), Windows and Linux ([Quick start](#quick-start)); they carry no game data, you bring your own StarCraft.
-Phones, the web and the other platforms are built from the source ([Build and run](#2-build-and-run)).
+The web player is a release too (it needs your repack and `kp_convert serve`, [above](#quick-start)); phones and the other
+platforms are built from the source ([Build and run](#2-build-and-run)).
 
 **Which versions of StarCraft does it need?** StarCraft: Brood War 1.17.0.1 or StarCraft: Remastered. Other versions,
 1.16 included, are not supported: everything is built and checked against 1.17.0.1, and nothing else has been tried.
