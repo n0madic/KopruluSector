@@ -1,6 +1,10 @@
 name: release
-# The game and the converter of each desktop, and the web player, without any original data (ADR 0029, ADR 0030;
-# tools/release.sh builds them, and tools/release_check.sh stops a package that holds anything else). A v* tag builds
+# The game and the converter of each desktop, the web player and the two phones' players, without any original data
+# (ADR 0029, ADR 0030, ADR 0031; tools/release.sh builds them, and tools/release_check.sh stops a package that holds
+# anything else). The Android APK is signed by the project's key, which the repository's secrets hold
+# (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS; its certificate's SHA-256 is
+# tools/release/android-signing-cert.sha256, which the build checks). The IPA is not signed: the person who installs it
+# signs it with their own Apple ID. A v* tag builds
 # the packages and opens a DRAFT release with them and their SHA-256 sums: publishing it is the maintainer's. A manual
 # run (Actions, "Run workflow") builds the packages as the run's artifacts and opens no release: the way to try this
 # workflow before tagging.
@@ -28,6 +32,10 @@ jobs:
           - { platform: windows, os: ubuntu-24.04 }
           # the web player: Emscripten on Linux, no converter in it (the desktops' packages hold kp_convert)
           - { platform: web, os: ubuntu-24.04 }
+          # the phones' players, no converter in them either: Gradle and the NDK on Linux, Xcode on macOS (an IPA with
+          # no signature: CODE_SIGNING_ALLOWED=NO)
+          - { platform: android, os: ubuntu-24.04 }
+          - { platform: ios, os: macos-15 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +54,31 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build zip
+      - name: Install the tools (Android)
+        if: matrix.platform == 'android'
+        env:
+          NDK_VERSION: 29.0.14206865 # tools/native/android_app.sh's
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build zip unzip
+          # the runner's JDK 17 (Gradle 9 and the Android Gradle plugin 9 need 17 or later) and the SDK's parts the
+          # build asks for, with their licenses accepted
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;$NDK_VERSION" >/dev/null
+      - name: Install the tools (iOS)
+        if: matrix.platform == 'ios'
+        run: brew install cmake ninja
+      - name: The Android key
+        if: matrix.platform == 'android'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "no ANDROID_KEYSTORE_BASE64: the Android package is signed by the project's key" >&2; exit 1; }
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d >"$RUNNER_TEMP/koprulu-release.p12"
+          echo "KOPRULU_KEYSTORE=$RUNNER_TEMP/koprulu-release.p12" >> "$GITHUB_ENV"
       - name: Install Emscripten (web)
         if: matrix.platform == 'web'
         # a third-party action, pinned to a commit (v14); the SDK is the version the player was tested with
@@ -55,6 +88,8 @@ jobs:
       - name: Build the package
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          KOPRULU_KEYSTORE_PASSWORD: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          KOPRULU_KEY_ALIAS: ${{ matrix.platform == 'android' && secrets.ANDROID_KEY_ALIAS || '' }}
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; else version="$INPUT_VERSION"; fi
           tools/release.sh "${{ matrix.platform }}" "$version"

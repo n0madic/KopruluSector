@@ -1,7 +1,7 @@
 # ADR 0031: Players that carry no data: the phones
 
-Status: accepted (2026-12-02); built: the Android folder picker (M1), `kp_convert package` (M2) and the iOS folder picker (M3);
-not yet: the release jobs of the two phones' players (below). The user asked, after the web player ([ADR 0030](0030-players-without-data-web.md)),
+Status: accepted (2026-12-02); built: the Android folder picker (M1), `kp_convert package` (M2), the iOS folder picker (M3)
+and the release jobs of the two phones' players (M4, decision 10). The user asked, after the web player ([ADR 0030](0030-players-without-data-web.md)),
 that a phone's data not be copied with `adb`, that the player choose a folder on a disk it can reach (as on iOS), and that
 `kp_convert` put the game's data into an already built, empty APK or IPA, so that no build environment is needed. It
 builds on [ADR 0029](0029-release-builds-without-data.md) (releases without data) and
@@ -74,11 +74,28 @@ two things: a way to be told where the data is, and a way to put the data into t
    the Simulator: SDL's event pump turns the run loop for an instant only, too short for the picker to be drawn, so the wait
    is a run loop turning `NSDefaultRunLoopMode` (as SDL's own message box waits); and the display link calls `SDL_AppIterate`
    inside that wait, with the data not loaded yet, so `SDL_AppIterate` returns at once while `start_data` runs (`Main.starting`).
-10. **A release holds the two phones' players without data (M4, not built):** `koprulu-<version>-android.apk` (built on Ubuntu,
-    signed by a key of the project, kept in the repository's secrets) and `koprulu-<version>-ios.ipa` (macOS runner, no
-    signing), each with a README that tells the steps; `tools/release_check.sh` allows `.apk` and `.ipa` and the build fails on
-    a `.mpq` in one. The project's key signs the data-free APK only: a person's `kp_convert package` signs the result with the
-    key of their own, which is why that result and the released APK do not update one another.
+10. **A release holds the two phones' players without data (M4).** `tools/release.sh android|ios` builds each with
+    `tools/product.sh` (`KOPRULU_REPACK=none`, `KOPRULU_NO_ICON=1`: the icon is made from `StarCraft.exe`, so it is not the
+    project's to publish) into `koprulu-<version>-android.zip` and `koprulu-<version>-ios.zip`, each a folder of the
+    same name like the other platforms': `koprulu-<version>-android.apk` or `-ios.ipa`, the README of the steps, the
+    project's licence and those of the libraries built in (no converter's: the desktops' archives hold `kp_convert`).
+    - The Android APK is built on Ubuntu (the runner's SDK, NDK 29, JDK 17, Gradle with the network) and signed by the
+      **project's key**, a 4096-bit RSA key in a PKCS12 keystore that the repository's secrets hold
+      (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`); the maintainer keeps a copy of the
+      keystore and its password outside the repository. `tools/native/android_app.sh` reads the key from the
+      environment (`KOPRULU_KEYSTORE`, ...), so no password is in a file, and the release's version as `versionName` and
+      `versionCode` (1.2.3 gives 1002003). `tools/release.sh` checks the APK with `apksigner` (the v2 signature, the
+      package, the version, minSdk 24) and that its certificate's SHA-256 is the one pinned in
+      `tools/release/android-signing-cert.sha256`, which is also the README's: a build with another key, or the debug
+      key (`KOPRULU_ANDROID_DEBUG_KEY=1`, a try that is never published), does not pass.
+    - The IPA is built on macOS (Xcode, `CODE_SIGNING_ALLOWED=NO`) and zipped as `Payload/koprulu.app`; no signature is
+      made (decision 6). `tools/release.sh` checks the program (arm64, iOS, 15.0 at most, system libraries only), the
+      bundle's identifier and version.
+    - `tools/release_check.sh` allows `koprulu-*-android.apk` and `koprulu-*-ios.ipa` and lists their entries: no
+      `.mpq`, and of the data a bundle carries the fonts only (`assets/fonts`, `Payload/NAME.app/data/fonts`), no icon
+      of the game's (`AppIcon*`); its self-test makes small archives of each kind.
+    - The project's key signs the data-free APK only: a person's `kp_convert package` signs the result with the key of
+      their own, which is why that result and the released APK do not update one another (uninstall first).
 
 ## Consequences
 
@@ -97,7 +114,10 @@ two things: a way to be told where the data is, and a way to put the data into t
 
 ## Not done
 
-- The release jobs (decision 10).
+- The hosted workflow's Android and iOS jobs have not run (Ubuntu's SDK and NDK installs, the secrets' key): `tools/release.sh
+  android` and `ios` were run on a Mac only, where the APK came out signed by the project's key (its certificate equal to the
+  pinned one, `apksigner` verify), the IPA unsigned, and `kp_convert package` signed and verified a package made of each.
+  The released APK has not been installed on a device.
 - A real iPhone and the Galaxy Z Fold7 are not tried: the Android package was installed and played on an emulator, the IPA and
   the iOS folder picker on the iOS Simulator (a folder picked, its bookmark opened again at the next start, the Documents
   folder found); iCloud Drive files that are not downloaded, a folder without a repack in it (the second question's text) and

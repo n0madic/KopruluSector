@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# The release builds (ADR 0029, ADR 0030): the game and the converter of one desktop platform, or the web player, with no
-# original data, packed to be published (a GitHub release). The game reads the player's StarCraft install as it runs;
-# nothing is converted first. The web player plays from a repack the player makes (kp_convert repack) and serves
-# (kp_convert serve).
-#   tools/release.sh macos|windows|linux|web [VERSION]
+# The release builds (ADR 0029, ADR 0030, ADR 0031): the game and the converter of one desktop platform, the web player,
+# or a phone's player, with no original data, packed to be published (a GitHub release). The game reads the player's
+# StarCraft install as it runs; nothing is converted first. The web player plays from a repack the player makes
+# (kp_convert repack) and serves (kp_convert serve); a phone's player is shown a folder of the repack (Android) or has
+# the repack put into its package (kp_convert package).
+#   tools/release.sh macos|windows|linux|web|android|ios [VERSION]
 # VERSION is the release's, "0.2.0" (the tag without its v; default: git describe over the v* tags). The result is
 # dist/release/koprulu-<VERSION>-<platform>.zip (.tar.gz on Linux), made of one folder of the same name:
 #   macos    macos-arm64: KopruluSector.app (ad-hoc signed: not notarized), kp_convert; built on a Mac
@@ -12,6 +13,10 @@
 #            tools/native/linux-release.Dockerfile (Ubuntu 24.04: glibc 2.39), so it needs Docker
 #   web      web: index.html, koprulu.js, koprulu.wasm (a page that fetches the repack from beside itself, no data of its
 #            own, no converter: the desktops' archives hold kp_convert); built with Emscripten (emcc on the PATH)
+#   android  android: koprulu-<VERSION>-android.apk, signed with the project's key (below), no data and no converter in
+#            it; built on Linux or a Mac with the Android SDK, the NDK, a JDK and Gradle's network (tools/native/android_app.sh)
+#   ios      ios: koprulu-<VERSION>-ios.ipa (Payload/koprulu.app), not signed: a sideloading tool signs it with its user's
+#            own Apple ID; built on a Mac with Xcode
 # Each package holds the project's licence and those of the libraries built in (LICENSES/), and tools/release_check.sh's
 # guard must pass: no file outside the list, none of the original data. Neither the icon (made from StarCraft.exe by
 # kp_convert icon) nor any data goes in. The program is started once without data, as the check that it runs: Windows'
@@ -23,6 +28,11 @@
 #   KOPRULU_RELEASE_SMOKE=0  no start of the program (a machine with no display)
 #   KOPRULU_RELEASE_NO_NASM=1  without NASM the video decoders are plain C: slower cinematics; said, not a default
 #   KOPRULU_WERROR=ON     the compiler's warnings are errors (off: a newer compiler's new warning stops no release)
+#   KOPRULU_KEYSTORE, KOPRULU_KEYSTORE_PASSWORD, KOPRULU_KEY_ALIAS (KOPRULU_KEY_PASSWORD when it is not the store's):
+#                         the key the Android APK is signed with, which the release must have; its certificate's SHA-256
+#                         must be the one of tools/release/android-signing-cert.sha256 (the project's key, kept in the
+#                         repository's secrets: .github/workflows/release.yml)
+#   KOPRULU_ANDROID_DEBUG_KEY=1  signs the APK with Android's debug key instead: a try on one's own phone, not a release
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
@@ -30,7 +40,7 @@ ROOT="$(pwd)"
 die() { echo "release: $*" >&2; exit 1; }
 
 PLATFORM="${1:-}"
-case "$PLATFORM" in macos | windows | linux | web) ;; *) echo "usage: tools/release.sh macos|windows|linux|web [VERSION]" >&2; exit 2 ;; esac
+case "$PLATFORM" in macos | windows | linux | web | android | ios) ;; *) echo "usage: tools/release.sh macos|windows|linux|web|android|ios [VERSION]" >&2; exit 2 ;; esac
 VERSION="${2:-}"
 MACOS_MIN="${KOPRULU_MACOS_MIN:-$(sed -n 's/^#define METAL_MACOS "\(.*\)"$/\1/p' native/kp_gfx/tools/kp_gfx_gpu_gen.c)}"
 [ -n "$MACOS_MIN" ] || die "no oldest macOS: KOPRULU_MACOS_MIN, or METAL_MACOS in native/kp_gfx/tools/kp_gfx_gpu_gen.c"
@@ -72,6 +82,8 @@ case "$PLATFORM" in
   windows) TAG=windows-x86_64 ;;
   linux) TAG="linux-$(uname -m)" ;;
   web) TAG=web ;;
+  android) TAG=android ;;
+  ios) TAG=ios ;;
 esac
 NAME="koprulu-$VERSION-$TAG"
 OUT="$ROOT/dist/release"
@@ -79,11 +91,13 @@ PKG="$OUT/$NAME"
 BUILD="$ROOT/build/release/$TAG"
 
 case "$(uname -s):$PLATFORM" in
-  Darwin:macos | Darwin:windows | Linux:linux | Linux:windows | Darwin:web | Linux:web) ;;
+  Darwin:macos | Darwin:windows | Linux:linux | Linux:windows | Darwin:web | Linux:web | Darwin:android | Linux:android | Darwin:ios) ;;
   *) die "$PLATFORM's release is not built on $(uname -s)" ;;
 esac
-# the video decoders' SIMD (libvpx's x86 assembly) needs NASM; the Macs' arm64 has NEON in C and the web has none
-if [ "$PLATFORM" != macos ] && [ "$PLATFORM" != web ] && ! command -v nasm >/dev/null; then
+# the video decoders' SIMD (libvpx's x86 assembly) needs NASM; the Macs' arm64 has NEON in C, the phones' arm64 too, and
+# the web has none
+if [ "$PLATFORM" != macos ] && [ "$PLATFORM" != web ] && [ "$PLATFORM" != android ] && [ "$PLATFORM" != ios ] \
+  && ! command -v nasm >/dev/null; then
   [ "${KOPRULU_RELEASE_NO_NASM:-}" = 1 ] || die "no NASM: the x86-64 release would decode the cinematics in plain C (KOPRULU_RELEASE_NO_NASM=1 accepts that)"
   echo "release: no NASM: the video decoders are plain C" >&2
 fi
@@ -115,8 +129,17 @@ build_converter() {
     -DKP_ASTC=ON "-DKP_WERROR=$WERROR" "${PLATFORM_ARGS[@]}" >/dev/null
   cmake --build "$BUILD/convert" --target kp_convert
 }
-build_game
-[ "$PLATFORM" = web ] || build_converter
+# a phone's player: tools/product.sh's own build with no repack in it and no icon (the icon is made from StarCraft.exe), as
+# the packages of kp_convert package take it (ADR 0031)
+build_phone() {
+  KOPRULU_REPACK=none KOPRULU_NO_ICON=1 KOPRULU_VERSION="$VERSION" KOPRULU_WERROR="$WERROR" KOPRULU_GRADLE_ONLINE=1 \
+    KOPRULU_DIST="$BUILD/product" tools/product.sh "$PLATFORM" release
+}
+case "$PLATFORM" in
+  android | ios) rm -rf "$BUILD/product"; build_phone ;;
+  web) build_game ;;
+  *) build_game; build_converter ;;
+esac
 
 # --- what goes in besides the programs: the licence of the project and of every library built in ---
 # the one file a pinned source's folder holds under a name (a version in it may change: fetch.sh)
@@ -152,7 +175,7 @@ assemble_licenses() { # <folder>
     add libcxx "$em/system/lib/libcxx/LICENSE.TXT" "LLVM libc++: the C++ library of the module (Apache 2.0 with LLVM exceptions)"
     add libcxxabi "$em/system/lib/libcxxabi/LICENSE.TXT" "LLVM libc++abi: the C++ runtime of the module (Apache 2.0 with LLVM exceptions)"
     add compiler-rt "$em/system/lib/compiler-rt/LICENSE.TXT" "LLVM compiler-rt: the module's builtins (Apache 2.0 with LLVM exceptions)"
-  else # kp_convert's, which the web player does not hold
+  elif [ "$PLATFORM" != android ] && [ "$PLATFORM" != ios ]; then # kp_convert's, which the web player and the phones' do not hold
     add libogg "$tc/vorbis/libogg-*/COPYING" "libogg: kp_convert's Ogg files (BSD)"
     add libvorbis "$tc/vorbis/libvorbis-*/COPYING" "libvorbis: kp_convert's Vorbis encoder (BSD)"
     add astcenc "$tc/astc/astc-encoder-*/LICENSE.txt" "Arm ASTC Encoder: kp_convert's phone HD sets (Apache 2.0)"
@@ -165,7 +188,7 @@ assemble_licenses() { # <folder>
 package_common() { # <folder> [README template]
   cp LICENSE "$1/LICENSE"
   assemble_licenses "$1/LICENSES"
-  sed "s|@VERSION@|$VERSION|" "${2:-tools/release/README.txt}" >"$1/README.txt"
+  sed -e "s|@VERSION@|$VERSION|" -e "s|@CERT_SHA256@|${CERT_SHA256:-}|" "${2:-tools/release/README.txt}" >"$1/README.txt"
 }
 
 # --- the checks of the built programs ---
@@ -278,6 +301,62 @@ case "$PLATFORM" in
     grep -q "data:," "$PKG/index.html" || die "the page has no empty icon link"
     ! grep -q "koprulu.data" "$PKG/koprulu.js" "$PKG/index.html" || die "the page loads a koprulu.data"
     [ "$(head -c 4 "$PKG/koprulu.wasm" | od -An -c | tr -d ' ')" = '\0asm' ] || die "koprulu.wasm is no WebAssembly module"
+    tools/release_check.sh "$PKG"
+    ARCHIVE="$OUT/$NAME.zip"
+    (cd "$OUT" && zip -qr "$NAME.zip" "$NAME") ;;
+  android)
+    APK="$BUILD/product/android/KopruluSector.apk"
+    [ -f "$APK" ] || die "no $APK: the Gradle build made none"
+    . tools/native/android_sdk.sh
+    BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1 || true)"
+    [ -x "$BUILD_TOOLS/apksigner" ] || die "no apksigner under $ANDROID_HOME/build-tools"
+    # the signature, as Android reads it, and whose it is: the project's key, whose certificate is pinned in the repository
+    sign_info="$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK")"
+    case "$sign_info" in
+      *"Verified using v2 scheme (APK Signature Scheme v2): true"*) ;;
+      *) die "the APK has no v2 signature (apksigner's report: $sign_info)" ;;
+    esac
+    CERT_SHA256="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$sign_info")"
+    [ -n "$CERT_SHA256" ] || die "apksigner gave no certificate digest"
+    if [ -z "${KOPRULU_KEYSTORE:-}" ]; then
+      [ "${KOPRULU_ANDROID_DEBUG_KEY:-}" = 1 ] || die "no key: KOPRULU_KEYSTORE (the project's, from the repository's secrets), or KOPRULU_ANDROID_DEBUG_KEY=1 for a try that is not published"
+      echo "release: signed with Android's debug key: not a release" >&2
+    else
+      PINNED="$(tr -d ' \n' <tools/release/android-signing-cert.sha256)"
+      [ "$CERT_SHA256" = "$PINNED" ] || die "the APK's certificate $CERT_SHA256 is not the project's (tools/release/android-signing-cert.sha256: $PINNED)"
+    fi
+    badging="$("$BUILD_TOOLS/aapt2" dump badging "$APK")"
+    case "$badging" in
+      *"package: name='com.koprulusector.game'"*"versionName='$VERSION'"*"minSdkVersion:'24'"*) ;;
+      *) head -3 <<<"$badging" >&2; die "the APK's package, version or minimum SDK is not as built (above)" ;;
+    esac
+    cp "$APK" "$PKG/$NAME.apk"
+    package_common "$PKG" tools/release/README-android.txt
+    tools/release_check.sh "$PKG"
+    ARCHIVE="$OUT/$NAME.zip"
+    (cd "$OUT" && zip -qr "$NAME.zip" "$NAME") ;;
+  ios)
+    APP="$BUILD/product/ios/koprulu.app"
+    [ -d "$APP" ] || die "no $APP: the Xcode build made none"
+    bin="$APP/koprulu"
+    # the program is an iOS one (platform 2) for arm64, and runs from iOS 15
+    [ "$(lipo -archs "$bin")" = arm64 ] || die "$bin is not arm64 alone"
+    [ "$(otool -l "$bin" | awk '/LC_BUILD_VERSION/ { f = 1 } f && /platform/ { print $2; exit }')" = 2 ] || die "$bin is not built for iOS"
+    minos="$(otool -l "$bin" | awk '/LC_BUILD_VERSION/ { f = 1 } f && /minos/ { print $2; exit }')"
+    version_at_most "${minos:-99}" 15.0 || die "$bin needs iOS ${minos:-?}, over 15.0"
+    [ "$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")" = "$VERSION_NUMBER" ] || die "the bundle's version is not $VERSION_NUMBER"
+    [ "$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")" = com.koprulusector.game ] || die "the bundle's identifier is not the game's"
+    # only the system's own libraries
+    if otool -L "$bin" | tail -n +2 | awk '{ print $1 }' | grep -v -e '^/usr/lib/' -e '^/System/Library/'; then
+      die "$bin links libraries that are not the system's (above)"
+    fi
+    # the IPA: Payload/koprulu.app, the layout every sideloading tool and kp_convert package take
+    IPA_DIR="$BUILD/ipa"
+    rm -rf "$IPA_DIR"
+    mkdir -p "$IPA_DIR/Payload"
+    cp -R "$APP" "$IPA_DIR/Payload/"
+    (cd "$IPA_DIR" && zip -qry "$PKG/$NAME.ipa" Payload)
+    package_common "$PKG" tools/release/README-ios.txt
     tools/release_check.sh "$PKG"
     ARCHIVE="$OUT/$NAME.zip"
     (cd "$OUT" && zip -qr "$NAME.zip" "$NAME") ;;

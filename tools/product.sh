@@ -32,7 +32,9 @@
 # conversion); the converter's output (generated/, or KOPRULU_GENERATED: another --out directory, such as a
 # conversion from StarCraft: Remastered alone, whose repack is generated/repack-single or generated/repack of it)
 # must be current. The compiler's warnings are printed and do not stop a build; KOPRULU_WERROR=ON makes them errors
-# (KP_WERROR in CMakeLists.txt; tools/ci.sh sets it), on every platform.
+# (KP_WERROR in CMakeLists.txt; tools/ci.sh sets it), on every platform. KOPRULU_VERSION=1.2.3 is the version of a
+# phone's package (tools/release.sh: the iOS bundle's CFBundleShortVersionString, digits and dots; the Android APK's
+# versionName, tools/native/android_app.sh); KOPRULU_NO_ICON=1 builds without the game's icon.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/build_lock.sh
@@ -52,14 +54,21 @@ case "$DIST" in /*) ;; *) DIST="$ROOT/$DIST" ;; esac # the platforms' scripts ta
 OUT="$DIST/$PLATFORM"
 STAGE="$ROOT/build/product/data-$VARIANT"
 GENERATED="${KOPRULU_GENERATED:-generated}"
+BUNDLE_VERSION="${KOPRULU_VERSION:-0.1}"
+BUNDLE_VERSION="${BUNDLE_VERSION%%[-+]*}" # the bundle's version takes digits and dots only
 # the icon files (kp_convert icon DIR), when it ran: beside the data or in generated/ (a conversion from StarCraft:
-# Remastered alone has no executable to take the icon from)
+# Remastered alone has no executable to take the icon from); KOPRULU_NO_ICON=1 takes none (tools/release.sh: the icon is
+# made from StarCraft.exe and is not the project's to publish)
 ICON=""
-for dir in "$GENERATED/icon" generated/icon; do
-  if [ -z "$ICON" ] && [ -d "$dir" ]; then ICON="$(cd "$dir" && pwd)"; fi
-done
-# without them a bundle carries the platform's default icon (SDL's on Android): said, so that it is no surprise
-[ -n "$ICON" ] || echo "product: no $GENERATED/icon: the platform's default icon (kp_convert icon <the 1.17 install> --out $GENERATED)" >&2
+if [ "${KOPRULU_NO_ICON:-}" = 1 ]; then
+  echo "product: no icon (KOPRULU_NO_ICON=1): the platform's default" >&2
+else
+  for dir in "$GENERATED/icon" generated/icon; do
+    if [ -z "$ICON" ] && [ -d "$dir" ]; then ICON="$(cd "$dir" && pwd)"; fi
+  done
+  # without them a bundle carries the platform's default icon (SDL's on Android): said, so that it is no surprise
+  [ -n "$ICON" ] || echo "product: no $GENERATED/icon: the platform's default icon (kp_convert icon <the 1.17 install> --out $GENERATED)" >&2
+fi
 
 tools/toolchain/fetch.sh >/dev/null
 
@@ -283,7 +292,7 @@ case "$PLATFORM" in
     [ "$PLATFORM" = ios-sim ] && SDK=iphonesimulator
     cmake -S . -B "build/app-$PLATFORM" -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$SDK" \
       -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DKP_APP=ON -DKP_TOOLS=OFF "$WERROR" \
-      "-DKP_APP_RESOURCES=$STAGE" "-DKP_APP_ICONS=${ICON:+$ICON/ios}" >/dev/null
+      "-DKP_APP_RESOURCES=$STAGE" "-DKP_APP_ICONS=${ICON:+$ICON/ios}" "-DKP_APP_VERSION=$BUNDLE_VERSION" >/dev/null
     cmake --build "build/app-$PLATFORM" --target koprulu --config "$BUILD_TYPE" -- -sdk "$SDK" CODE_SIGNING_ALLOWED=NO
     mkdir -p "$OUT"
     rm -rf "$OUT/koprulu.app"

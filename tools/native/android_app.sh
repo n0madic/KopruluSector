@@ -5,6 +5,12 @@
 #   tools/native/android_app.sh launch ARGS...
 # KOPRULU_ICON=<the converter's generated/icon> puts the game's icon in as the launcher icon.
 # KOPRULU_WERROR=ON makes the compiler's warnings errors (KP_WERROR; off without it).
+# KOPRULU_VERSION=1.2.3 is the release's version: the APK's versionName (versionCode 1.2.3 -> 1002003; 0.1 and 1 without it).
+# KOPRULU_KEYSTORE=FILE with KOPRULU_KEYSTORE_PASSWORD, KOPRULU_KEY_ALIAS (and KOPRULU_KEY_PASSWORD when it is not the
+# store's) signs the APK with that key, which Gradle reads from the environment, so that no password is in a file; without
+# a keystore the APK has Android's debug key (a build for a phone on the desk, not a release: ADR 0031).
+# KOPRULU_GRADLE_ONLINE=1 lets Gradle use the network (a machine that has not built before: tools/release.sh android);
+# without it Gradle works from its cache (--offline). ANDROID_HOME: the SDK (by default the Android Studio's folder).
 # With "run" the APK is installed and started on the attached phone with ARGS as the program's arguments (the intent
 # extra "args"), and its log is printed until the program's check line ("launch" starts the installed APK without
 # building or installing it). tools/product.sh android calls this.
@@ -36,6 +42,14 @@ launch() {
   rm -f "$log"
 }
 
+# sed -i differs between BSD's (macOS) and GNU's: the last argument is the file, edited by a temporary copy
+sed_i() { # <sed arguments...> <file>
+  local file="${!#}" tmp
+  tmp="$(mktemp)"
+  sed "${@:1:$#-1}" "$file" >"$tmp" && cat "$tmp" >"$file"
+  rm -f "$tmp"
+}
+
 if [ "${1:-}" = launch ]; then
   shift
   launch "$@"
@@ -58,7 +72,37 @@ CMAKE_VERSION="$(cmake --version | head -1 | awk '{print $3}')"
 case "$VARIANT" in release | debug) ;; *) echo "${0##*/}: the variant is release or debug" >&2; exit 2 ;; esac
 BUILD_TYPE=Release
 [ "$VARIANT" = debug ] && BUILD_TYPE=RelWithDebInfo
-export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+. "$ROOT/tools/native/android_sdk.sh"
+[ -d "$ANDROID_HOME" ] || { echo "${0##*/}: no Android SDK in $ANDROID_HOME (ANDROID_HOME)" >&2; exit 1; }
+
+# The release's version (versionName) and its number (versionCode: major * 1000000 + minor * 1000 + patch, at least 1)
+VERSION_NAME="${KOPRULU_VERSION:-0.1}"
+VERSION_CODE=1
+if [ -n "${KOPRULU_VERSION:-}" ]; then
+  IFS=. read -r v_major v_minor v_patch <<<"${KOPRULU_VERSION%%[-+]*}"
+  case "${v_major}.${v_minor:-0}.${v_patch:-0}" in *[!0-9.]* | .* | *..*) echo "${0##*/}: KOPRULU_VERSION $KOPRULU_VERSION is not 1.2.3" >&2; exit 2 ;; esac
+  VERSION_CODE=$((10#$v_major * 1000000 + 10#${v_minor:-0} * 1000 + 10#${v_patch:-0}))
+  [ "$VERSION_CODE" -ge 1 ] || VERSION_CODE=1
+fi
+
+# The signing: a keystore from the environment, else Android's debug key. Gradle reads the passwords from the environment.
+SIGNING_CONFIGS=""
+SIGNING_CONFIG='signingConfigs.debug'
+if [ -n "${KOPRULU_KEYSTORE:-}" ]; then
+  [ -f "$KOPRULU_KEYSTORE" ] || { echo "${0##*/}: no keystore $KOPRULU_KEYSTORE (KOPRULU_KEYSTORE)" >&2; exit 1; }
+  : "${KOPRULU_KEYSTORE_PASSWORD:?the keystore's password (KOPRULU_KEYSTORE_PASSWORD)}" "${KOPRULU_KEY_ALIAS:?the key's alias (KOPRULU_KEY_ALIAS)}"
+  KOPRULU_KEYSTORE="$(cd "$(dirname "$KOPRULU_KEYSTORE")" && pwd)/$(basename "$KOPRULU_KEYSTORE")"
+  export KOPRULU_KEYSTORE
+  SIGNING_CONFIGS='    signingConfigs {
+        kpRelease {
+            storeFile = file(System.getenv("KOPRULU_KEYSTORE"))
+            storePassword = System.getenv("KOPRULU_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KOPRULU_KEY_ALIAS")
+            keyPassword = System.getenv("KOPRULU_KEY_PASSWORD") ?: System.getenv("KOPRULU_KEYSTORE_PASSWORD")
+        }
+    }'
+  SIGNING_CONFIG='signingConfigs.kpRelease'
+fi
 
 # The template's edition: a project of an earlier one is made again.
 TEMPLATE_EDITION=7
@@ -68,12 +112,12 @@ if [ ! -d "$OUT/app/jni" ] || [ "$(cat "$OUT/.kp_template" 2>/dev/null)" != "$TE
   cp -R "$TEMPLATE/." "$OUT/"
   rm -rf "$OUT/app/jni"
   mkdir -p "$OUT/app/jni"
-  sed -i '' "s/gradle-[0-9.]*-bin.zip/gradle-${GRADLE_VERSION}-bin.zip/" "$OUT/gradle/wrapper/gradle-wrapper.properties"
-  sed -i '' "s/com.android.tools.build:gradle:[0-9.]*/com.android.tools.build:gradle:${AGP_VERSION}/" "$OUT/build.gradle"
-  sed -i '' 's/^task clean.*/tasks.register("clean", Delete) {/; s/delete rootProject.buildDir/delete rootProject.layout.buildDirectory/' \
+  sed_i "s/gradle-[0-9.]*-bin.zip/gradle-${GRADLE_VERSION}-bin.zip/" "$OUT/gradle/wrapper/gradle-wrapper.properties"
+  sed_i "s/com.android.tools.build:gradle:[0-9.]*/com.android.tools.build:gradle:${AGP_VERSION}/" "$OUT/build.gradle"
+  sed_i 's/^task clean.*/tasks.register("clean", Delete) {/; s/delete rootProject.buildDir/delete rootProject.layout.buildDirectory/' \
     "$OUT/build.gradle"
   # the template's GLES 2 feature line: the runtime needs GLES 3.0
-  sed -i '' 's/android:glEsVersion="0x00020000"/android:glEsVersion="0x00030000"/' "$OUT/app/src/main/AndroidManifest.xml"
+  sed_i 's/android:glEsVersion="0x00020000"/android:glEsVersion="0x00030000"/' "$OUT/app/src/main/AndroidManifest.xml"
   # network play (kp_netplay.h): the sockets, and the Wi-Fi multicast lock without which a phone may drop the
   # broadcasts of the LAN game list
   python3 - "$OUT/app/src/main/AndroidManifest.xml" <<'PY'
@@ -346,8 +390,8 @@ android {
         applicationId = "${APP_ID}"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = ${VERSION_CODE}
+        versionName = "${VERSION_NAME}"
         externalNativeBuild {
             cmake {
                 arguments "-DANDROID_PLATFORM=android-24", "-DANDROID_STL=c++_static"
@@ -355,10 +399,11 @@ android {
             }
         }
     }
+${SIGNING_CONFIGS}
     buildTypes {
         release {
             minifyEnabled = false
-            signingConfig = signingConfigs.debug
+            signingConfig = ${SIGNING_CONFIG}
         }
     }
     sourceSets {
@@ -382,9 +427,11 @@ android {
 }
 EOF
 printf 'sdk.dir=%s\ncmake.dir=%s\n' "$ANDROID_HOME" "$(dirname "$CMAKE_BIN")" >"$OUT/local.properties"
-sed -i '' 's/<string name="app_name">.*</<string name="app_name">Koprulu Sector</' "$OUT/app/src/main/res/values/strings.xml" || true
+sed_i 's/<string name="app_name">.*</<string name="app_name">Koprulu Sector</' "$OUT/app/src/main/res/values/strings.xml" || true
 
-(cd "$OUT" && ./gradlew --offline -q assembleRelease)
+GRADLE_ARGS=(-q assembleRelease)
+[ "${KOPRULU_GRADLE_ONLINE:-}" = 1 ] || GRADLE_ARGS=(--offline "${GRADLE_ARGS[@]}")
+(cd "$OUT" && ./gradlew "${GRADLE_ARGS[@]}")
 APK="$OUT/app/build/outputs/apk/release/app-release.apk"
 mkdir -p "$DEST"
 cp "$APK" "$DEST/KopruluSector.apk"

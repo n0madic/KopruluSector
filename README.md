@@ -56,6 +56,23 @@ The page fetches the repack's core (about 50 MB), then the HD art, the cinematic
 asks. The server listens on this machine only unless `--host` says otherwise, and the repack is read in place, never
 copied ([ADR 0030](docs/adr/0030-players-without-data-web.md)).
 
+**On a phone, from a release.** `koprulu-<version>-android.zip` holds an APK (Android 7.0 or later, 64-bit Arm, signed by
+the project's key) and `koprulu-<version>-ios.zip` an IPA (iOS 15 or later), both with no data. Make the repack of your own
+install with the converter of your computer, then give it to the player in either way; no Android SDK, NDK or Xcode is
+needed:
+
+```bash
+kp_convert repack /path/to/StarCraft --for android    # once: writes generated/repack (--for ios on an iPhone)
+kp_convert package koprulu-<version>-android.apk --repack generated/repack   # the repack put into the APK
+```
+
+Or skip `package`: copy the repack to the phone, install the empty APK and choose the folder that holds `repack` when the
+game asks (Android's folder picker; on an iPhone the Files app's "On My iPhone, Koprulu Sector" or a folder chosen in the
+same way). `package` signs an APK again with a key it makes the first time (`koprulu-android.key`: keep it, an APK signed
+by another key does not update this one). The IPA is not signed: a sideloading tool (AltStore, Sideloadly) signs it with
+your own Apple ID. The archives' READMEs tell the steps
+([ADR 0031](docs/adr/0031-phones-without-data.md)).
+
 **From the source,** on macOS and Linux (for Windows, phones, the web and self-contained packages see
 [Build and run](#2-build-and-run)). You need CMake 3.20+, Ninja, a C and a C++ compiler, curl and `patch`. On macOS you
 also need Xcode, on Linux `pkg-config` and SDL's development packages (see [Requirements](#requirements)).
@@ -133,7 +150,7 @@ tools around the game.
 | What | For |
 |---|---|
 | Emscripten (`emcmake` on the `PATH`) | the web |
-| Android SDK, NDK 29, a JDK, a macOS host | Android (`ANDROID_HOME`, default `~/Library/Android/sdk`; the script uses macOS's `sed -i ''`). Gradle 9.7.1 and the Android Gradle plugin 9.1.1 are the script's pinned versions (`GRADLE_VERSION`, `AGP_VERSION`) |
+| Android SDK, NDK 29, a JDK | Android (`ANDROID_HOME`, default `~/Library/Android/sdk` on macOS and `~/Android/Sdk` elsewhere; the build runs on a Mac or on Linux). Gradle 9.7.1 and the Android Gradle plugin 9.1.1 are the script's pinned versions (`GRADLE_VERSION`, `AGP_VERSION`) |
 | mingw-w64 (`x86_64-w64-mingw32-gcc`) | Windows, cross-compiled from macOS or Linux |
 | Docker | Linux (the build runs in the container of `tools/native/linux.Dockerfile`) |
 
@@ -326,17 +343,23 @@ What goes into a bundle is chosen by environment variables. Each defaults to eve
 
 ### Release builds
 
-`tools/release.sh macos|windows|linux|web [VERSION]` builds what the [releases](https://github.com/n0madic/KopruluSector/releases)
+`tools/release.sh macos|windows|linux|web|android|ios [VERSION]` builds what the [releases](https://github.com/n0madic/KopruluSector/releases)
 hold: the game and `kp_convert` of one platform with no original data, in `dist/release/koprulu-<VERSION>-<platform>.zip`
-(`.tar.gz` on Linux), or the web player (`koprulu-<VERSION>-web.zip`: `index.html`, `koprulu.js`, `koprulu.wasm`, no
-converter). It needs the tools of the platform's build (macOS: a Mac with Xcode; Windows: mingw-w64 and NASM
+(`.tar.gz` on Linux), the web player (`koprulu-<VERSION>-web.zip`: `index.html`, `koprulu.js`, `koprulu.wasm`, no
+converter) or a phone's player (`koprulu-<VERSION>-android.zip` and `-ios.zip`: the APK or the IPA, no converter). It
+needs the tools of the platform's build (macOS: a Mac with Xcode; Windows: mingw-w64 and NASM
 on macOS or Linux; Linux: Docker, the build runs in Ubuntu 24.04's container so that the glibc it needs is 2.39; the
-web: Emscripten) and checks the result: no file outside the list of `tools/release_check.sh`, the libraries it links,
-the oldest macOS and glibc it needs, and that the program starts (the web player: that it fetches its core and holds
-no data file). The `release` workflow runs it for a `v*` tag and opens a draft release;
+web: Emscripten; Android: the SDK, NDK 29 and a JDK on a Mac or Linux, and the project's signing key, which the release
+workflow takes from the repository's secrets: `KOPRULU_KEYSTORE`, `KOPRULU_KEYSTORE_PASSWORD`, `KOPRULU_KEY_ALIAS`, or
+`KOPRULU_ANDROID_DEBUG_KEY=1` for a try that is not published; iOS: a Mac with Xcode, the IPA is not signed) and checks
+the result: no file outside the list of `tools/release_check.sh` (an APK or an IPA holds the fonts as its only data), the
+libraries it links, the oldest macOS and glibc it needs, and that the program starts (the web player: that it fetches its
+core and holds no data file; the APK: that its signature is the project's, whose certificate's SHA-256 is
+`tools/release/android-signing-cert.sha256`). The `release` workflow runs it for a `v*` tag and opens a draft release;
 a manual run of the workflow only builds the archives. The vector fonts are built into the program, and the game's
 icon, which `kp_convert icon` makes from `StarCraft.exe`, is not in a release
-([ADR 0029](docs/adr/0029-release-builds-without-data.md), [ADR 0030](docs/adr/0030-players-without-data-web.md)).
+([ADR 0029](docs/adr/0029-release-builds-without-data.md), [ADR 0030](docs/adr/0030-players-without-data-web.md),
+[ADR 0031](docs/adr/0031-phones-without-data.md)).
 
 ### Desktop build for development
 
@@ -407,8 +430,9 @@ tests.
 
 **Where do I get a build to play?** From the [releases](https://github.com/n0madic/KopruluSector/releases) for macOS
 (Apple silicon), Windows and Linux ([Quick start](#quick-start)); they carry no game data, you bring your own StarCraft.
-The web player is a release too (it needs your repack and `kp_convert serve`, [above](#quick-start)); phones and the other
-platforms are built from the source ([Build and run](#2-build-and-run)).
+The web player and the two phones' players are releases too (they need your repack: `kp_convert serve` for the web,
+`kp_convert package` or a folder for a phone, [above](#quick-start)); no one needs the Android SDK or Xcode to play. The
+other platforms are built from the source ([Build and run](#2-build-and-run)).
 
 **Which versions of StarCraft does it need?** StarCraft: Brood War 1.17.0.1 or StarCraft: Remastered. Other versions,
 1.16 included, are not supported: everything is built and checked against 1.17.0.1, and nothing else has been tried.
