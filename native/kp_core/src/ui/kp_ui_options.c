@@ -475,6 +475,9 @@ static int video_proc(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 					ui->controls[c].interact = gamma_slider;
 				} else if (id >= KP_VIDEO_ID_GRAPHICS && id < KP_VIDEO_ID_LAST + KP_VIDEO_GROUP_IDS) {
 					ui->controls[c].interact = video_option;
+				} else if (id == KP_VIDEO_ID_NOTE) {
+					/* no HD art in the data: the reason of the disabled choices */
+					if (!(ui->video_options.available & (KP_VIDEO_HAS_HD2 | KP_VIDEO_HAS_HD))) kp_ui_set_visible(ui, c, 1);
 				}
 			}
 			break;

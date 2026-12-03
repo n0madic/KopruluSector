@@ -1272,6 +1272,51 @@ static void the_languages_texts_fit(KpT *T)
 	kp_t_eq(T, lc.fresh, 0, "texts that do not fit, listed in " WIDTHS_REPORT " of:%s", "<locale>", lc.languages);
 }
 
+/* The video options' note (koprulu\video.bin's control KP_VIDEO_ID_NOTE: why the HD art is disabled) is one line, with
+ * no room for a second, so its text takes the label's width in the original's bitmap font, the widest (Text: Original;
+ * the vector text is narrower). The scan above cannot hold it: every label of that dialog is 14 high, a base cut there,
+ * which a language may keep. */
+#define VIDEO_DIALOG "koprulu\\video.bin"
+
+static void video_note_fits(KpT *T, KpUi *ui, const char *what)
+{
+	int32_t d, c, width, box;
+	const KpUiControl *k;
+	const uint8_t *text;
+	kp_ui_font_set(ui, 0); /* the glue's font set: the dialog's own */
+	d = kp_ui_load_dialog(ui, VIDEO_DIALOG);
+	if (d < 0) kp_t_fail(T, "%s: %s: %s", what, VIDEO_DIALOG, ui->error);
+	kp_ui_init_dialog(ui, d, NULL);
+	c = kp_ui_find_control(ui, d, KP_VIDEO_ID_NOTE);
+	if (c < 0) kp_t_fail(T, "%s: %s has no note", what, VIDEO_DIALOG);
+	k = &ui->controls[c];
+	text = k->text;
+	kp_t_ok(T, text != NULL && text[0] != 0, "%s: the note has its text", what);
+	ui->text.flags = k->text_format;
+	kp_ui_select_control_font(ui, k);
+	if (k->flags & KP_UI_NO_SPACING) ui->text.spacing = 0;
+	width = kp_ui_text_width(&ui->text, text);
+	(void)kp_ui_text_select_font(&ui->text, NULL, 0);
+	box = (int32_t)k->right - (int32_t)k->left + 1;
+	kp_t_log(T, "%s: the video note is %d wide, its label %d", what, (int)width, (int)box);
+	kp_t_ok(T, width <= box, "%s: the video note is %d wide, its label %d", what, (int)width, (int)box);
+	kp_ui_destroy_dialog(ui, d);
+}
+
+static void language_video_note(KpT *T, const Install *in, const char *locale, void *ctx)
+{
+	(void)ctx;
+	video_note_fits(T, real_language(T, in, locale), locale);
+}
+
+static void the_video_note_fits_its_label(KpT *T)
+{
+	Install in;
+	install(T, &in);
+	video_note_fits(T, ui_over(T, &in.d->ui), "enUS");
+	for_each_language(T, &in, "test_locale.video_note", language_video_note, NULL);
+}
+
 /* The main menu's buttons whose text is wider than its text box, in its font: a second line, which the game type popup
  * (gluGameMode, 140..499 x 140..339) covers when it opens over the menu (the user's report of ruRU's "Одиночная игра",
  * 2026-11-13). Their count, each named in the log. */
@@ -1898,6 +1943,7 @@ static const KpTest TESTS[] = {
 	{ "the_languages_text_is_valid_and_has_glyphs", the_languages_text_is_valid_and_has_glyphs, 0 },
 	{ "a_text_that_does_not_fit_is_told", a_text_that_does_not_fit_is_told, 0 },
 	{ "the_languages_texts_fit", the_languages_texts_fit, 0 },
+	{ "the_video_note_fits_its_label", the_video_note_fits_its_label, 0 },
 	{ "the_main_menus_texts_take_one_line", the_main_menus_texts_take_one_line, 0 },
 	{ "the_missions_texts_fit", the_missions_texts_fit, 0 },
 	{ "the_atlas_holds_the_supplement_at_scale_4", the_atlas_holds_the_supplement_at_scale_4, 0 },

@@ -413,6 +413,9 @@ enum { KP_RENDERER_GL, KP_RENDERER_GPU };                       /* the drawing's
 #define KP_VIDEO_ID_RENDERER 70 /* Auto, OpenGL, then SDL_GPU's (its text the host's API: gpu_name) */
 #define KP_VIDEO_ID_LAST KP_VIDEO_ID_RENDERER
 #define KP_VIDEO_GROUP_IDS 10 /* the IDs a group spans */
+/* The dialog's hidden note why the HD art, the animated water and the lighting are disabled: shown when the data has no
+ * HD variant (KP_VIDEO_HAS_HD2 and KP_VIDEO_HAS_HD both clear). Beyond the groups' IDs, so no option button's. */
+#define KP_VIDEO_ID_NOTE 80
 #define KP_VIDEO_CHOICE_ID(group, value) ((int16_t)((group) + 1 + (value)))
 typedef struct {
 	int8_t graphics, fog, water, font, lighting, renderer; /* KP_VIDEO_AUTO or the group's value */

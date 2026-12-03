@@ -82,6 +82,12 @@ class UiTest(unittest.TestCase):
         assert {w.identifier for w in widgets if w.type in (1, 2, 6)} == {0xFFFE, 0xFFFD, 1}
         for w in widgets[1:]:
             assert 0 <= w.rect[0] and w.rect[2] < root.size[0] and 0 <= w.rect[1] and w.rect[3] < root.size[1]
+        # the note 80 (why the HD choices are disabled), hidden until the host shows it, between the renderer's row
+        # and OK and Cancel
+        (note,) = [w for w in widgets if w.identifier == 80]
+        assert note.type == 10 and not note.flags & 0x8 and note.text is not None and note.text.startswith(b"HD art")
+        assert note.rect[1] > max(w.rect[3] for w in widgets if w.type == 3)
+        assert note.rect[3] < min(w.rect[1] for w in widgets if w.type in (1, 2))
 
     def test_the_language_dialog_and_the_main_menus_button(self):
         """koprulu\\language.bin: a glue popup of pDPopup.pcx's 360 x 200 with OK 1 and Cancel 3 where

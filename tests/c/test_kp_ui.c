@@ -4030,6 +4030,9 @@ static void video_options_set_and_revert(KpT *T)
 	kp_t_ok(T, !(m->ui->controls[video_control(m, 32)].flags & KP_UI_DISABLED), "HD (2x)'s water masks: animated water");
 	kp_t_ok(T, (m->ui->controls[video_control(m, 62)].flags & KP_UI_DISABLED) != 0, "the lighting disabled");
 	kp_t_ok(T, !(m->ui->controls[video_control(m, 61)].flags & KP_UI_DISABLED), "the sprites unlit offered");
+	kp_t_ok(T, video_control(m, KP_VIDEO_ID_NOTE) >= 0, "the note is in the dialog");
+	kp_t_ok(T, !(m->ui->controls[video_control(m, KP_VIDEO_ID_NOTE)].flags & KP_UI_VISIBLE),
+		"an HD variant in the data: no note");
 	serial = o->serial;
 	choose(m, 12);
 	kp_t_eq(T, o->graphics, KP_GRAPHICS_HD2, "HD (2x)");
@@ -4080,6 +4083,13 @@ static void video_options_set_and_revert(KpT *T)
 		&& (m->ui->controls[video_control(m, 71)].flags & KP_UI_DISABLED) != 0
 		&& (m->ui->controls[video_control(m, 72)].flags & KP_UI_DISABLED) != 0, "GL alone: the renderer disabled");
 	kp_t_eq_str(T, (const char *)m->ui->controls[video_control(m, 72)].text, "Vulkan", "the dialog's text");
+	kp_t_ok(T, (m->ui->controls[video_control(m, KP_VIDEO_ID_NOTE)].flags & KP_UI_VISIBLE) != 0,
+		"no HD variant: the note says why");
+	key(m, 0x43, 'c', 10); /* Cancel, and the dialog again with the x4 art alone: the note stays hidden */
+	o->available = KP_VIDEO_HAS_HD;
+	key(m, 0x56, 'v', 10);
+	kp_t_eq_str(T, modeless(m->ui, name, sizeof name), "koprulu\\video.bin", NULL);
+	kp_t_ok(T, !(m->ui->controls[video_control(m, KP_VIDEO_ID_NOTE)].flags & KP_UI_VISIBLE), "x4 art alone: no note");
 }
 
 /* Each options dialog alike: everything changed under it stays at its OK with its section committed, and goes back at
