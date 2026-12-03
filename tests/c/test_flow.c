@@ -113,6 +113,8 @@ typedef struct {
 	const char *watch;       /* the log's lines that hold this text are counted in watched (NULL: none) */
 	int watched;
 	int cursor_shown;        /* the interface's cursor drawn by the last frame */
+	int notices;             /* the messages the player was shown (a game that cannot start), the last one's text */
+	char notice[256];
 } Host;
 
 /* --- the host --- */
@@ -124,6 +126,13 @@ static void host_log(void *ctx, const char *line)
 	Host *H = (Host *)ctx;
 	snprintf(H->last_log, sizeof H->last_log, "%s", line);
 	if (H->watch && strstr(line, H->watch)) H->watched++;
+}
+
+static void host_notice(void *ctx, const char *text)
+{
+	Host *H = (Host *)ctx;
+	H->notices++;
+	snprintf(H->notice, sizeof H->notice, "%s", text);
 }
 
 static uint8_t *host_read(void *ctx, const char *path, size_t *size)
@@ -377,6 +386,7 @@ static Host *new_host(KpT *T)
 	h->save_profile = host_save_profile;
 	h->sync_files = host_sync_files;
 	h->quit = host_quit;
+	h->notice = host_notice;
 	h->mission_files = host_mission_files;
 	h->language_files = host_language_files;
 	h->pick_file = host_pick_file;
@@ -4277,6 +4287,8 @@ static void glue_mission_outside_the_catalog_leaves_nothing(KpT *T)
 	kp_t_eq(T, H->f.campaign.has_continue, 0, "no continuation");
 	kp_t_eq(T, H->builds, 0, NULL);
 	kp_t_ok(T, strstr(H->last_log, "no catalog mission") != NULL, "%s", H->last_log);
+	kp_t_eq(T, H->notices, 1, "the player is told");
+	kp_t_ok(T, strstr(H->notice, "cannot start") != NULL && strstr(H->notice, "no mission") != NULL, "%s", H->notice);
 }
 
 /* A game that does not start (its world fails) leaves no session, world, console or save waiting: the glue's main
@@ -4289,6 +4301,8 @@ static void start_that_fails_leaves_no_scene(KpT *T)
 	menus_end(H, KP_UI_MENU_MISSION, PROTOSS_ROOM, mission_row(H, EXPANSION_PROTOSS01), 0, 1);
 	in_menus(H, KP_GLUE_MAIN, "a failed start");
 	kp_t_eq(T, H->f.view.hud_on, 0, NULL);
+	kp_t_eq(T, H->notices, 1, "the player is told");
+	kp_t_ok(T, strstr(H->notice, EXPANSION_PROTOSS01) != NULL && strstr(H->notice, "cannot start") != NULL, "%s", H->notice);
 	play(H, EXPANSION_PROTOSS01);
 	save(H, "flowfail");
 	game_event(H, KP_EVENT_GAME_EXIT, KP_UI_EXIT_QUIT_MISSION, NULL);
@@ -4821,7 +4835,8 @@ static void mission_waits_for_its_files(KpT *T)
 	kp_t_ok(T, !H->f.game.waiting && !H->f.game.playing && H->f.game.session == NULL && !H->world, "no game");
 	kp_t_ok(T, strstr(H->last_log, "its group cannot be fetched") != NULL, "%s", H->last_log);
 	kp_t_eq(T, H->quits, 1, "the run ends");
-	/* the glue's: back at the main menu */
+	kp_t_eq(T, H->notices, 0, "no message: the log has it");
+	/* the glue's: back at the main menu, the player told why */
 	if (!(H = glue_host(T, 0))) return;
 	H->files_wait = 1;
 	H->files_fail = 1;
@@ -4831,6 +4846,9 @@ static void mission_waits_for_its_files(KpT *T)
 	in_menus(H, KP_GLUE_MAIN, "files that cannot be had");
 	kp_t_ok(T, strstr(H->last_log, "its group cannot be fetched") != NULL, "%s", H->last_log);
 	kp_t_eq(T, H->quits, 0, NULL);
+	kp_t_eq(T, H->notices, 1, "the player is told");
+	kp_t_ok(T, strstr(H->notice, EXPANSION_PROTOSS01) != NULL && strstr(H->notice, "its group cannot be fetched") != NULL, "%s",
+		H->notice);
 }
 
 /* A script's name resolved as the parse does it, with its argument. */

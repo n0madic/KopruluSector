@@ -634,6 +634,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 		char *pref = SDL_GetPrefPath(KP_APP_NAME, KP_APP_NAME);
 		snprintf(a->pref, sizeof a->pref, "%s", pref ? pref : "./");
 		SDL_free(pref);
+		/* the checks' (--headless) lines stay on stderr: nobody reads a file of them */
+		if (!a->flags.headless) kp_app_log_open(a->pref);
 	}
 #endif
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS) || defined(__EMSCRIPTEN__)
@@ -962,6 +964,7 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 		SDL_DestroyGPUDevice(m->app.gpu);
 	}
 	if (m->app.window) SDL_DestroyWindow(m->app.window);
+	kp_app_log_close();
 	free(m);
 #ifdef KP_EXIT_CODES
 	/* SDL's own end gives 0 or 1: a script's code needs the exit here, once SDL is shut down */

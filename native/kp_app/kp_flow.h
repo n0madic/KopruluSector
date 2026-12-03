@@ -120,6 +120,9 @@ typedef struct {
 	void (*save_profile)(void *ctx);
 	void (*sync_files)(void *ctx); /* the saves' files written (the web's IndexedDB) */
 	void (*quit)(void *ctx);       /* the program ends after this frame */
+	/* a message the player reads before the flow goes on (a game that cannot start, and why); it may wait for the player
+	 * to close it. NULL: none (the checks, a script, a program with no window) */
+	void (*notice)(void *ctx, const char *text);
 	/* the playing game's world (its presentation and drawing): built once its game started, freed with it; a frame's
 	 * after the steps (restart: a save was loaded, its state shown at once); the console's map of its tileset */
 	int (*world_build)(void *ctx, char *err, size_t err_size);

@@ -38,6 +38,22 @@ static void host_sync_files(void *ctx) { kp_app_sync_files((KpApp *)ctx); }
 
 static void host_quit(void *ctx) { ((KpApp *)ctx)->quit = 1; }
 
+/* A message the player closes (a game that cannot start): a box over the window, with the log file's place where the
+ * player can open it. None for the checks (--headless) and a script's run, where nobody is there to close it. */
+static void host_notice(void *ctx, const char *text)
+{
+	KpApp *a = (KpApp *)ctx;
+	char message[1024];
+	const char *log = kp_app_log_path();
+	if (a->flags.headless || a->script) return;
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+	log = NULL; /* the app's private folder: no way to open it from the phone */
+#endif
+	if (log) snprintf(message, sizeof message, "%s\n\nThe log: %s", text, log);
+	else snprintf(message, sizeof message, "%s", text);
+	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, KP_APP_TITLE, message, a->window);
+}
+
 #if defined(SDL_PLATFORM_ANDROID)
 /* the Wi-Fi multicast lock while the LAN provider's sockets are open: without it a phone may drop the broadcasts of
  * the game list (tools/native/android_app.sh's kpMulticastLock) */
@@ -285,6 +301,7 @@ static void flow_setup(KpApp *a)
 	h->save_profile = host_save_profile;
 	h->sync_files = host_sync_files;
 	h->quit = host_quit;
+	h->notice = host_notice;
 	h->world_build = host_world_build;
 	h->world_free = host_world_free;
 	h->world_frame = host_world_frame;

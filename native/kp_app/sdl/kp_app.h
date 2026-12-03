@@ -363,6 +363,13 @@ struct KpApp {
 	uint64_t clock_frames;
 };
 
+/* kp_app_log.c: SDL_Log's lines also kept in koprulu.log of the profile's folder dir (the run before it koprulu.log.old):
+ * 0, or -1 when the file cannot be made (the lines go to SDL's own output only). The file's path while it is open, else
+ * NULL. Closed at the end. The web has none (its console is the log). */
+int kp_app_log_open(const char *dir);
+const char *kp_app_log_path(void);
+void kp_app_log_close(void);
+
 /* kp_app_files.c: the data files and the preferences */
 uint8_t *kp_app_read(KpApp *a, const char *path, size_t *size);
 /* Whether a file of the data is there (it opens), unread. */

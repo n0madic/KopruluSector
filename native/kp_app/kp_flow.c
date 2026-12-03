@@ -1159,16 +1159,31 @@ int kp_flow_start_mission(KpFlow *f, int index, char *err, size_t err_size)
 	return start_current(f, ready, err, err_size);
 }
 
+/* The player told that a game cannot start, once the glue is back at its main menu (the log has the line already); the
+ * host may keep the frame until the player has read it. */
+static void start_notice(KpFlow *f, const char *what, const char *why)
+{
+	char text[LOG_LINE];
+	if (!f->host.notice) return;
+	snprintf(text, sizeof text, "%s cannot start: %s", what, why);
+	f->host.notice(f->host.ctx, text);
+}
+
 /* A mission waiting for its files: started once they came; one that cannot start says why, the glue back at its main
  * menu (a run of --mission with no glue ends, as a start that fails at once does). */
 static void mission_wait(KpFlow *f)
 {
 	char err[512];
-	int ready = f->host.mission_files(f->host.ctx, &f->data->missions[f->game.current], err, sizeof err);
+	const KpDataMission *m = &f->data->missions[f->game.current];
+	int ready = f->host.mission_files(f->host.ctx, m, err, sizeof err);
 	if (ready == 0 || start_current(f, ready, err, sizeof err) == 0) return;
-	kp_flow_say(f, "play %s: %s", f->data->missions[f->game.current].name, err);
-	if (f->glue_on) kp_glue_menus(&f->glue, KP_GLUE_MAIN);
-	else f->host.quit(f->host.ctx);
+	kp_flow_say(f, "play %s: %s", m->name, err);
+	if (f->glue_on) {
+		kp_glue_menus(&f->glue, KP_GLUE_MAIN);
+		start_notice(f, m->name, err);
+	} else {
+		f->host.quit(f->host.ctx);
+	}
 }
 
 /* --- the saves --- */
@@ -1851,6 +1866,7 @@ static void start_glue_game(KpFlow *f, int64_t key, int state)
 			if (kp_flow_start_mission(f, k, err, sizeof err) != 0) {
 				kp_flow_say(f, "glue: %s", err);
 				kp_glue_menus(&f->glue, KP_GLUE_MAIN);
+				start_notice(f, f->data->missions[k].name, err);
 			}
 			return;
 		}
@@ -1859,6 +1875,8 @@ static void start_glue_game(KpFlow *f, int64_t key, int state)
 	/* as a start that fails: nothing of the game before stays (its scene, the continuation score_next made of it) */
 	leave_scene(f, LEAVE_PLAYING | LEAVE_RUN);
 	kp_glue_menus(&f->glue, KP_GLUE_MAIN);
+	snprintf(err, sizeof err, "the data has no mission %lld", (long long)key);
+	start_notice(f, "The game", err);
 }
 
 /* A game's end (LEAVE_GAME: a custom map's archive closed as EndGame 0x443db0 closes it, which Windows needs to replace
