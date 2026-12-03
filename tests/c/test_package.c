@@ -417,8 +417,12 @@ static KpApkKey test_key(KpT *T, int seed)
 static void flip(KpT *T, const char *path, uint64_t at)
 {
 	FILE *f = fopen(path, "r+b");
-	int c;
-	kp_t_ok(T, f && kp_fs_seek(f, at) == 0 && (c = fgetc(f)) != EOF, "%s is open", path);
+	int c = EOF, read = f && kp_fs_seek(f, at) == 0 && (c = fgetc(f)) != EOF;
+	kp_t_ok(T, read, "a byte of %s read", path);
+	if (!read) {
+		if (f) fclose(f);
+		return;
+	}
 	kp_t_ok(T, kp_fs_seek(f, at) == 0 && fputc(c ^ 1, f) != EOF && fclose(f) == 0, "a byte of %s flipped", path);
 }
 
