@@ -35,7 +35,8 @@ Every file profile `bw-1.17.0.1`'s conversion reads (4,376, recorded with `scr-m
 | 173 glue and console PCX | `SD/…/*.DDS`, uncompressed RGBA; the palette from a present PCX of the same screen (171) | 154 exact by rule (alpha 0 → index 0, duplicate colours → the lowest index); the others equal in colour only (full-screen backgrounds with duplicate palette colours) or cropped (consoles, 188 rows of 480) |
 | 6 `rez\*.tbl` | `rez/stat_txt.tbl` (its first 1,539 of 1,547 strings identical, the last 8, replay labels, missing); the others only as `SD/rez/*.xml`, `.json`, `.txt` with string ids | not in TBL order, and edited (typo fixes) |
 | 69 `rez\*.bin` dialogs | `SD/rez/*.ui.json` for 68 | the JSON lacks the +0x36 words (154 widgets), type 14's extra words (86), the SMK nodes (20) and the shared bitmaps; 23 dialogs have another widget count |
-| 25 glue `Dlg.grp`/`arrow.grp`, `conover`, `pbrfull` | `*.dds.grp`, DDS in DXT1/DXT5 | lossy |
+| 25 glue `Dlg.grp`/`arrow.grp`, `conover` | `*.dds.grp`, DDS in DXT1/DXT5 | lossy |
+| 3 `game\<race>pbrfull.pcx` | `SD/game/<race>pbrfull.dds` (DXT1): only the bar's cells, drawn by Remastered over the empty bar | derived exactly over `pbrempt.pcx`, the empty bar (2026-12-05, issue #10; [ADR 0013](../adr/0013-remastered-data-source-and-hd.md)) |
 | 549 SMK (portraits, glue movies) | `SD/…/*.webm` (VP9 `gbrp`, VP8 with alpha) | lossy (largest error 43 of 255 per channel) |
 | 20 music WAVs, 654 mission WAVs | `SD/music`, `SD/campaign` | re-recorded or slightly altered PCM |
 | StarCraft.exe's requirement tables and VCOD resource | none (code encrypted) | kept in `defs/` |

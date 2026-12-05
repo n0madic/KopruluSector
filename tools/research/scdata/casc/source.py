@@ -62,6 +62,11 @@ MOVED = {
 # Original GRPs Remastered dropped, rebuilt from another GRP drawn with another palette: the glue's arrow cursors
 # are the game's (cursor\\arrow.grp, in the game palette) in each glue palette.
 REMAPPED = {"arrow.grp": ("cursor\\arrow.grp", "tileset\\badlands.wpe")}
+# A race's full progress bar (game\<race>pbrfull.pcx): Remastered's SD art holds only the bar's cells, which it draws
+# over the empty bar, but 1.17's PCX is the empty bar with the cells, which DrawStatusProgressBar 0x4a1c70 blits opaque
+# over the empty one: the pixels the cells leave transparent are the empty bar's (kp_res_scr.c's bar_under).
+BAR_FULL = re.compile(r"^game/([a-z])pbrfull$")
+BAR_EMPTY = "game\\{}pbrempt.pcx"
 # Tileset files Remastered grows by appending records: the original is the prefix of the manifest's size.
 GROWN = (".cv5", ".vf4", ".vr4")
 VX4EX = ".vx4ex"  # `.vx4`'s 16-bit minitile references widened to 32 bits
@@ -307,14 +312,25 @@ class ScrSource:
     def _judged(entry: Entry, data: bytes) -> str:
         return "derived" if _sha(data) == entry.sha256 else "approximation"
 
+    def _under(self, name: str, palette: Colours, size: tuple[int, int]) -> bytes | None:
+        """The indices of the PCX `name` when it reads in that palette and size (kp_res_scr.c's fill_under)."""
+        try:
+            _, data = self.read(name)
+        except SourceError:
+            return None
+        image = pcx.decode(data)
+        return image.pixels if image.palette == palette and (image.width, image.height) == size else None
+
     def _remake_pcx(self, stem: str, entry: Entry) -> tuple[str, str, bytes] | None:
         found = self._first([p + stem + ".dds" for p in ("SD/", "")])
         palette = self._palette(entry)
         if found is None or palette is None:
             return None
+        size = tuple(entry.extras["size"])
         try:
-            data = rebuild.pcx_from_dds(found[1], tuple(entry.extras["size"]), palette,
-                                        bytes.fromhex(entry.extras["header"]))
+            bar = BAR_FULL.match(stem)
+            under = self._under(BAR_EMPTY.format(bar.group(1)), palette, size) if bar else None
+            data = rebuild.pcx_from_dds(found[1], size, palette, bytes.fromhex(entry.extras["header"]), under)
         except dds.DdsError as exc:
             log.debug("%s: %s", found[0], exc)
             return None

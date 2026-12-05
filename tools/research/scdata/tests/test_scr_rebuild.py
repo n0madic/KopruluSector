@@ -110,6 +110,12 @@ class RebuildTest(unittest.TestCase):
         assert image.pixels == bytes([0, 0, 0, 5, 5, 5]) and image.palette == PALETTE
         assert data[12:16] == header[:4] and data[68:70] == header[4:]
 
+    def test_pcx_over_a_picture_keeps_its_pixels_where_the_image_is_transparent(self):
+        # a progress bar's cells over the empty bar (source.py BAR_FULL): the rows above and alpha 0 are the empty's
+        rgba = bytes([5, 5, 5, 255, 0, 0, 0, 0, 7, 7, 7, 255])
+        data = rebuild.pcx_from_dds(dds_rgba(3, 1, rgba), (3, 2), PALETTE, bytes(6), under=bytes([1, 2, 3, 4, 9, 6]))
+        assert pcx.decode(data).pixels == bytes([1, 2, 3, 5, 9, 7])
+
     def test_fit_modes(self):
         assert rebuild.fit_mode(4, 2, 2, 1) == rebuild.FIT_SAMPLE and rebuild.fits(4, 2, 2, 1)
         assert rebuild.fit_mode(4, 4, 3, 3) == rebuild.FIT_CROP  # block padding cut

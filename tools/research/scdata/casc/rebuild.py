@@ -83,11 +83,17 @@ def fit(image: dds.Image, width: int, height: int) -> tuple[dds.Image, int]:
     return dds.Image(w, h, px), height - h
 
 
-def pcx_from_dds(dds_file: bytes, size: tuple[int, int], palette: Colours, header: bytes) -> bytes:
-    """The PCX of `size` from Remastered's image of it (rows above a shorter image are transparent)."""
+def pcx_from_dds(dds_file: bytes, size: tuple[int, int], palette: Colours, header: bytes,
+                 under: bytes | None = None) -> bytes:
+    """The PCX of `size` from Remastered's image of it (rows above a shorter image are transparent); with `under`
+    (the indices of a picture of that size and palette), the pixels the image leaves transparent are under's."""
     width, height = size
     image, above = fit(dds.decode(dds_file), width, height)
     pixels = bytes(width * above) + indices(image, palette)
+    if under is not None:
+        start = width * above
+        pixels = under[:start] + bytes(under[start + i] if a == 0 else p
+                                       for i, (p, a) in enumerate(zip(pixels[start:], image.rgba[3::4])))
     return pcx_file(width, height, pixels, palette, header)
 
 

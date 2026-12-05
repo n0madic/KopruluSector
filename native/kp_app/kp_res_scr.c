@@ -12,6 +12,7 @@
 #include "kp_sha256.h"
 #include "kp_smk.h"
 #include "kp_text.h"
+#include "kp_ui_data.h"
 #include "kp_webm.h"
 #include "zlib.h"
 
@@ -30,6 +31,10 @@
 #define REMAPPED_GRP "cursor\\arrow.grp"
 #define REMAPPED_WPE "tileset\\badlands.wpe"
 #define RC3_SUFFIX "/rc3.xml"
+/* A race's progress bars: game\<race>pbrfull.pcx drawn over game\<race>pbrempt.pcx (bar_under) */
+#define BAR_FOLDER "game/"
+#define BAR_FULL "pbrfull.pcx"
+#define BAR_EMPTY "pbrempt.pcx"
 
 typedef struct {
 	const char *s;
@@ -589,6 +594,44 @@ static void plane_hash(uint32_t w, uint32_t h, const uint8_t *plane, size_t size
 
 /* --- the rebuilds --- */
 
+/* A race's full progress bar (game\<race>pbrfull.pcx): Remastered's SD art holds only the bar's cells, which it draws
+ * over the empty bar, but 1.17's PCX is the empty bar with the cells, which DrawStatusProgressBar 0x4a1c70 blits opaque
+ * over the empty one; the empty bar (game\<race>pbrempt.pcx) is the name written to under. 0 for another file. */
+static int bar_under(const char *key, char *under, size_t size)
+{
+	const char *base = strrchr(key, '/');
+	size_t folder = strlen(BAR_FOLDER);
+	if (strncmp(key, BAR_FOLDER, folder) != 0 || base != key + folder - 1 || base[1] == 0
+		|| strcmp(base + 2, BAR_FULL) != 0)
+		return 0;
+	snprintf(under, size, "%s%c%s", BAR_FOLDER, base[1], BAR_EMPTY);
+	return 1;
+}
+
+/* The w x h pixels Remastered's image im leaves transparent (alpha 0; the image holds the rows from `above` down)
+ * taken from the PCX under, read through kp_res in the same size and palette: 0, -1 (pixels unchanged). */
+static int fill_under(KpRes *r, const char *under, const KpScrImage *im, uint32_t w, uint32_t h, uint32_t above,
+	const uint8_t palette[768], uint8_t *pixels)
+{
+	char err[8];
+	size_t size = 0, i, n = (size_t)im->width * im->height;
+	int32_t bw = 0, bh = 0;
+	uint8_t under_palette[768], *data = kp_res_read(r, under, &size, NULL, err, sizeof err), *below = NULL;
+	if (data && kp_scr_pcx_palette(data, size, under_palette) == 0 && memcmp(under_palette, palette, 768) == 0)
+		below = kp_ui_pcx_pixels(data, size, &bw, &bh);
+	free(data);
+	if (!below || (uint32_t)bw != w || (uint32_t)bh != h || im->width != w) {
+		free(below);
+		return -1;
+	}
+	memcpy(pixels, below, (size_t)w * above);
+	for (i = 0; i < n; i++) {
+		if (im->rgba[4 * i + 3] == 0) pixels[(size_t)w * above + i] = below[(size_t)w * above + i];
+	}
+	free(below);
+	return 0;
+}
+
 static uint8_t *remake_pcx(KpRes *r, KpResScr *s, KpCasc *casc, const char *key, const PcxEntry *e,
 	const KpDefsInput *in, size_t *size, KpResStatus *status, char *source, uint8_t palette[768])
 {
@@ -598,7 +641,7 @@ static uint8_t *remake_pcx(KpRes *r, KpResScr *s, KpCasc *casc, const char *key,
 	KpScrImage im;
 	KpIndexMap map;
 	uint32_t above;
-	char why[KP_SCR_ERR];
+	char why[KP_SCR_ERR], under[NAME_MAX_LEN];
 	int no_palette = palette_for(r, s, key, e->group, palette) != 0; /* looked up either way, as source.py does */
 	if (!dds || no_palette) {
 		free(dds);
@@ -613,6 +656,7 @@ static uint8_t *remake_pcx(KpRes *r, KpResScr *s, KpCasc *casc, const char *key,
 	}
 	free(dds);
 	kp_scr_indices(&im, &map, pixels + (size_t)e->w * above);
+	if (bar_under(key, under, sizeof under)) fill_under(r, under, &im, e->w, e->h, above, palette, pixels);
 	kp_index_map_free(&map);
 	kp_scr_image_free(&im);
 	out = kp_scr_pcx(e->w, e->h, pixels, palette, e->header, size);

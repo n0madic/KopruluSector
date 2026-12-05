@@ -1239,9 +1239,10 @@ static void res_reads_the_remastered_install(KpT *T)
 {
 	KpRes *r = kp_t_install(T, "KP_TEST_SCR");
 	KpResStatus st;
-	char err[1024];
+	char err[1024], name[32];
 	size_t size;
 	uint8_t *b;
+	int k;
 	kp_t_eq(T, kp_res_install(r), KP_RES_SOURCE_CASC, "a Remastered install");
 	kp_t_eq(T, kp_res_origin(r), KP_RES_SOURCE_CASC, "its files");
 	b = kp_res_read(r, "arr\\units.dat", &size, &st, err, sizeof err);
@@ -1256,6 +1257,12 @@ static void res_reads_the_remastered_install(KpT *T)
 	b = kp_res_read(r, "files\\font\\font8.fnt", &size, &st, err, sizeof err);
 	kp_t_ok(T, b != NULL && st == KP_RES_EXACT, "a moved font: %s (%s)", err, kp_res_status_name(st));
 	free(b);
+	for (k = 0; k < 3; k++) { /* Remastered's full bar holds only the cells: 1.17's draws them over the empty bar */
+		snprintf(name, sizeof name, "game\\%cpbrfull.pcx", "ztp"[k]);
+		b = kp_res_read(r, name, &size, &st, err, sizeof err);
+		kp_t_ok(T, b != NULL && st == KP_RES_DERIVED, "%s: %s (%s)", name, err, kp_res_status_name(st));
+		free(b);
+	}
 	kp_t_eq(T, (int64_t)strlen(kp_res_text_locale(r)), 4, "its text locale: %s", kp_res_text_locale(r));
 	snprintf(err, sizeof err, "locales/%s/Assets/Smk/starintr.srt", kp_res_text_locale(r));
 	kp_t_ok(T, kp_res_raw_held(r, err), "it holds that language's files: %s", err);
