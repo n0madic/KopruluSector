@@ -2,7 +2,7 @@
  * The world images' data (ADR 0002, composition by depth rank in ADR 0006): once per tick the draw list goes into one
  * RGBA32F texture that every family's pass reads (WORLD_VS_COMMON in native/kp_gfx/kp_gfx_shaders.c), each image with
  * the remap or table row of its draw method:
- *   data[2 slot]     = (x, y, x - previous x, y - previous y) in 1/256 world pixels
+ *   data[2 slot]     = (x, y, 0, 0): the tick's position in 1/256 world pixels
  *   data[2 slot + 1] = ((frame * KINDS + kind) * 2 + hflip, rank, row, layer)
  * Each family owns a fixed slot range; an image keeps its slot while it stays in the family, so a still image
  * changes nothing. A slot not written during a tick is freed and draws nothing (the empty frame, layer 0). After the
@@ -128,8 +128,6 @@ int kp_image_data_put(KpImageData *d, const KpDrawItem *it, int32_t row, int32_t
 	o = (size_t)slot * 8;
 	write_value(d, o, (float)it->x256);
 	write_value(d, o + 1, (float)it->y256);
-	write_value(d, o + 2, (float)(it->x256 - it->px256));
-	write_value(d, o + 3, (float)(it->y256 - it->py256));
 	write_value(d, o + 4, (float)((it->frame * KP_DRAW_KINDS + it->kind) * 2 + (it->flip ? 1 : 0)));
 	write_value(d, o + 5, (float)it->rank);
 	write_value(d, o + 6, (float)row);

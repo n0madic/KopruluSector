@@ -127,7 +127,7 @@ typedef struct {
 	 * after the steps (restart: a save was loaded, its state shown at once); the console's map of its tileset */
 	int (*world_build)(void *ctx, char *err, size_t err_size);
 	void (*world_free)(void *ctx);
-	void (*world_frame)(void *ctx, int ticks, double fraction, int restart);
+	void (*world_frame)(void *ctx, int ticks, int restart);
 	void (*hud_map)(void *ctx, KpHudMap *m);
 	/* the interface: a new one (its cursor), a canvas before it is composed and once it is (NULL: none this frame), the
 	 * interface's cursor over the frame (ui NULL: none), the pointer a console frame follows (KP_HUD_POINTER_*, its

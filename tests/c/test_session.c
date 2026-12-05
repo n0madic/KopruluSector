@@ -31,9 +31,8 @@ static KpClock clock_new(int speed, int max_catchup)
 static void clock_fastest_steps_at_42ms(KpT *T)
 {
 	KpClock c = clock_new(0, 0);
-	double a;
 	int total = 0, k;
-	for (k = 0; k < 600; k++) total += kp_clock_advance(&c, 1.0 / 60, &a); /* 10 s at 60 Hz */
+	for (k = 0; k < 600; k++) total += kp_clock_advance(&c, 1.0 / 60); /* 10 s at 60 Hz */
 	kp_t_eq(T, total, 10000 / 42, NULL);
 	kp_t_ok(T, c.dropped_ms == 0, "nothing dropped");
 }
@@ -57,63 +56,59 @@ static void clock_speed_table(KpT *T)
 	kp_t_eq(T, kp_clock_step_ms(&c), 42, "below 1 is 1");
 }
 
-static void clock_interpolation_fraction(KpT *T)
+/* A frame's time short of a step is kept for the next frame (the world stays drawn as the last step left it). */
+static void clock_keeps_the_rest_of_a_step(KpT *T)
 {
 	KpClock c = clock_new(0, 0);
-	double a;
-	kp_t_eq(T, kp_clock_advance(&c, 0.021, &a), 0, NULL);
-	kp_t_ok(T, fabs(a - 0.5) < 1e-9, "half a step");
-	kp_t_eq(T, kp_clock_advance(&c, 0.042, &a), 1, NULL);
-	kp_t_ok(T, fabs(a - 0.5) < 1e-9, "half a step again");
+	kp_t_eq(T, kp_clock_advance(&c, 0.021), 0, NULL);
+	kp_t_ok(T, fabs(c.accumulator_ms - 21) < 1e-9, "half a step kept (%.3f)", c.accumulator_ms);
+	kp_t_eq(T, kp_clock_advance(&c, 0.042), 1, NULL);
+	kp_t_ok(T, fabs(c.accumulator_ms - 21) < 1e-9, "half a step again (%.3f)", c.accumulator_ms);
 }
 
 static void clock_catch_up_is_bounded(KpT *T)
 {
 	KpClock c = clock_new(0, 4);
-	double a;
-	kp_t_eq(T, kp_clock_advance(&c, 2.0, &a), 4, "a 2 s stall");
+	kp_t_eq(T, kp_clock_advance(&c, 2.0), 4, "a 2 s stall");
 	kp_t_ok(T, c.accumulator_ms < 42, "backlog beyond the limit is dropped");
 	kp_t_ok(T, c.dropped_ms > 0, "dropped");
-	kp_t_eq(T, kp_clock_advance(&c, 0, &a), 0, NULL);
+	kp_t_eq(T, kp_clock_advance(&c, 0), 0, NULL);
 }
 
 static void clock_suspend_discards_background_time(KpT *T)
 {
 	KpClock c = clock_new(0, 0);
-	double a;
-	kp_clock_advance(&c, 0.030, &a);
+	kp_clock_advance(&c, 0.030);
 	kp_clock_pause(&c);
-	kp_t_eq(T, kp_clock_advance(&c, 30, &a), 0, "frames while suspended do nothing");
+	kp_t_eq(T, kp_clock_advance(&c, 30), 0, "frames while suspended do nothing");
 	kp_clock_resume(&c);
 	kp_t_ok(T, c.accumulator_ms == 0, "the accumulator is reset");
-	kp_t_eq(T, kp_clock_advance(&c, 0.041, &a), 0, NULL);
-	kp_t_eq(T, kp_clock_advance(&c, 0.001, &a), 1, NULL);
+	kp_t_eq(T, kp_clock_advance(&c, 0.041), 0, NULL);
+	kp_t_eq(T, kp_clock_advance(&c, 0.001), 1, NULL);
 	kp_t_eq(T, c.resets, 1, NULL);
 }
 
 static void clock_wall_reference_resets_on_resume(KpT *T)
 {
 	KpClock c = clock_new(0, 0);
-	double a;
-	kp_t_eq(T, kp_clock_advance_wall(&c, 100.0, &a), 0, "the first call only sets the reference");
-	kp_t_eq(T, kp_clock_advance_wall(&c, 100.042, &a), 1, NULL);
+	kp_t_eq(T, kp_clock_advance_wall(&c, 100.0), 0, "the first call only sets the reference");
+	kp_t_eq(T, kp_clock_advance_wall(&c, 100.042), 1, NULL);
 	kp_clock_pause(&c);
-	kp_t_eq(T, kp_clock_advance_wall(&c, 103.0, &a), 0, NULL);
+	kp_t_eq(T, kp_clock_advance_wall(&c, 103.0), 0, NULL);
 	kp_clock_resume(&c);
-	kp_t_eq(T, kp_clock_advance_wall(&c, 103.5, &a), 0, "the 3 s in the background are not replayed");
-	kp_t_eq(T, kp_clock_advance_wall(&c, 103.542, &a), 1, NULL);
+	kp_t_eq(T, kp_clock_advance_wall(&c, 103.5), 0, "the 3 s in the background are not replayed");
+	kp_t_eq(T, kp_clock_advance_wall(&c, 103.542), 1, NULL);
 	kp_t_ok(T, c.dropped_ms == 0, "nothing dropped");
 }
 
 static void clock_window_events(KpT *T)
 {
 	KpClock c = clock_new(0, 0);
-	double a;
 	kp_clock_on_window(&c, KP_WINDOW_FOCUS_LOST, 0);
 	kp_t_ok(T, !kp_clock_stopped(&c), "a desktop keeps running without the focus");
 	kp_clock_on_window(&c, KP_WINDOW_ICONIFIED, 0);
 	kp_t_ok(T, kp_clock_stopped(&c), "iconified");
-	kp_t_eq(T, kp_clock_advance(&c, 1, &a), 0, "no steps while iconified");
+	kp_t_eq(T, kp_clock_advance(&c, 1), 0, "no steps while iconified");
 	kp_clock_on_window(&c, KP_WINDOW_DEICONIFIED, 0);
 	kp_t_ok(T, !kp_clock_stopped(&c) && c.resets == 1, "back, the time away discarded");
 	kp_clock_on_window(&c, KP_WINDOW_FOCUS_GAINED, 0);
@@ -135,40 +130,33 @@ static void clock_window_events(KpT *T)
 static void clock_negative_dt_ignored(KpT *T)
 {
 	KpClock c = clock_new(0, 0);
-	double a;
-	kp_t_eq(T, kp_clock_advance(&c, -1, &a), 0, NULL);
+	kp_t_eq(T, kp_clock_advance(&c, -1), 0, NULL);
 	kp_t_ok(T, c.accumulator_ms == 0, "no time");
 }
 
 /* PollTurn 0x444cc0's pacing once a network game's turn came after a wait (kp_clock_after_wait): a wait under
- * KP_CLOCK_SHORT_WAIT_MS puts the next step half a step later, a longer one half a turn from the turn's arrival; while
- * the step is put later the interpolation stays at the last step (0, never below: the world drawn moving back). */
+ * KP_CLOCK_SHORT_WAIT_MS puts the next step half a step later, a longer one half a turn from the turn's arrival. */
 static void clock_after_a_turns_wait(KpT *T)
 {
 	enum { LONG_TURN = 5 }; /* frames per turn past 2: half a turn is longer than a step */
 	KpClock c = clock_new(0, 0);
 	const int32_t step = kp_clock_step_ms(&c);
-	double a;
-	kp_t_eq(T, kp_clock_advance(&c, 0.010, &a), 0, NULL);
+	kp_t_eq(T, kp_clock_advance(&c, 0.010), 0, NULL);
 	kp_clock_after_wait(&c, KP_CLOCK_SHORT_WAIT_MS - 1, 2);
 	kp_t_ok(T, fabs(c.accumulator_ms - (10.0 - step / 2)) < 1e-9, "a short wait: half a step later (%.3f)",
 		c.accumulator_ms);
-	kp_t_ok(T, kp_clock_alpha(&c) == 0, "the last step's state while the next is put later");
-	kp_t_eq(T, kp_clock_advance(&c, 0.010, &a), 0, NULL);
-	kp_t_ok(T, a == 0, "no fraction below 0 (%.3f)", a);
-	kp_t_eq(T, kp_clock_advance(&c, (double)step / 1000, &a), 0, "a step's time is not enough");
-	kp_t_eq(T, kp_clock_advance(&c, 0.002, &a), 1, "the step half a step later");
+	kp_t_eq(T, kp_clock_advance(&c, 0.010), 0, NULL);
+	kp_t_eq(T, kp_clock_advance(&c, (double)step / 1000), 0, "a step's time is not enough");
+	kp_t_eq(T, kp_clock_advance(&c, 0.002), 1, "the step half a step later");
 	kp_clock_after_wait(&c, KP_CLOCK_SHORT_WAIT_MS, 1);
 	kp_t_ok(T, fabs(c.accumulator_ms - (step - step / 2)) < 1e-9, "a long wait of a one-frame turn: half a step from now");
 	kp_clock_after_wait(&c, 2 * KP_CLOCK_SHORT_WAIT_MS, LONG_TURN);
 	kp_t_ok(T, fabs(c.accumulator_ms - (step - LONG_TURN * step / 2)) < 1e-9, "a long wait: half a turn from now (%.3f)",
 		c.accumulator_ms);
-	kp_t_eq(T, kp_clock_advance_wall(&c, 100.0, &a), 0, "the wall's reference");
-	kp_t_ok(T, a == 0, "no fraction below 0 at the wall's first call (%.3f)", a);
-	kp_t_eq(T, kp_clock_advance(&c, (double)(LONG_TURN * step / 2 - step - 1) / 1000, &a), 0, NULL);
-	kp_t_ok(T, a == 0, "still the last step's state (%.3f)", a);
-	kp_t_eq(T, kp_clock_advance(&c, (double)step / 1000, &a), 0, "not before half a turn");
-	kp_t_eq(T, kp_clock_advance(&c, 0.002, &a), 1, "the step half a turn after the turn");
+	kp_t_eq(T, kp_clock_advance_wall(&c, 100.0), 0, "the wall's reference");
+	kp_t_eq(T, kp_clock_advance(&c, (double)(LONG_TURN * step / 2 - step - 1) / 1000), 0, NULL);
+	kp_t_eq(T, kp_clock_advance(&c, (double)step / 1000), 0, "not before half a turn");
+	kp_t_eq(T, kp_clock_advance(&c, 0.002), 1, "the step half a turn after the turn");
 }
 
 /* --- the session over a real game --- */
@@ -488,19 +476,18 @@ static void session_guard_stops_the_game(KpT *T)
 static void session_wall_clock_runs_the_steps(KpT *T)
 {
 	KpSession *s;
-	double a;
 	if (!ready(T)) return;
 	s = session(T, NULL);
-	kp_t_eq(T, kp_session_advance(s, 100, &a, NULL), 0, "the first call sets the reference");
-	kp_t_eq(T, kp_session_advance(s, 100 + 3.5 * 0.042, &a, NULL), 3, NULL);
-	kp_t_ok(T, fabs(a - 0.5) < 1e-6, "the fraction");
+	kp_t_eq(T, kp_session_advance(s, 100, NULL), 0, "the first call sets the reference");
+	kp_t_eq(T, kp_session_advance(s, 100 + 3.5 * 0.042, NULL), 3, NULL);
+	kp_t_ok(T, fabs(s->clock.accumulator_ms - 21) < 1e-6, "half a step kept (%.3f)", s->clock.accumulator_ms);
 	kp_t_eq(T, s->tick, 3, NULL);
-	kp_t_eq(T, kp_session_advance(s, 200, &a, NULL), s->clock.max_catchup, "the catch-up limit");
+	kp_t_eq(T, kp_session_advance(s, 200, NULL), s->clock.max_catchup, "the catch-up limit");
 	kp_session_pause(s);
-	kp_t_eq(T, kp_session_advance(s, 300, &a, NULL), 0, "paused");
+	kp_t_eq(T, kp_session_advance(s, 300, NULL), 0, "paused");
 	kp_session_resume(s);
-	kp_t_eq(T, kp_session_advance(s, 400, &a, NULL), 0, "the time away is dropped");
-	kp_t_eq(T, kp_session_advance(s, 400 + 1.5 * 0.042, &a, NULL), 1, NULL);
+	kp_t_eq(T, kp_session_advance(s, 400, NULL), 0, "the time away is dropped");
+	kp_t_eq(T, kp_session_advance(s, 400 + 1.5 * 0.042, NULL), 1, NULL);
 }
 
 static void session_a_loaded_save_continues_as_the_saved_game(KpT *T)
@@ -2471,7 +2458,7 @@ static const KpTest TESTS[] = {
 	{ "seats_stop_at_a_difference", seats_stop_at_a_difference, 0 },
 	{ "clock_fastest_steps_at_42ms", clock_fastest_steps_at_42ms, 0 },
 	{ "clock_speed_table", clock_speed_table, 0 },
-	{ "clock_interpolation_fraction", clock_interpolation_fraction, 0 },
+	{ "clock_keeps_the_rest_of_a_step", clock_keeps_the_rest_of_a_step, 0 },
 	{ "clock_catch_up_is_bounded", clock_catch_up_is_bounded, 0 },
 	{ "clock_suspend_discards_background_time", clock_suspend_discards_background_time, 0 },
 	{ "clock_wall_reference_resets_on_resume", clock_wall_reference_resets_on_resume, 0 },

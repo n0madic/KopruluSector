@@ -59,13 +59,11 @@ void kp_clock_pause(KpClock *c);
 void kp_clock_resume(KpClock *c);
 void kp_clock_on_window(KpClock *c, int event, int autopause);
 int kp_clock_stopped(const KpClock *c);
-/* The interpolation fraction between the last two steps, in [0, 1): 0 while a step put later (kp_clock_after_wait)
- * leaves the accumulator below 0, so the world is drawn at its last step and never moves back past it. */
-double kp_clock_alpha(const KpClock *c);
-/* Advances by a frame of dt seconds: the steps to run now and the interpolation fraction in [0, 1). */
-int kp_clock_advance(KpClock *c, double dt, double *alpha);
+/* Advances by a frame of dt seconds: the steps to run now (none while a step put later, kp_clock_after_wait, leaves the
+ * accumulator below 0). */
+int kp_clock_advance(KpClock *c, double dt);
 /* Advances to wall time now (seconds); the first call after creation or a reset only sets the reference. */
-int kp_clock_advance_wall(KpClock *c, double now, double *alpha);
+int kp_clock_advance_wall(KpClock *c, double now);
 /* PollTurn 0x444cc0 when a network game's turn came after a wait of waited_ms: a wait under
  * KP_CLOCK_SHORT_WAIT_MS puts the next step half a step later (0x6663f8 += 0x503360[speed] / 2), a longer one half a
  * turn from now (0x6663f8 = now + 0x503360[speed] * frames_per_turn / 2). */
@@ -120,7 +118,7 @@ typedef struct {
 	KpClock clock;
 	KpTurns turns; /* where the steps' commands come from: the queued ones, or a replay's record and its live ones */
 	int64_t tick;  /* logical steps since the game's start (its turns: a paused game's step runs one too) */
-	int64_t loads; /* saves loaded: the presentation restarts its motion when this changes */
+	int64_t loads; /* saves loaded: the presentation restarts when this changes (kp_presenter_restart) */
 	double step_ms, step_max_ms;
 	int64_t start_frame, start_turn;
 	int net_begun; /* a network game's RunGame step 7 ran (kp_session_net_begin) */
@@ -178,9 +176,8 @@ int kp_session_net_begin(KpSession *s);
 /* A network game's ReceiveMessages 0x476b80 (GameLoop 0x4451f0's step 5, each pass of the loop, before its frames; the
  * wait for overdue turns runs it too): the chat lines shown, each recorded as its chat command 0x5c at the frame. */
 void kp_session_net_messages(KpSession *s);
-/* Advances the wall clock to now (seconds) and runs the steps it is due: their number, *alpha the presentation's
- * interpolation (1 once the game has stopped). */
-int kp_session_advance(KpSession *s, double now, double *alpha, double (*clock_ms)(void));
+/* Advances the wall clock to now (seconds) and runs the steps it is due: their number. */
+int kp_session_advance(KpSession *s, double now, double (*clock_ms)(void));
 void kp_session_pause(KpSession *s);
 void kp_session_resume(KpSession *s);
 void kp_session_set_speed(KpSession *s, int speed);

@@ -59,7 +59,6 @@ const char KP_GFX_TERRAIN_FS[] =
 	"uniform highp sampler2D image_data;\n" \
 	"uniform highp sampler2D frame_table; // the SD frames\n" \
 	"uniform vec4 view;      // xy = the world point at the target's bottom-left, zw = the logical screen's size\n" \
-	"uniform vec4 interp;    // x = alpha between the last two ticks\n" \
 	"uniform vec4 window;\n" \
 	"uniform vec4 slot_base; // x = the family's first slot\n" \
 	"const int KINDS = " S(KP_DRAW_KINDS) ";\n" \
@@ -68,8 +67,8 @@ const char KP_GFX_TERRAIN_FS[] =
 	"{\n" \
 	"    return texelFetch(t, ivec2(texel % width, texel / width), 0);\n" \
 	"}\n" \
-	"// the image's centre at the frame's interpolation between the last two ticks (world pixels)\n" \
-	"vec2 centre(vec4 pos) { return (pos.xy - (1.0 - interp.x) * pos.zw) / 256.0; }\n" \
+	"// the image's centre where its tick put it (world pixels)\n" \
+	"vec2 centre(vec4 pos) { return pos.xy / 256.0; }\n" \
 	"// the clip position of world point p at a rank: z = (rank + 1) / RANK_RANGE in (0, 1], the target cleared to 0\n" \
 	"vec4 clip(vec2 p, float rank) { return vec4((p - view.xy) / view.zw * 2.0 - 1.0, (rank + 1.0) * DEPTH, 1.0); }\n"
 /* The image's data of the vertex's slot: frame, kind, mirror, and its corner of the six. */
@@ -97,7 +96,7 @@ const char KP_GFX_TERRAIN_FS[] =
 	WORLD_VS_IMAGE
 
 /* World images: six vertices per slot of the family's range; per-image data in one RGBA32F
- * texture (image_data[2 slot] = (x, y, x - previous x, y - previous y) in 1/256 world pixels, image_data[2 slot + 1] =
+ * texture (image_data[2 slot] = (x, y, 0, 0): the tick's position in 1/256 world pixels, image_data[2 slot + 1] =
  * ((frame * KINDS + kind) * 2 + hflip, rank, row, layer)); the frame table (frame_table[2 f] = (x, y, w, h) in its
  * page, frame_table[2 f + 1] = (page, 0, 0, 0)). The rank becomes the depth, so the image last in the native draw
  * order wins whatever its family (depth test GREATER). window = (lowest rank, rank past the last, layer, 1 = only that
@@ -951,10 +950,10 @@ const char KP_GFX_HD_COMPOSITE_FS[] =
 
 /* The constants' and the samplers' names in the sources, by KP_U_* and KP_S_* (both backends' and the GPU shaders'
  * generator's). */
-const char *const KP_GFX_UNIFORM_NAMES[KP_UNIFORMS] = { "terrain", "terrain_size", "view", "interp", "window",
-	"slot_base", "lookups", "fog", "fog_origin", "cursor", "blend", "source_size", "hd", "water", "hd_cursor_rect",
-	"hd_cursor_src", "hd_cursor_layer", "art", "ui_gamma", "video_yuv", "video_gb", "video_chroma", "hd_atlas",
-	"light", "video_caption_rect" };
+const char *const KP_GFX_UNIFORM_NAMES[KP_UNIFORMS] = { "terrain", "terrain_size", "view", "window", "slot_base",
+	"lookups", "fog", "fog_origin", "cursor", "blend", "source_size", "hd", "water", "hd_cursor_rect", "hd_cursor_src",
+	"hd_cursor_layer", "art", "ui_gamma", "video_yuv", "video_gb", "video_chroma", "hd_atlas", "light",
+	"video_caption_rect" };
 const char *const KP_GFX_SAMPLER_NAMES[KP_SAMPLERS] = { "terrain_map", "terrain_sheet", "image_data", "frame_table",
 	"atlas", "remap_table", "bars", "dest", "tables", "fog_levels", "fog_dark", "ui_canvas", "ui_blend", "ui_cursor",
 	"index_target", "rgb_target", "palette", "text_atlas", "text_quads", "hd_diffuse", "hd_team", "hd_frames",

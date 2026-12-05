@@ -10,10 +10,11 @@ Superseded in part by [ADR 0012](0012-sdl3-runtime.md) (phase S, 2026-10-25): th
 
 World images (units, buildings, projectiles, effects, doodads) use **`mesh_texture`**:
 - Static meshes of `(slot, corner)` vertices.
-- Per-image data in an RGBA32F texture, two texels per slot: position and the delta from the previous tick (1/256 px), then remap row × 65536 + frame code with the flip bit.
+- Per-image data in an RGBA32F texture, two texels per slot: position and the delta from the previous tick (1/256 px; the delta is unused since 2026-12-05, see below), then remap row × 65536 + frame code with the flip bit.
   - Slots follow native depth order (D13a).
   - Lua writes them on simulation ticks only, and only values that changed. The upload is on the frame after the tick.
   - The vertex shader interpolates positions with the `interp` constant, so frames between ticks cost one constant per mesh.
+  - Since 2026-12-05 ([issue #10](https://github.com/n0madic/KopruluSector/issues/10)) the world is drawn where its last tick put it, as the original's 1.16.1 and Remastered draw it: no delta, no `interp` constant, no clock fraction. The interpolation between ticks slid the sprites while their walk frames changed only per tick and drew them up to a tick late; players saw motion smoother than the original's.
 - A frame table texture with atlas UV rectangles and sizes.
 - Vertex expansion in `render/materials/indexed_vt.vp`.
 - Destination-reading images use the same scheme with `indexed_dest_vt.material` in the destination pass.

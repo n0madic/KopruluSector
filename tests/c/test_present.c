@@ -309,49 +309,38 @@ static void draw_distortions_out_of_view_take_no_copy(KpT *T)
 	kp_t_eq(T, win[0].rank, 3, "the one in view's");
 }
 
-static void draw_replan_keeps_the_tick_interpolation(KpT *T)
+/* Each image is drawn where its tick put it, as the original's DrawSprite 0x415a80 draws it: its frame's rectangle,
+ * the centre in 1/256 world pixels, a move's new place at once (no motion from the place before), and a replan's
+ * images from rows the tick's build left out at the tick's place too. */
+static void draw_images_are_where_their_tick_put_them(KpT *T)
 {
 	KpImages *w = new_world(T);
-	ImageDef cloak = { 2, 0, 0 };
-	KpRect view = rect(0, 0, 640, 480);
 	KpDrawList *l = list(T);
-	int32_t s = sprite(w, 100, 100, &cloak, 1, NULL, NULL), px, distortions;
+	KpRect low = rect(0, 320, 640, 800), view = rect(0, 0, 640, 480);
+	int32_t keys[1], s = sprite(w, 100, 100, &PLAIN, 1, NULL, keys);
 	static Out out;
-	build(l, w, &view, &out, NULL);
+	kp_t_eq(T, build(l, w, NULL, &out, NULL), 1, NULL);
+	kp_t_eq(T, out.d[0].key, keys[0], NULL);
+	/* frame 0 at (10, 20), 8 x 6, of the 64 x 64 canvas centred on the sprite */
+	kp_t_eq(T, out.d[0].left, 100 - 32 + 10, NULL);
+	kp_t_eq(T, out.d[0].top, 100 - 32 + 20, NULL);
+	kp_t_eq(T, out.d[0].w, 8, NULL);
+	kp_t_eq(T, out.d[0].h, 6, NULL);
+	kp_t_eq(T, out.d[0].x256, (100 - 32 + 10) * 256 + 8 * 128, "the frame's centre");
+	kp_t_eq(T, out.d[0].y256, (KP_WORLD_TOP - (100 - 32 + 20)) * 256 - 6 * 128, NULL);
+	kp_t_eq(T, out.d[0].grp, 1, NULL);
+	kp_t_eq(T, out.d[0].grp_frame, 0, NULL);
+	kp_t_eq(T, out.d[0].virtual_, 0, NULL);
 	w->spr.x[s] = 110;
-	build(l, w, &view, &out, NULL);
-	kp_draw_list_counts(l, &distortions, NULL);
-	kp_t_eq(T, distortions, 1, NULL);
-	px = out.d[0].px256;
-	kp_t_ok(T, px != out.d[0].x256, "moved");
-	build(l, w, NULL, &out, NULL); /* an ordinary build starts a new tick */
-	kp_t_eq(T, out.d[0].px256, out.d[0].x256, NULL);
-	/* a replan of the same tick keeps the start position */
+	build(l, w, NULL, &out, NULL);
+	kp_t_eq(T, out.d[0].x256, (110 - 32 + 10) * 256 + 8 * 128, "the next tick's place at once");
 	l = list(T);
-	w->spr.x[s] = 100;
-	build(l, w, NULL, &out, NULL);
-	w->spr.x[s] = 110;
-	build(l, w, NULL, &out, NULL);
-	kp_images_refresh_bounds(w);
+	w->spr.x[s] = 120;
+	kp_t_eq(T, build(l, w, &low, &out, NULL), 0, "left out: the first row drawn 320 / 32 - 4 = 6, the sprite's 3");
 	out.n = 0;
 	kp_draw_list_build(l, w, identity_frame, collect, &out, &view, 1, NULL);
-	kp_t_eq(T, out.d[0].px256, px, NULL);
-	{ /* an image the tick's first build left out (rows above its view) moves from the previous tick's place */
-		KpRect low = rect(0, 320, 640, 800); /* the first row drawn: 320 / 32 - 4 = 6, below the sprite's row 3 */
-		int32_t from;
-		l = list(T);
-		w->spr.x[s] = 100;
-		build(l, w, &view, &out, NULL);
-		from = out.d[0].x256;
-		w->spr.x[s] = 110;
-		kp_t_eq(T, build(l, w, &low, &out, NULL), 0, "left out");
-		kp_images_refresh_bounds(w);
-		out.n = 0;
-		kp_draw_list_build(l, w, identity_frame, collect, &out, &view, 1, NULL);
-		kp_t_eq(T, out.n, 1, NULL);
-		kp_t_eq(T, out.d[0].px256, from, "from the previous tick");
-		kp_t_ok(T, out.d[0].x256 != from, "to this one's");
-	}
+	kp_t_eq(T, out.n, 1, "the replan draws it");
+	kp_t_eq(T, out.d[0].x256, (120 - 32 + 10) * 256 + 8 * 128, NULL);
 }
 
 static void draw_destination_layers_only_near_the_view(KpT *T)
@@ -372,7 +361,7 @@ static void draw_destination_layers_only_near_the_view(KpT *T)
 }
 
 /* 0x416bd0: a sprite whose main image draws with method 5..7 sets the trans50 colour rows for the images drawn after
- * it, across ticks; sprites far above the view are not drawn. */
+ * it, across ticks until a restart (a loaded game); sprites far above the view are not drawn. */
 static void draw_trans50_colour_follows_the_drawn_sprites(KpT *T)
 {
 	KpImages *w = new_world(T);
@@ -396,9 +385,28 @@ static void draw_trans50_colour_follows_the_drawn_sprites(KpT *T)
 	kp_t_eq(T, found, 2, NULL);
 	w->img.method[a[0]] = 0;
 	build(l, w, NULL, &out, NULL);
-	for (k = 0; k < out.n; k++) {
-		if (out.d[k].key == b[1]) kp_t_eq(T, out.d[k].trans50, 3, "and across ticks");
+	for (k = 0, found = 0; k < out.n; k++) {
+		if (out.d[k].key == b[1]) kp_t_eq(T, out.d[k].trans50, 3, "and across ticks"), found++;
 	}
+	kp_t_eq(T, found, 1, NULL);
+	kp_draw_list_restart(l); /* a loaded game starts as a new one: the rows unchanged */
+	build(l, w, NULL, &out, NULL);
+	for (k = 0, found = 0; k < out.n; k++) {
+		if (out.d[k].key == b[1]) kp_t_eq(T, out.d[k].trans50, -1, "after a restart"), found++;
+	}
+	kp_t_eq(T, found, 1, NULL);
+	/* a replan as the first build after a restart starts unchanged too (not from the tick before the restart's) */
+	w->img.method[a[0]] = 6;
+	build(l, w, NULL, &out, NULL);
+	build(l, w, NULL, &out, NULL); /* this tick starts with sprite a's colours */
+	w->img.method[a[0]] = 0;
+	kp_draw_list_restart(l);
+	out.n = 0;
+	kp_draw_list_build(l, w, identity_frame, collect, &out, NULL, 1, NULL);
+	for (k = 0, found = 0; k < out.n; k++) {
+		if (out.d[k].key == b[1]) kp_t_eq(T, out.d[k].trans50, -1, "a replan after a restart"), found++;
+	}
+	kp_t_eq(T, found, 1, NULL);
 	kp_t_eq(T, build(list(T), w, &far, &out, NULL), 0, "rows 3 and 6: above row 12 - 4");
 }
 
@@ -439,31 +447,6 @@ static void draw_hidden_unsupported_empty_and_invisible_are_skipped(KpT *T)
 	sprite(w, 100, 100, defs, 4, NULL, NULL);
 	sprite(w, 300, 100, &PLAIN, 1, &hidden, NULL);
 	kp_t_eq(T, build(list(T), w, NULL, &out, NULL), 1, NULL);
-}
-
-static void draw_interpolation_only_from_the_same_image(KpT *T)
-{
-	KpImages *w = new_world(T);
-	KpDrawList *l = list(T);
-	int32_t keys[1], s = sprite(w, 100, 100, &PLAIN, 1, NULL, keys);
-	static Out out;
-	build(l, w, NULL, &out, NULL);
-	w->spr.x[s] = 110;
-	build(l, w, NULL, &out, NULL);
-	kp_t_eq(T, out.d[0].px256, (100 + 10 - 32 + 4) * 256, NULL);
-	kp_t_eq(T, out.d[0].x256, (110 + 10 - 32 + 4) * 256, NULL);
-	w->spr.x[s] = 120;
-	w->img.id[keys[0]] = 999; /* the record now holds another image */
-	build(l, w, NULL, &out, NULL);
-	kp_t_eq(T, out.d[0].px256, out.d[0].x256, NULL);
-	/* after a restart (a loaded game) the same image does not move from its position before */
-	w->spr.x[s] = 130;
-	kp_draw_list_restart(l);
-	build(l, w, NULL, &out, NULL);
-	kp_t_eq(T, out.d[0].px256, out.d[0].x256, "no motion across a restart");
-	w->spr.x[s] = 140;
-	build(l, w, NULL, &out, NULL);
-	kp_t_eq(T, out.d[0].px256, (130 + 10 - 32 + 4) * 256, "motion again on the next tick");
 }
 
 /* A distortion far from the view cannot meet it after a camera move inside the margin; one near it can. */
@@ -1067,7 +1050,6 @@ static void images_upload_on_the_write_frame(KpT *T)
 	KpDrawItem it = item(KP_FAMILY_OVERWRITE, 1, 1, 1);
 	KpWindow windows[1];
 	it.x256 = 8 * 256;
-	it.px256 = 4 * 256;
 	windows[0].rank = 1;
 	windows[0].last = 1;
 	windows[0].layers = 0;
@@ -2431,13 +2413,12 @@ static const KpTest TESTS[] = {
 	{ "draw_distortions_share_a_copy_when_nothing_between_meets_them",
 		draw_distortions_share_a_copy_when_nothing_between_meets_them, 0 },
 	{ "draw_distortions_out_of_view_take_no_copy", draw_distortions_out_of_view_take_no_copy, 0 },
-	{ "draw_replan_keeps_the_tick_interpolation", draw_replan_keeps_the_tick_interpolation, 0 },
+	{ "draw_images_are_where_their_tick_put_them", draw_images_are_where_their_tick_put_them, 0 },
 	{ "draw_destination_layers_only_near_the_view", draw_destination_layers_only_near_the_view, 0 },
 	{ "draw_trans50_colour_follows_the_drawn_sprites", draw_trans50_colour_follows_the_drawn_sprites, 0 },
 	{ "draw_rows_of_the_effect_methods", draw_rows_of_the_effect_methods, 0 },
 	{ "draw_hidden_unsupported_empty_and_invisible_are_skipped", draw_hidden_unsupported_empty_and_invisible_are_skipped,
 		0 },
-	{ "draw_interpolation_only_from_the_same_image", draw_interpolation_only_from_the_same_image, 0 },
 	{ "draw_distortions_near_the_view_are_counted", draw_distortions_near_the_view_are_counted, 0 },
 	{ "draw_plans_have_no_command_budget", draw_plans_have_no_command_budget, 0 },
 	{ "lookups_brightness_follows_0x445f30", lookups_brightness_follows_0x445f30, 0 },

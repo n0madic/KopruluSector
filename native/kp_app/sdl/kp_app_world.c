@@ -932,7 +932,7 @@ static void sync_terrain(KpApp *a)
 	kp_gfx_hd_terrain_atlas(a->gfx, &w->hd_terrain); /* the tileset's edges are up already */
 }
 
-void kp_world_frame(KpApp *a, int ticks, double fraction)
+void kp_world_frame(KpApp *a, int ticks)
 {
 	KpAppWorld *w = &a->world;
 	KpRect view = kp_world_view(a);
@@ -977,7 +977,6 @@ void kp_world_frame(KpApp *a, int ticks, double fraction)
 		if (done < 0) free_hd(w);
 	}
 	if (w->hd_scale) stream_hd(a, changed);
-	a->interp = fraction;
 }
 
 void kp_world_draw(KpApp *a)
@@ -996,7 +995,6 @@ void kp_world_draw(KpApp *a)
 	f.world_h = a->flow.screen.world_h;
 	f.cam_x = a->flow.view.cam_x;
 	f.cam_y = a->flow.view.cam_y;
-	f.interp = a->world.active ? a->interp : 1;
 	f.plan = a->world.active ? &a->world.data.plan : NULL;
 	f.world_only = a->flags.world_only;
 	f.time = a->world.active && (a->world.hd_scale || a->world.fx) ? kp_app_now(a) - a->world.hd_clock : 0;

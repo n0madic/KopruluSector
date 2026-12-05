@@ -370,7 +370,7 @@ static void check_compose(KpApp *a, Dev *d, const char *label)
 	d->composed++;
 }
 
-/* The world's images synchronised now, without interpolation (still readbacks); the next frame uploads them. */
+/* The world's images synchronised now (still readbacks); the next frame uploads them. */
 static void sync_now(KpApp *a)
 {
 	KpRect view = kp_world_view(a);

@@ -2,7 +2,8 @@
  * The product's session (kp_session.h): the clock, the mission manager, the save container and the profile.
  *
  * The simulation never reads the wall clock (the trigger elapsed counter and waits advance per logical step); the
- * clock only decides how many steps to run in a rendered frame and the interpolation fraction:
+ * clock only decides how many steps to run in a rendered frame (the world is drawn as the last step left it, as the
+ * original draws each image where its tick put it):
  *   - the step's length comes from the speed table 0x503360;
  *   - at most max_catchup steps run per frame, the excess backlog is dropped (a stall never becomes a burst);
  *   - an iconified window suspends the clock and its return discards the time away; a mobile device's lost focus
@@ -117,19 +118,11 @@ void kp_clock_on_window(KpClock *c, int event, int autopause)
 
 int kp_clock_stopped(const KpClock *c) { return c->paused || c->suspended; }
 
-double kp_clock_alpha(const KpClock *c)
-{
-	return c->accumulator_ms > 0 ? c->accumulator_ms / kp_clock_step_ms(c) : 0;
-}
-
-int kp_clock_advance(KpClock *c, double dt, double *alpha)
+int kp_clock_advance(KpClock *c, double dt)
 {
 	double step, acc;
 	int n;
-	if (kp_clock_stopped(c)) {
-		*alpha = 0;
-		return 0;
-	}
+	if (kp_clock_stopped(c)) return 0;
 	if (dt < 0) dt = 0;
 	step = kp_clock_step_ms(c);
 	acc = c->accumulator_ms + dt * 1000;
@@ -143,21 +136,17 @@ int kp_clock_advance(KpClock *c, double dt, double *alpha)
 	acc -= n * step;
 	c->accumulator_ms = acc;
 	c->steps += n;
-	*alpha = kp_clock_alpha(c);
 	return n;
 }
 
-int kp_clock_advance_wall(KpClock *c, double now, double *alpha)
+int kp_clock_advance_wall(KpClock *c, double now)
 {
 	double last = c->last_wall;
 	int had = c->has_wall;
 	c->last_wall = now;
 	c->has_wall = 1;
-	if (kp_clock_stopped(c) || !had) {
-		*alpha = kp_clock_alpha(c);
-		return 0;
-	}
-	return kp_clock_advance(c, now - last, alpha);
+	if (kp_clock_stopped(c) || !had) return 0;
+	return kp_clock_advance(c, now - last);
 }
 
 void kp_clock_after_wait(KpClock *c, double waited_ms, int frames_per_turn)
@@ -574,9 +563,9 @@ static int net_save_queued(KpSession *s)
 	return 0;
 }
 
-int kp_session_advance(KpSession *s, double now, double *alpha, double (*clock_ms)(void))
+int kp_session_advance(KpSession *s, double now, double (*clock_ms)(void))
 {
-	int due = kp_clock_advance_wall(&s->clock, now, alpha), ran = 0, k;
+	int due = kp_clock_advance_wall(&s->clock, now), ran = 0, k;
 	while (ran < due) {
 		/* RunPendingFrames 0x444e30 runs up to 0x50335c frames each time */
 		int per = kp_session_steps_per_tick(s);
@@ -596,7 +585,6 @@ int kp_session_advance(KpSession *s, double now, double *alpha, double (*clock_m
 			 * turn's first frame (its out flag in multiplayer) */
 			s->net_waiting = 0;
 			kp_clock_after_wait(&s->clock, (now - s->net_wait_start) * 1000, s->turns.frames_per_turn);
-			*alpha = kp_clock_alpha(&s->clock);
 			break;
 		}
 		if (k < per) break;
@@ -604,7 +592,6 @@ int kp_session_advance(KpSession *s, double now, double *alpha, double (*clock_m
 		 * 0x472f50 saves within the turn): the host writes it before the next step */
 		if (net_save_queued(s)) break;
 	}
-	if (s->failed) *alpha = 1;
 	return ran;
 }
 

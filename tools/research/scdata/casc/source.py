@@ -316,9 +316,10 @@ class ScrSource:
         """The indices of the PCX `name` when it reads in that palette and size (kp_res_scr.c's fill_under)."""
         try:
             _, data = self.read(name)
-        except SourceError:
+            image = pcx.decode(data)
+        except (SourceError, pcx.PcxError) as exc:
+            log.debug("%s: %s", name, exc)
             return None
-        image = pcx.decode(data)
         return image.pixels if image.palette == palette and (image.width, image.height) == size else None
 
     def _remake_pcx(self, stem: str, entry: Entry) -> tuple[str, str, bytes] | None:

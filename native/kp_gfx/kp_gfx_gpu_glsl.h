@@ -23,7 +23,7 @@ enum { KP_GPU_KIND_2D, KP_GPU_KIND_ARRAY, KP_GPU_KIND_UINT, KP_GPU_KINDS };
 
 /* A vertex stage's mapping of GL's viewport into the backend's (xy scale, zw offset of the NDC position: 1 and 0 when
  * they are one), after the constants in its block: KP_GPU_VIEWPORT_OFFSET bytes in, 16 * KP_UNIFORMS. */
-#define KP_GPU_VIEWPORT_OFFSET 400
+#define KP_GPU_VIEWPORT_OFFSET 384
 
 /* A stage's reflection: its samplers in binding order (set 0 in a vertex stage, 2 in a fragment stage), then its
  * unsigned integer textures (storage textures, bound after the samplers in the same set), and whether it reads the

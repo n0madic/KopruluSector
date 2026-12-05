@@ -67,7 +67,6 @@ int32_t kp_draw_collect(KpImages *w, int32_t first_row, uint32_t methods, int32_
 			out[at++] = frame;
 			out[at++] = w->img.x[i];
 			out[at++] = w->img.y[i];
-			out[at++] = w->img.id[i];
 			out[at++] = fw;
 			out[at++] = fh;
 			out[at++] = virtual_;

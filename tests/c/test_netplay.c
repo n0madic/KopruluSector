@@ -634,9 +634,8 @@ static double lan_seconds(Play *p) { return kp_net_lobby_now(&p->l) / 1000.0; }
 static void advance_seat(Play *p, int k)
 {
 	KpSession *s = p->seat[k].session;
-	double alpha;
 	kp_session_net_messages(s);
-	p->seat[k].frames += kp_session_advance(s, lan_seconds(p), &alpha, NULL);
+	p->seat[k].frames += kp_session_advance(s, lan_seconds(p), NULL);
 	kp_t_ok(p->T, !s->failed, "seat %d: %s", k, s->error);
 }
 

@@ -68,9 +68,9 @@ static int host_world_build(void *ctx, char *err, size_t err_size) { return kp_w
 
 static void host_world_free(void *ctx) { kp_world_free((KpApp *)ctx); }
 
-/* The world after the game's steps (restart: a loaded save, its state at once without motion from the state before,
- * its first frame waiting for its HD pages as a game's first frame does), and the fog over it. */
-static void host_world_frame(void *ctx, int ticks, double fraction, int restart)
+/* The world after the game's steps (restart: a loaded save, its first frame waiting for its HD pages as a game's
+ * first frame does), and the fog over it. */
+static void host_world_frame(void *ctx, int ticks, int restart)
 {
 	KpApp *a = (KpApp *)ctx;
 	const KpFlow *f = &a->flow;
@@ -78,7 +78,7 @@ static void host_world_frame(void *ctx, int ticks, double fraction, int restart)
 		kp_presenter_restart(&a->world.presenter);
 		a->world.hd_prime = 1;
 	}
-	kp_world_frame(a, ticks, fraction);
+	kp_world_frame(a, ticks);
 	if (a->flags.fog) {
 		kp_fog_layer_update(&a->world.fog, f->game.session->g, f->view.cam_x, f->view.cam_y, f->screen.world_w,
 			f->screen.world_h);

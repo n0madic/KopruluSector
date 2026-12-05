@@ -16,7 +16,6 @@
  */
 #include "kp_present.h"
 
-#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -43,10 +42,6 @@ struct KpDrawList {
 	uint32_t cell_cap, cell_used, stamp;
 	int32_t *entries; /* CELL_FIELDS values + the next entry per entry */
 	uint32_t entry_count, entry_cap;
-	/* positions of the last two ticks */
-	int64_t tick;
-	int64_t live[KP_IMAGES];
-	int32_t prev_x[KP_IMAGES], prev_y[KP_IMAGES], prev_id[KP_IMAGES], from_x[KP_IMAGES], from_y[KP_IMAGES];
 	/* the windows, the rectangles drawn since the window's copy */
 	KpWindow *windows;
 	int32_t window_cap, window_count;
@@ -94,7 +89,6 @@ static int trans50_setter(int32_t method) { return method == 5 || method == 6 ||
 KpDrawList *kp_draw_list_new(void)
 {
 	KpDrawList *l = (KpDrawList *)calloc(1, sizeof *l);
-	int k;
 	if (!l) return NULL;
 	l->packed = (int32_t *)malloc(sizeof *l->packed * PACKED_VALUES);
 	l->cell_cap = 1024;
@@ -103,7 +97,6 @@ KpDrawList *kp_draw_list_new(void)
 		kp_draw_list_free(l);
 		return NULL;
 	}
-	for (k = 0; k < KP_IMAGES; k++) l->live[k] = INT64_MIN;
 	l->trans50 = l->trans50_start = -1;
 	return l;
 }
@@ -119,11 +112,7 @@ void kp_draw_list_free(KpDrawList *l)
 	free(l);
 }
 
-void kp_draw_list_restart(KpDrawList *l)
-{
-	l->tick++;
-	l->trans50 = -1;
-}
+void kp_draw_list_restart(KpDrawList *l) { l->trans50 = l->trans50_start = -1; }
 
 const KpWindow *kp_draw_list_windows(const KpDrawList *l, int32_t *count)
 {
@@ -266,7 +255,6 @@ int32_t kp_draw_list_build(KpDrawList *l, KpImages *w, KpFrameOf frame_of, KpDra
 	int32_t first_row = 0, count, at = 0, rank = 0, layers = 0, window = 1, drawn_since = 0;
 	int32_t distortions = 0, near = 0, trans50;
 	int32_t ll = 0, lt = 0, lr = 0, lb = 0;
-	int64_t tick;
 	KpDrawItem d;
 	if (view) {
 		first_row = kp_floor_div(view->top, KP_WORLD_TILE) - KP_DRAW_ROWS_ABOVE;
@@ -278,9 +266,7 @@ int32_t kp_draw_list_build(KpDrawList *l, KpImages *w, KpFrameOf frame_of, KpDra
 	}
 	count = kp_draw_collect(w, first_row, kp_draw_method_mask(), l->packed, PACKED_VALUES);
 	if (count < 0) return -1;
-	if (!replan) l->tick++;
 	next_stamp(l);
-	tick = l->tick;
 	if (!replan) l->trans50_start = l->trans50;
 	trans50 = l->trans50_start;
 	memset(&d, 0, sizeof d);
@@ -291,8 +277,8 @@ int32_t kp_draw_list_build(KpDrawList *l, KpImages *w, KpFrameOf frame_of, KpDra
 		for (n = 0; n < images; n++, at += KP_DRAW_IMAGE) {
 			const int32_t *v = &l->packed[at];
 			int32_t i = v[0], method = v[1], param = v[2], flags = v[3], g = v[4], grp_frame = v[5];
-			int32_t left = v[6], top = v[7], id = v[8], fw = v[9], fh = v[10], frame, layer = 0;
-			int32_t x, y, px, py;
+			int32_t left = v[6], top = v[7], fw = v[8], fh = v[9], frame, layer = 0;
+			int32_t x, y;
 			int family, kind, base_kind, flip;
 			if (!kp_draw_method(method, &family, &kind)) continue;
 			base_kind = kind;
@@ -303,27 +289,6 @@ int32_t kp_draw_list_build(KpDrawList *l, KpImages *w, KpFrameOf frame_of, KpDra
 			/* the frame centre in 1/256 world pixels: (left + fw / 2, TOP - (top + fh / 2)) */
 			x = left * 256 + fw * 128;
 			y = (KP_WORLD_TOP - top) * 256 - fh * 128;
-			px = x;
-			py = y;
-			/* interpolate only from the same image's position on the previous tick (a replan: the tick's first build's,
-			 * or the previous tick's for an image that build left out) */
-			if (replan && l->live[i] == tick) {
-				if (l->prev_id[i] == id) {
-					px = l->from_x[i];
-					py = l->from_y[i];
-				}
-			} else {
-				if (l->live[i] == tick - 1 && l->prev_id[i] == id) {
-					px = l->prev_x[i];
-					py = l->prev_y[i];
-				}
-				l->from_x[i] = px;
-				l->from_y[i] = py;
-			}
-			l->prev_x[i] = x;
-			l->prev_y[i] = y;
-			l->prev_id[i] = id;
-			l->live[i] = tick;
 			if (family == KP_FAMILY_DEST && (!view || (left < lr && ll < left + fw && top < lb && lt < top + fh))) {
 				layer = assign_layer(l, left, top, left + fw, top + fh);
 				if (layer == -2) return -1;
@@ -344,13 +309,11 @@ int32_t kp_draw_list_build(KpDrawList *l, KpImages *w, KpFrameOf frame_of, KpDra
 			d.h = fh;
 			d.x256 = x;
 			d.y256 = y;
-			d.px256 = px;
-			d.py256 = py;
 			d.frame = frame;
 			d.grp = g;
 			d.grp_frame = grp_frame;
 			d.flip = flip;
-			d.virtual_ = v[11];
+			d.virtual_ = v[10];
 			if (family == KP_FAMILY_DISTORT) {
 				/* the pixels read: the frame rows, reach pixels ahead (behind when mirrored) */
 				int32_t reach = distort_reach(base_kind);

@@ -232,10 +232,9 @@ static void host_world_free(void *ctx)
 	H->has_tileset = 0;
 }
 
-static void host_world_frame(void *ctx, int ticks, double fraction, int restart)
+static void host_world_frame(void *ctx, int ticks, int restart)
 {
 	Host *H = (Host *)ctx;
-	(void)fraction;
 	H->world_frames++;
 	H->ticks += ticks;
 	H->restarts += restart;

@@ -2470,7 +2470,6 @@ static void game_frame(KpFlow *f)
 	KpSession *s = f->game.session;
 	KpTry t;
 	volatile int ticks = 0, restart = 0;
-	double fraction = 1;
 	if (!s || !s->g) return;
 	kp_images_begin(s->g->w, &t);
 	if (setjmp(t.buf)) {
@@ -2490,9 +2489,9 @@ static void game_frame(KpFlow *f)
 	}
 	if (!kp_flow_glue_active(f) && !s->failed && !f->flags->autotest /* the autotest steps the game itself */
 		&& (!f->net.game || net_frame(f, s))) {
-		ticks = kp_session_advance(s, now(f), &fraction, f->host.clock_ms);
+		ticks = kp_session_advance(s, now(f), f->host.clock_ms);
 		if (f->game.seats.count) seats_frame(f);
-		/* a loaded save: its state at once, without motion from the state before */
+		/* a loaded save: its state at once, the presentation started again (KpFlowHost.world_frame's restart) */
 		if (s->loads != f->game.loads) {
 			f->game.loads = s->loads;
 			restart = 1;
@@ -2504,7 +2503,7 @@ static void game_frame(KpFlow *f)
 	/* a game's draw refreshes the bounds of its images, as the original's redraw does (RefreshAllSpriteBounds
 	 * 0x415700): the steps move the sprites, not their bounds, and the draw list reads the bounds */
 	if (ticks > 0) kp_images_refresh_bounds(s->g->w);
-	f->host.world_frame(f->host.ctx, ticks, fraction, restart);
+	f->host.world_frame(f->host.ctx, ticks, restart);
 	if (f->view.hud_on) hud_frame(f, ticks);
 	kp_images_end(s->g->w, &t);
 }

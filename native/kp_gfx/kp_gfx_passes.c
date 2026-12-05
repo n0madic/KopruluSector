@@ -870,7 +870,6 @@ static void draw_images(KpGfx *g, const KpGfxFrame *f)
 	view[3] = (float)f->world_h;
 	for (p = 0; p < 3; p++) {
 		kp_gb_uniform(g->b, progs[p], KP_U_VIEW, view[0], view[1], view[2], view[3]);
-		kp_gb_uniform(g->b, progs[p], KP_U_INTERP, (float)f->interp, 0, 0, 0);
 		kp_gb_uniform(g->b, progs[p], KP_U_LOOKUPS, g->trans50, g->bright, 0, 0);
 	}
 	for (k = 0; k < plan->count; k++) {
@@ -998,7 +997,6 @@ static void draw_hd_world(KpGfx *g, const KpGfxFrame *f)
 	if (g->world) {
 		kp_gb_uniform(g->b, KP_PROG_HD_IMAGES, KP_U_VIEW, (float)f->cam_x, (float)(KP_WORLD_TOP - f->cam_y - f->world_h),
 			(float)f->world_w, (float)f->world_h);
-		kp_gb_uniform(g->b, KP_PROG_HD_IMAGES, KP_U_INTERP, (float)f->interp, 0, 0, 0);
 		kp_gb_uniform(g->b, KP_PROG_HD_IMAGES, KP_U_ART, sd, 0, dark ? 1.0f : 0.0f, 0);
 		hd_light_uniform(g, f);
 		fog_uniforms(g, KP_PROG_HD_IMAGES, f->world_h);

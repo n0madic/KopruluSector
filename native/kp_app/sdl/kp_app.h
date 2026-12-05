@@ -343,7 +343,6 @@ struct KpApp {
 	const KpUi *vtext_ui;
 	void *vtext_file;      /* --vector-font's bytes */
 	size_t vtext_file_size;
-	double interp;
 	/* the keys' modifier sides held */
 	int held_sides[6];
 	/* the virtual key a phone's Back pressed (its release lets the same go) */
@@ -523,7 +522,7 @@ void kp_world_upload(KpApp *a);
  * attached 1: kp_gfx attached anew, holding nothing, so not reset). */
 void kp_world_reload_art(KpApp *a, int attached);
 /* Per frame: the presentation after the game's steps (ticks) or a camera move. */
-void kp_world_frame(KpApp *a, int ticks, double fraction);
+void kp_world_frame(KpApp *a, int ticks);
 void kp_world_draw(KpApp *a);
 /* Whether pages of a pack format can be drawn: the context takes their blocks or they are decoded on the CPU (ASTC's
  * cannot be: the product has no codec). */

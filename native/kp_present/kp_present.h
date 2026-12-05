@@ -84,16 +84,16 @@ typedef struct {
 	int32_t rank, last, layers;
 } KpWindow;
 
-/* A drawn image of the list: left/top/w/h in map pixels; x256/y256 and px256/py256 (the same image on the previous
- * tick) the frame centre in world coordinates, 1/256 pixels; frame the global frame (the frame table's); window the
- * composition window (a distortion image's: the copy it reads, 0 for one out of view before any copy, which draws
- * in no window); trans50 the owner whose colours the trans50 rows 8..15
+/* A drawn image of the list: left/top/w/h in map pixels; x256/y256 the frame centre in world coordinates, 1/256
+ * pixels, where the tick put it (the original draws each image where its tick left it); frame the global frame (the
+ * frame table's); window the composition window (a distortion image's: the copy it reads, 0 for one out of view
+ * before any copy, which draws in no window); trans50 the owner whose colours the trans50 rows 8..15
  * hold, -1 for unchanged rows; wraps how many images of an explicit player colour (method 14) the sprite drew before
  * this one: each restores the sprite's colour through the setter again (kp_lookups_owner_wrapped). */
 typedef struct {
 	int32_t key, family, kind, method, owner, param, trans50, wraps;
 	int32_t left, top, w, h;
-	int32_t x256, y256, px256, py256;
+	int32_t x256, y256;
 	int32_t frame, grp, grp_frame, flip, virtual_;
 	int32_t rank, layer, window;
 } KpDrawItem;
@@ -107,7 +107,7 @@ typedef struct KpDrawList KpDrawList;
 
 KpDrawList *kp_draw_list_new(void);
 void kp_draw_list_free(KpDrawList *l);
-/* Forgets the motion of the ticks built so far (a loaded game): the next build draws every image at its position. */
+/* A loaded game: the next build starts with the trans50 rows unchanged, as a new game's first does. */
 void kp_draw_list_restart(KpDrawList *l);
 /* Builds the tick's list of world w: emit(ud, d) per drawn image in rank order. view (NULL:
  * none) is the target the copies are made of; replan rebuilds the same tick for another view. Returns the images
@@ -849,7 +849,7 @@ typedef struct {
 } KpPlan;
 
 /* The image data texture of every family (RGBA32F 256 x height):
- *   data[2 slot]     = (x, y, x - previous x, y - previous y) in 1/256 world pixels
+ *   data[2 slot]     = (x, y, 0, 0): the tick's position in 1/256 world pixels (z and w unused)
  *   data[2 slot + 1] = ((frame * KINDS + kind) * 2 + hflip, rank, row, layer)
  * then, from texel KP_IMAGE_ORDER_TEXEL, four values a texel, each family's slots in rank order: value
  * KP_FAMILY_BASE[f] + n is the local slot family f draws n-th (its images first, lowest rank first, then its free
