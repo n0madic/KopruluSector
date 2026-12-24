@@ -146,7 +146,7 @@ static SDL_Scancode key_scancode(const char *w)
 /* The host's own values (the world's art, the HD interface, the cursor, the mouse, the sound, text input, the drawing's
  * API), ids from KP_SCRIPT_FLOW_HOST. */
 enum { H_ART_SCALE, H_ART_LIT, H_ART_LIT_PAGES, H_ART_FX, H_HD_UI, H_CURSOR_SHOWN, H_MOUSE_X, H_MOUSE_Y, H_MUSIC_PLAYING,
-	H_MUSIC_TRACK, H_SOUNDS_STARTED, H_SOUNDS_STREAMED, H_TEXT_INPUT, H_GFX_GPU, H_COUNT };
+	H_MUSIC_TRACK, H_SOUNDS_STARTED, H_SOUNDS_STREAMED, H_TEXT_INPUT, H_GFX_GPU, H_WINDOW_FULLSCREEN, H_COUNT };
 static const char *const HOST_VALUES[H_COUNT] = {
 	"art.scale",        /* the world's HD pixels a logical pixel (2 HD2, 4 HD), 0 the original's art */
 	"art.lit",          /* the HD sprites drawn lit */
@@ -162,6 +162,7 @@ static const char *const HOST_VALUES[H_COUNT] = {
 	"sounds.streamed",
 	"text.input",       /* the window's text input (its IME, a phone's soft keyboard) on: kp_input_text_sync */
 	"gfx.gpu",          /* SDL_GPU draws (Metal, Vulkan), else GL (ADR 0028) */
+	"window.fullscreen", /* the window is full screen, as its events told (never a hidden one) */
 };
 
 static int host_name(void *ud, KpScriptKind kind, const char *word, KpScriptName *out)
@@ -250,6 +251,7 @@ static int host_value(void *ud, const KpScriptRun *run, const KpScriptRef *ref, 
 	case H_SOUNDS_STREAMED: *out = a->audio.streamed; break;
 	case H_TEXT_INPUT: *out = SDL_TextInputActive(a->window); break;
 	case H_GFX_GPU: *out = a->gpu != NULL; break;
+	case H_WINDOW_FULLSCREEN: *out = a->fullscreen; break;
 	default:
 		snprintf(why, size, "no value %d", (int)ref->id);
 		return -1;
@@ -469,13 +471,15 @@ static int choice_value(const KpApp *a, int16_t id)
 	case KP_VIDEO_ID_FONT: return o->font;
 	case KP_VIDEO_ID_LIGHTING: return o->lighting;
 	case KP_VIDEO_ID_RENDERER: return o->renderer;
+	case KP_VIDEO_ID_FULLSCREEN: return o->fullscreen;
 	default: return (int)a->flow.view.ui->portrait.mode;
 	}
 }
 
-/* The value a button sets (KP_VIDEO_CHOICE_ID's, the portraits' mode). */
-static int choice_expected(int16_t id)
+/* The value a button sets (KP_VIDEO_CHOICE_ID's, the portraits' mode, the check box's other state than before). */
+static int choice_expected(int16_t id, int before)
 {
+	if (id == KP_VIDEO_ID_FULLSCREEN) return !before;
 	return choice_group(id) == KP_VIDEO_ID_PORTRAITS ? id - KP_VIDEO_ID_PORTRAITS : id - choice_group(id) - 1;
 }
 
@@ -512,20 +516,20 @@ static int check_video_choice(Script *S, char *why, size_t size)
 {
 	KpApp *a = S->a;
 	int16_t id = S->choice;
-	int want;
+	int want, expected = choice_expected(id, S->choice_before);
 	why[0] = '\0';
 	if (!S->chosen || !a->flow.view.ui) {
 		snprintf(why, size, "no choose before it");
 		return -1;
 	}
-	want = S->choice_offered ? choice_expected(id) : S->choice_before;
+	want = S->choice_offered ? expected : S->choice_before;
 	if (choice_value(a, id) != want) add_why(why, size, S->choice_offered ? "the choice" : "a disabled choice", choice_value(a, id), want);
-	if (choice_group(id) == KP_VIDEO_ID_GRAPHICS && S->choice_offered && choice_expected(id) != KP_VIDEO_AUTO) {
-		int scale = choice_expected(id) == KP_GRAPHICS_HD2 ? VIDEO_HD2_SCALE : choice_expected(id) == KP_GRAPHICS_HD ? VIDEO_HD_SCALE : 0;
+	if (choice_group(id) == KP_VIDEO_ID_GRAPHICS && S->choice_offered && expected != KP_VIDEO_AUTO) {
+		int scale = expected == KP_GRAPHICS_HD2 ? VIDEO_HD2_SCALE : expected == KP_GRAPHICS_HD ? VIDEO_HD_SCALE : 0;
 		if (a->world.hd_scale != scale) add_why(why, size, "the world's art scale", (int)a->world.hd_scale, scale);
 	}
 	if (choice_group(id) == KP_VIDEO_ID_LIGHTING && S->choice_offered && a->world.hd_scale) { /* lit when its packs have lit pages */
-		int lit = choice_expected(id) != KP_LIGHTING_OFF && kp_world_hd_lit_pages(a) > 0;
+		int lit = expected != KP_LIGHTING_OFF && kp_world_hd_lit_pages(a) > 0;
 		if (a->world.hd_lit != lit) add_why(why, size, "the HD sprites lit", a->world.hd_lit, lit);
 	}
 	kp_dev_line("script check video-choice: button %d %s, the option %d (before %d)", (int)id,

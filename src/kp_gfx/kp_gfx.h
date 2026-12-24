@@ -194,6 +194,9 @@ int kp_gfx_read_window(KpGfx *g, int32_t x, int32_t y, int32_t w, int32_t h, uin
  * swapchain image is free; GL: as the driver's swap): 1, or 0 when a shown window's swapchain gave no image (a hidden
  * or minimized window's frame counts as presented, as GL's swap of it). */
 int kp_gfx_present(KpGfx *g);
+/* Ends the frame drawn without showing it, so with no wait for the window: while the system animates the window off the
+ * screen, its swapchain gives no image for up to a second (Metal). */
+void kp_gfx_skip(KpGfx *g);
 /* The presents wait for the display's refresh or not: 0, else -1 when the platform refuses. */
 int kp_gfx_vsync(KpGfx *g, int on);
 /* Waits until the GPU has done every frame submitted (a benchmark's end). */

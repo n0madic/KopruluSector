@@ -1,7 +1,8 @@
 # The start of the video options' check as a script (docs/phase-script.md, stage SC3; video.kps's first steps):
 # zerg01's first view settled, its video options logged and kept by a mark, F10, O and V open the video dialog by their
-# keys, its tree written to video.ui (the choices' places for a script), then Escape until no dialog is open and the
-# options are as they were. tools/ci.sh wants exit code 0 and "0 failures".
+# keys, its tree written to video.ui (the choices' places for a script), the full screen's check box ticked by a click
+# (its window stays: a choice is taken at OK; tests/scripts/fullscreen.kps takes it), then Escape until no dialog is
+# open and the options are as they were. tools/ci.sh wants exit code 0 and "0 failures".
 mission zerg/zerg01
 options originals
 clock real
@@ -21,6 +22,10 @@ key V
 wait dialog video
 ui video
 shot video
+choose fullscreen
+check video-choice
+expect video.fullscreen == 1 and window.fullscreen == 0
 until nodialog key Escape
 expect video.commits == @start.video.commits and gamma == @start.gamma and video.graphics == @start.video.graphics
+expect video.fullscreen == 0 and window.fullscreen == 0
 log end video.graphics video.commits gamma

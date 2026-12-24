@@ -1,0 +1,32 @@
+# The window's full screen by the video options and by Alt+Enter, there and back, in the running game: the state the window's own event
+# tells, the game drawn at the new size, no pause left. Its window is shown (a hidden one has no full screen), so it is
+# run by hand on a desktop, not by tools/ci.sh (after tools/product.sh macos debug). A script has no vsync, so a frame held
+# by the display during macOS's Space animation does not show here (docs/phase10.md): an ordinary run checks that:
+#   dist/product/macos/KopruluSector.app/Contents/MacOS/koprulu --script tests/scripts/fullscreen.kps \
+#     --script-out build/script/fullscreen
+mission zerg/zerg01
+clock real
+timeout 20
+
+wait game
+wait frames 30
+expect window.fullscreen == 0
+shot window
+include fullscreen_ok.kps
+wait window.fullscreen == 1
+wait frames 30
+expect video.fullscreen == 1
+shot full
+include fullscreen_ok.kps
+wait window.fullscreen == 0
+wait frames 30
+expect video.fullscreen == 0
+shot window_again
+key Return mod alt
+wait window.fullscreen == 1
+wait frames 30
+expect video.fullscreen == 1
+key Return mod alt
+wait window.fullscreen == 0
+wait frames 30
+expect video.fullscreen == 0

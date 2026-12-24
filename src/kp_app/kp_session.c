@@ -1763,8 +1763,8 @@ void kp_profile_from_words(KpCampaignProfile *p, const int64_t words[6])
 /* PROF schema 6: NAME (the logged-in ID's bytes), CHAR (u16 count, per ID u8 length + name, u32 time, u32 per race of
  * the original's progress, then of the expansion's; in the list's order), SAVE (u16 count, per save u8 length + its
  * ID's name, u8 length + its name, newest first), VOPT (the video options: the gamma, the portraits, the art, the fog,
- * the water, the text, the lighting, the renderer, an s16 each; optional, a profile before it has the defaults, one
- * before the lighting or the renderer their Auto), OPTS (the options word, u32: the intro's bit and the check boxes', KP_UI_OPTIONS_KEPT; a
+ * the water, the text, the lighting, the renderer, the full screen, an s16 each; optional, a profile before it has the
+ * defaults, one before the lighting or the renderer their Auto, one before the full screen a window), OPTS (the options word, u32: the intro's bit and the check boxes', KP_UI_OPTIONS_KEPT; a
  * profile before schema 4 has a new one's, one of schema 4 its intro's bit and a new one's check boxes), SOPT (the
  * options of the sound and speed dialogs and the tips, u32 each: the music, the effects, the mouse and key scroll speeds,
  * the game speed, the tip, the CPU throttle; optional, a value absent or out of range has a new profile's), LANG (the
@@ -1819,6 +1819,7 @@ int kp_profile_encode(const KpProfile *p, uint8_t **out, size_t *size)
 	put16(&video, (uint32_t)(uint16_t)p->video.font);
 	put16(&video, (uint32_t)(uint16_t)p->video.lighting);
 	put16(&video, (uint32_t)(uint16_t)p->video.renderer);
+	put16(&video, (uint32_t)(uint16_t)p->video.fullscreen);
 	put16(&chars, (uint32_t)p->character_count);
 	for (k = 0; k < p->character_count; k++) {
 		const KpProfileCharacter *c = &p->characters[k];
@@ -2052,6 +2053,7 @@ int kp_profile_decode(KpProfile *p, const uint8_t *data, size_t size, KpError *e
 		if (video->size >= 2 * (VOPT_VALUES + 2)) { /* the renderer, appended (ADR 0028) */
 			p->video.renderer = video_choice((int16_t)kp_le_u16(v + 14), KP_RENDERER_GPU);
 		}
+		if (video->size >= 2 * (VOPT_VALUES + 3)) p->video.fullscreen = kp_le_u16(v + 16) == 1; /* appended */
 	}
 	if ((options = kp_kpf_find(&c, "OPTS")) != NULL && options->size >= 4) {
 		uint32_t bits = kp_le_u32(options->data);

@@ -790,7 +790,7 @@ static void settle_staging(KpGfxBackend *b)
 	b->staging_grown = 0;
 }
 
-static int gpu_present(KpGfxBackend *b)
+static int gpu_present(KpGfxBackend *b, int show)
 {
 	SDL_GPUTexture *swap = NULL;
 	Uint32 sw = 0, sh = 0;
@@ -802,7 +802,7 @@ static int gpu_present(KpGfxBackend *b)
 		settle_staging(b);
 		return 0;
 	}
-	if (b->screen.color && !(SDL_GetWindowFlags(b->window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) {
+	if (show && b->screen.color && !(SDL_GetWindowFlags(b->window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) {
 		/* waiting, as SDL asks: first for the GPU to finish the frame before last (without that wait a frame it had not
 		 * finished was submitted, drawn and never shown, the GPU's time taken from the frames that are), then for a
 		 * swapchain image (Metal's nextDrawable, at the compositor's pace, waited for without the first wait too) */
@@ -825,13 +825,13 @@ static int gpu_present(KpGfxBackend *b)
 	}
 	if (shown) {
 		submit(b);
-	} else { /* no swapchain paces a hidden window's frames: one in flight at most */
+	} else { /* no swapchain paces the frames not shown (a hidden window's): one in flight at most */
 		SDL_GPUFence *f = submit_fenced(b);
 		wait_fence(b, &b->frame_fence);
 		b->frame_fence = f;
 	}
 	settle_staging(b);
-	return shown || !tried; /* a hidden window's frame has nothing to be shown in, as GL's swap of it */
+	return shown || !tried; /* nothing to be shown in: a hidden window, as GL's swap of it */
 }
 
 static int gpu_vsync(KpGfxBackend *b, int on)

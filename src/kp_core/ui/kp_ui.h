@@ -394,12 +394,14 @@ enum { KP_LIGHTING_OFF, KP_LIGHTING_ON };                       /* the HD sprite
 enum { KP_RENDERER_GL, KP_RENDERER_GPU };                       /* the drawing's API: GL, or SDL_GPU (ADR 0028) */
 /* video_options.available: the choices the host can honour, the others disabled (an imported HD variant, which the
  * animated water needs too for its water masks; the vector text's TrueType fonts; the HD art's lighting layers, which
- * need the context to take its BC blocks; SDL_GPU, built for the desktops alone, ADR 0028) */
+ * need the context to take its BC blocks; SDL_GPU, built for the desktops alone, ADR 0028; the window's full screen,
+ * the desktops' too: a phone's window and a page's are the screen, their check box hidden) */
 #define KP_VIDEO_HAS_HD2 0x1u
 #define KP_VIDEO_HAS_HD 0x2u
 #define KP_VIDEO_HAS_VECTOR 0x4u
 #define KP_VIDEO_HAS_LIGHTING 0x8u
 #define KP_VIDEO_HAS_GPU 0x10u
+#define KP_VIDEO_HAS_FULLSCREEN 0x20u
 /* koprulu\video.bin's IDs (defs/ui/koprulu-dialogs.json): the gamma slider, then a radio group per choice whose first
  * button is Auto and each next one the group's next value (KP_VIDEO_CHOICE_ID); the portraits' group the modes from
  * none (KP_VIDEO_ID_PORTRAITS + KP_UI_PORTRAITS_*). A gap between the groups' IDs parts them (SelectOptionInGroup). */
@@ -416,9 +418,13 @@ enum { KP_RENDERER_GL, KP_RENDERER_GPU };                       /* the drawing's
 /* The dialog's hidden note why the HD art, the animated water and the lighting are disabled: shown when the data has no
  * HD variant (KP_VIDEO_HAS_HD2 and KP_VIDEO_HAS_HD both clear). Beyond the groups' IDs, so no option button's. */
 #define KP_VIDEO_ID_NOTE 80
+/* The dialog's hidden check box Full screen, shown where the window has the choice (KP_VIDEO_HAS_FULLSCREEN). */
+#define KP_VIDEO_ID_FULLSCREEN 90
 #define KP_VIDEO_CHOICE_ID(group, value) ((int16_t)((group) + 1 + (value)))
 typedef struct {
 	int8_t graphics, fog, water, font, lighting, renderer; /* KP_VIDEO_AUTO or the group's value */
+	uint8_t fullscreen;                /* the window full screen (0 or 1): the open dialog's choice, taken at its OK;
+	                                    * else the window's state (kp_ui_video_fullscreen) */
 	uint8_t available;                 /* KP_VIDEO_HAS_* */
 	const char *gpu_name;              /* SDL_GPU's button's text, the API the host would draw with ("Metal", "Vulkan");
 	                                    * NULL keeps the dialog's */
@@ -2000,6 +2006,9 @@ void kp_ui_game_menu(KpUi *ui, int which);
 enum { KP_UI_OPTIONS_SPEED = 1, KP_UI_OPTIONS_SOUND, KP_UI_OPTIONS_VIDEO, KP_UI_OPTIONS_TIPS, KP_UI_OPTIONS_TIPS_AUTOMATIC,
 	KP_UI_OPTIONS_NETWORK };
 void kp_ui_options_dialog(KpUi *ui, int which);
+/* The window went full screen or left it, whatever asked for it: the video options' value, which an open options dialog's
+ * Cancel keeps and an open video dialog's check box shows. */
+void kp_ui_video_fullscreen(KpUi *ui, int on);
 /* The save and load dialogs (kp_ui_saveload.c): OpenSaveGameDialog 0x49b0b0 / OpenLoadGameDialog 0x49af50 (load =
  * 1); the wait box of SaveGameFile 0x498d20 around the host's save. */
 void kp_ui_save_dialog(KpUi *ui, int load);

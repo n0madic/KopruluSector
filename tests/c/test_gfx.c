@@ -37,6 +37,7 @@ struct KpGfxBackend {
 	int format[KP_TEXTURES], layers[KP_TEXTURES];
 	uint32_t block_layers[KP_TEXTURES]; /* the layers (below 32) blocks went into */
 	size_t last_blocks[KP_TEXTURES]; /* the last upload's bytes */
+	int shown, skipped;                 /* the frames kp_gb_present showed, and only ended */
 	int blocks;                         /* kp_gb_takes_blocks: every block format ... */
 	int no_astc;                        /* ... but ASTC's */
 	float light[4];                     /* KP_PROG_HD_IMAGES's KP_U_LIGHT */
@@ -204,9 +205,9 @@ KpGfxBackend *kp_gb_reset(KpGfxBackend *b, char *err, size_t err_size)
 	return kp_gb_new(NULL, err, err_size);
 }
 
-int kp_gb_present(KpGfxBackend *b)
+int kp_gb_present(KpGfxBackend *b, int show)
 {
-	(void)b;
+	(show ? &b->shown : &b->skipped)[0]++;
 	return 1;
 }
 
@@ -915,6 +916,11 @@ static void attach_takes_another_api(KpT *T)
 	kp_t_ok(T, !kp_gfx_hd_ready(g), "a new gfx's state: the art uploaded again by the host");
 	kp_gfx_frame(g, &f);
 	kp_t_eq(T, recorder->uploads[KP_TEX_PALETTE], 1, "the palette kept and uploaded again");
+	kp_t_ok(T, kp_gfx_present(g) == 1 && recorder->shown == 1 && recorder->skipped == 0, "a frame shown");
+	kp_gfx_skip(g);
+	kp_t_ok(T, recorder->shown == 1 && recorder->skipped == 1, "a frame ended without being shown");
+	kp_gfx_detach(g);
+	kp_gfx_skip(g); /* nothing to end */
 }
 
 /* Every draw of the passes has its SDL_GPU pipeline (ADR 0028: all are made when the backend starts, from

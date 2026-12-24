@@ -115,7 +115,7 @@ Names are in any case. A value read where what it is read from is missing has no
 | Kind | Names |
 |---|---|
 | Keys | `A`–`Z`, `0`–`9`, `F1`–`F12`, `Escape`, `Return`, `Enter` (the keypad's), `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Up`, `Down`, `Left`, `Right`, `LShift`, `RShift`, `LCtrl`, `RCtrl`, `LAlt`, `RAlt`, `Back` (Android's), `Semicolon`, `Comma`, `Period`, `Slash`, `Minus`, `Equals`, `Grave`; `race-build`: the key of a building in the basic build menu of the player's race (`H` Zerg, `S` Terran, `P` Protoss), the race told by the player's first worker (none: the step fails) |
-| Choices (`choose`) | `graphics.auto\|original\|hd2\|hd`, `fog.auto\|original\|smooth`, `water.auto\|still\|animated`, `font.auto\|original\|vector`, `lighting.auto\|off\|on`, `renderer.auto\|gl\|gpu`, `portraits.none\|still\|animated`: the video dialog's button of the choice |
+| Choices (`choose`) | `graphics.auto\|original\|hd2\|hd`, `fog.auto\|original\|smooth`, `water.auto\|still\|animated`, `font.auto\|original\|vector`, `lighting.auto\|off\|on`, `renderer.auto\|gl\|gpu`, `portraits.none\|still\|animated`: the video dialog's button of the choice; `fullscreen`: its check box Full screen turned over |
 | Menus (`menu`) | `game`, `help`, `options`, `quit-mission`, `quit`, `save`, `load` |
 | Options dialogs (`options-dialog`) | `speed`, `sound`, `video`, `tips` |
 | Units (`select`) | `worker`, `main` (the race's main building), `group` (the player's box-selectable unit whose box of `select`'s radius takes the most such units) |
@@ -163,6 +163,8 @@ Names are in any case. A value read where what it is read from is missing has no
 | `music.playing`, `music.track` | the host | The music plays; its track |
 | `sounds.started`, `sounds.streamed` | the host | The sounds the mixer started; streamed |
 | `text.input` | the host | 1 while the window's text input is on (its IME, a phone's soft keyboard): while an edit box has the focus (`kp_input_text_sync`) |
+| `video.fullscreen` | the interface | The check box Full screen in the open video dialog, else the window's state (0 or 1); its OK asks the host |
+| `window.fullscreen` | the host | 1 while the window is full screen, as its own event told it; 0 for a hidden window (`--headless`) always, so `tests/scripts/fullscreen.kps` is run by hand with a shown one |
 | `gfx.gpu` | the host | 1 while SDL_GPU draws (Metal, Vulkan), 0 on GL ([ADR 0028](../adr/0028-sdl-gpu-backend.md)): after the video options' Renderer switched it, from the next frame |
 
 ### The conditions

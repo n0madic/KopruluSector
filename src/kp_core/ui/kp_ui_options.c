@@ -3,7 +3,7 @@
  * back; the sound dialog's volumes and option bits (the volumes previewed five idle events after a change), the speed
  * dialog's game speed (the command 0x0f at OK) and scroll speeds (live). The video options are our own dialog
  * (koprulu\video.bin in place of rez\video.bin): the original's gamma (previewed) and portrait mode with the art, the
- * fog, the water, the text and the lighting (live) and the renderer (at OK); the host applies them
+ * fog, the water, the text and the lighting (live), the renderer and the window's full screen (at OK); the host applies them
  * (ui->video_options). Every dialog alike:
  * its OK keeps all it changed (ui->options_committed, the host's profile), any other end puts the snapshot back. */
 #include "kp_ui.h"
@@ -76,7 +76,8 @@ static void restore(KpUi *ui, const struct KpUiOptionsBlock *b)
 	ui->cpu_throttle = b->cpu_throttle;
 	if (ui->gamma != b->gamma || ui->portrait.mode != b->portrait || o->graphics != b->video.graphics
 		|| o->fog != b->video.fog || o->water != b->video.water || o->font != b->video.font
-		|| o->lighting != b->video.lighting || o->renderer != b->video.renderer) {
+		|| o->lighting != b->video.lighting || o->renderer != b->video.renderer
+		|| o->fullscreen != b->video.fullscreen) {
 		ui->gamma = b->gamma;
 		if (ui->portrait.mode != b->portrait) kp_ui_portrait_set_mode(ui, b->portrait);
 		o->graphics = b->video.graphics;
@@ -85,6 +86,7 @@ static void restore(KpUi *ui, const struct KpUiOptionsBlock *b)
 		o->font = b->video.font;
 		o->lighting = b->video.lighting;
 		o->renderer = b->video.renderer;
+		o->fullscreen = b->video.fullscreen;
 		o->serial++;
 	}
 }
@@ -443,6 +445,20 @@ static int video_option(KpUi *ui, KpUiControl *c, KpUiEvent *e)
 	return kp_ui_type_interact(3)(ui, c, e);
 }
 
+/* The window's full screen: a check box, not a group (it has no Auto). */
+static int fullscreen_check(KpUi *ui, KpUiControl *c, KpUiEvent *e)
+{
+	if (e->type == KP_UI_USER && e->code == KP_UI_CLOSE) {
+		ui->video_options.fullscreen = !ui->video_options.fullscreen;
+		ui->video_options.serial++;
+	} else if (e->type == KP_UI_USER && e->code == KP_UI_POST_LOAD) {
+		int32_t self = (int32_t)(c - ui->controls);
+		(void)kp_ui_send_user(ui, self, KP_UI_VALUE_CHANGED, ui->video_options.fullscreen);
+		if (ui->video_options.available & KP_VIDEO_HAS_FULLSCREEN) kp_ui_set_visible(ui, self, 1);
+	}
+	return kp_ui_type_interact(4)(ui, c, e);
+}
+
 /* The slider's gamma (a change previewed: the host's palette follows the serial). */
 static void set_gamma(KpUi *ui, int32_t dialog)
 {
@@ -478,6 +494,8 @@ static int video_proc(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 				} else if (id == KP_VIDEO_ID_NOTE) {
 					/* no HD art in the data: the reason of the disabled choices */
 					if (!(ui->video_options.available & (KP_VIDEO_HAS_HD2 | KP_VIDEO_HAS_HD))) kp_ui_set_visible(ui, c, 1);
+				} else if (id == KP_VIDEO_ID_FULLSCREEN) {
+					ui->controls[c].interact = fullscreen_check;
 				}
 			}
 			break;
@@ -485,6 +503,19 @@ static int video_proc(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 		}
 	}
 	return kp_ui_modeless_default(ui, d, e);
+}
+
+void kp_ui_video_fullscreen(KpUi *ui, int on)
+{
+	KpUiVideoOptions *o = &ui->video_options;
+	int32_t c;
+	o->fullscreen = on != 0;
+	if (!ui->options_pending) return;
+	/* under an open options dialog: its Cancel leaves the window as it is now, and the video dialog's box shows it */
+	ui->options_snapshot.video.fullscreen = o->fullscreen;
+	if (ui->modeless >= 0 && (c = kp_ui_find_control(ui, ui->modeless, KP_VIDEO_ID_FULLSCREEN)) >= 0) {
+		(void)kp_ui_send_user(ui, c, KP_UI_VALUE_CHANGED, o->fullscreen);
+	}
 }
 
 /* --- the tips (tips.cpp, atlas P39 0x4b4f50..0x4b52a0) --- */

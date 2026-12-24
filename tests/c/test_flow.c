@@ -95,6 +95,7 @@ typedef struct {
 	int pack;                /* the host's cinematics' pack holds every movie */
 	int movie;               /* a movie plays */
 	int cine_starts, cine_count, cine_preludes, cine_ids[CINE_IDS];
+	int fullscreen, fullscreens; /* the full screen the host was last asked for, and how many times */
 	uint8_t available;
 	char last_log[512];
 	char saves[8][400];      /* the save files the test wrote */
@@ -313,6 +314,13 @@ static void host_renderer(void *ctx, int renderer)
 	H->renderers++;
 }
 
+static void host_fullscreen(void *ctx, int on)
+{
+	Host *H = (Host *)ctx;
+	H->fullscreen = on;
+	H->fullscreens++;
+}
+
 static uint8_t host_video_available(void *ctx, const KpUi *ui)
 {
 	(void)ui;
@@ -408,6 +416,7 @@ static Host *new_host(KpT *T)
 	h->stop_sounds = host_stop_sounds;
 	h->palette = host_palette;
 	h->gamma = host_gamma;
+	h->fullscreen = host_fullscreen;
 	h->video_available = host_video_available;
 	h->gpu_name = "Vulkan";
 	h->renderer = host_renderer;
@@ -4897,6 +4906,82 @@ static void video_dialog_applies_and_keeps_its_options(KpT *T)
 	}
 }
 
+/* The dialog's OK asks the host for the window's full screen and goes on showing the window's state; the window's change,
+ * whoever asked for it, is the options' value, and the player's the profile's, written at once; not a check's. */
+static void full_screen_follows_the_window(KpT *T)
+{
+	int check;
+	for (check = 0; check < 2; check++) {
+		Host *H = new_host(T);
+		KpUiVideoOptions *o;
+		int saves;
+		H->flags.originals = check;
+		init(H);
+		kp_flow_fullscreen(&H->f, 0, 0); /* the host's start: a window */
+		o = &H->f.view.ui->video_options;
+		saves = H->profile_saves;
+		o->fullscreen = 1;
+		o->serial++;
+		frame(H);
+		kp_t_eq(T, H->fullscreens, 0, "not under the open dialog");
+		H->f.view.ui->options_committed |= KP_UI_SECTION_VIDEO;
+		frame(H);
+		kp_t_ok(T, H->fullscreens == 1 && H->fullscreen == 1, "asked at the OK (%d times, %d)", H->fullscreens, H->fullscreen);
+		kp_t_eq(T, o->fullscreen, 0, "a window until the host's word");
+		kp_t_eq(T, H->profile.video.fullscreen, 0, "nor kept until then");
+		kp_flow_fullscreen(&H->f, 1, 1);
+		kp_t_eq(T, o->fullscreen, 1, "full screen");
+		kp_t_eq(T, H->profile.video.fullscreen, !check, "the player's kept, not a check's");
+		if (!check) kp_t_ok(T, H->profile_saves > saves, "the profile written");
+		/* the flow made again under the same window (a language chosen in the main menu): the host tells nothing new */
+		kp_flow_free(&H->f);
+		init(H);
+		o = &H->f.view.ui->video_options;
+		kp_t_eq(T, o->fullscreen, 1, "still full screen after the flow's restart");
+		H->f.view.ui->options_committed |= KP_UI_SECTION_VIDEO;
+		frame(H);
+		kp_t_eq(T, H->fullscreens, 1, "an OK without a change asks nothing");
+		kp_t_eq(T, H->profile.video.fullscreen, !check, "and keeps it");
+		saves = H->profile_saves;
+		kp_flow_fullscreen(&H->f, 0, 0);
+		kp_t_eq(T, o->fullscreen, 0, "a state that is not the player's change");
+		kp_t_eq(T, H->profile.video.fullscreen, !check, "is not kept");
+		kp_t_eq(T, H->profile_saves, saves, "nor written");
+	}
+}
+
+/* The window's start: --fullscreen's over the profile's, a window for --window alone, a hidden, checking, measuring or
+ * capturing run's. */
+static void the_start_is_full_screen_by_the_flags_or_the_profile(KpT *T)
+{
+	static const struct {
+		const char *what;
+		int fullscreen, headless, originals, bench, shot, kept, starts;
+	} cases[] = {
+		{ "a new profile", KP_VIDEO_AUTO, 0, 0, 0, 0, 0, 0 },
+		{ "the profile's", KP_VIDEO_AUTO, 0, 0, 0, 0, 1, 1 },
+		{ "--fullscreen", 1, 0, 0, 0, 0, 0, 1 },
+		{ "--window alone", 0, 0, 0, 0, 0, 1, 0 },
+		{ "a hidden window", KP_VIDEO_AUTO, 1, 0, 0, 0, 1, 0 },
+		{ "a hidden window with --fullscreen", 1, 1, 0, 0, 0, 1, 0 },
+		{ "a check", KP_VIDEO_AUTO, 0, 1, 0, 0, 1, 0 },
+		{ "a check with --fullscreen", 1, 0, 1, 0, 0, 0, 1 },
+		{ "a measurement", KP_VIDEO_AUTO, 0, 0, 60, 0, 1, 0 },
+		{ "a capture", KP_VIDEO_AUTO, 0, 0, 0, 1, 1, 0 },
+	};
+	size_t k;
+	for (k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+		KpAppFlags fl;
+		memset(&fl, 0, sizeof fl);
+		fl.fullscreen = cases[k].fullscreen;
+		fl.headless = cases[k].headless;
+		fl.originals = cases[k].originals;
+		fl.bench_frames = cases[k].bench;
+		if (cases[k].shot) snprintf(fl.screenshot, sizeof fl.screenshot, "shot.png");
+		kp_t_eq(T, kp_flow_starts_fullscreen(&fl, cases[k].kept), cases[k].starts, "%s", cases[k].what);
+	}
+}
+
 /* The view keeps to the console's limits (InitScreenScroll's, on the 8-pixel grid), and a new screen size keeps its
  * centre. */
 static void camera_keeps_to_the_view_and_its_centre(KpT *T)
@@ -5772,6 +5857,8 @@ static const KpTest TESTS[] = {
 	{ "video_options_come_from_the_profile_under_the_flags", video_options_come_from_the_profile_under_the_flags, 0 },
 	{ "software_gpu_only_under_the_given_flag", software_gpu_only_under_the_given_flag, 0 },
 	{ "video_dialog_applies_and_keeps_its_options", video_dialog_applies_and_keeps_its_options, 0 },
+	{ "full_screen_follows_the_window", full_screen_follows_the_window, 0 },
+	{ "the_start_is_full_screen_by_the_flags_or_the_profile", the_start_is_full_screen_by_the_flags_or_the_profile, 0 },
 	{ "camera_keeps_to_the_view_and_its_centre", camera_keeps_to_the_view_and_its_centre, 0 },
 	{ "free_before_the_host_asks_it_nothing", free_before_the_host_asks_it_nothing, 0 },
 	{ "mission_flag_plays_without_the_glue", mission_flag_plays_without_the_glue, 0 },

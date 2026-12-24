@@ -532,7 +532,7 @@ if(KP_APP)
 			MACOSX_BUNDLE_BUNDLE_NAME "Koprulu Sector" MACOSX_BUNDLE_SHORT_VERSION_STRING ${KP_APP_VERSION} MACOSX_BUNDLE_BUNDLE_VERSION 1
 			MACOSX_BUNDLE_INFO_PLIST ${KP_APP_DIR}/ios/Info.plist.in)
 	elseif(APPLE)
-		target_link_libraries(koprulu PRIVATE "-framework OpenGL")
+		target_link_libraries(koprulu PRIVATE "-framework OpenGL" "-framework CoreFoundation")
 	elseif(WIN32)
 		target_link_libraries(koprulu PRIVATE opengl32)
 	elseif(UNIX)

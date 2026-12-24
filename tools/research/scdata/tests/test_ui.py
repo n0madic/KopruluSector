@@ -82,6 +82,12 @@ class UiTest(unittest.TestCase):
         assert {w.identifier for w in widgets if w.type in (1, 2, 6)} == {0xFFFE, 0xFFFD, 1}
         for w in widgets[1:]:
             assert 0 <= w.rect[0] and w.rect[2] < root.size[0] and 0 <= w.rect[1] and w.rect[3] < root.size[1]
+        # the check box 90 (the window's full screen), hidden until the host shows it, in the free row under the water's
+        # column, over no other control
+        (box,) = [w for w in widgets if w.identifier == 90]
+        assert box.type == 4 and not box.flags & 0x8 and box.text == b"Full screen"
+        assert not any(w is not box and w.rect[0] <= box.rect[2] and w.rect[2] >= box.rect[0]
+                       and w.rect[1] <= box.rect[3] and w.rect[3] >= box.rect[1] for w in widgets[1:])
         # the note 80 (why the HD choices are disabled), hidden until the host shows it, between the renderer's row
         # and OK and Cancel
         (note,) = [w for w in widgets if w.identifier == 80]

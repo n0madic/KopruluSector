@@ -4011,7 +4011,8 @@ static void video_options_set_and_revert(KpT *T)
 	og = terran01(T);
 	m = game_menu(T, og->g);
 	o = &m->ui->video_options;
-	o->available = KP_VIDEO_HAS_HD2 | KP_VIDEO_HAS_GPU; /* no x4 art, no TrueType fonts; SDL_GPU built */
+	/* no x4 art, no TrueType fonts; SDL_GPU built, a desktop's window */
+	o->available = KP_VIDEO_HAS_HD2 | KP_VIDEO_HAS_GPU | KP_VIDEO_HAS_FULLSCREEN;
 	o->gpu_name = "Metal";
 	frames(&m->clock, 5);
 	key(m, 0x79, 0, 10); /* F10, Options, Video */
@@ -4048,13 +4049,20 @@ static void video_options_set_and_revert(KpT *T)
 	kp_t_eq(T, o->lighting, KP_LIGHTING_OFF, "the sprites unlit");
 	choose(m, 71);
 	kp_t_eq(T, o->renderer, KP_RENDERER_GL, "OpenGL at the next start");
-	kp_t_eq(T, o->serial, serial + 6, "each change counted");
+	kp_t_ok(T, (m->ui->controls[video_control(m, KP_VIDEO_ID_FULLSCREEN)].flags & KP_UI_VISIBLE) != 0
+		&& !chosen(m, KP_VIDEO_ID_FULLSCREEN), "the full screen's box, a window's");
+	choose(m, KP_VIDEO_ID_FULLSCREEN);
+	kp_t_ok(T, o->fullscreen == 1 && chosen(m, KP_VIDEO_ID_FULLSCREEN), "full screen");
+	choose(m, KP_VIDEO_ID_FULLSCREEN);
+	kp_t_ok(T, o->fullscreen == 0 && !chosen(m, KP_VIDEO_ID_FULLSCREEN), "turned back");
+	choose(m, KP_VIDEO_ID_FULLSCREEN);
+	kp_t_eq(T, o->serial, serial + 9, "each change counted");
 	key(m, 0x43, 'c', 10); /* Cancel */
 	kp_t_eq_str(T, modeless(m->ui, name, sizeof name), "rez\\options.bin", NULL);
 	kp_t_ok(T, o->graphics == KP_VIDEO_AUTO && o->fog == KP_VIDEO_AUTO && o->water == KP_VIDEO_AUTO
-		&& o->lighting == KP_VIDEO_AUTO && o->renderer == KP_VIDEO_AUTO, "put back");
+		&& o->lighting == KP_VIDEO_AUTO && o->renderer == KP_VIDEO_AUTO && o->fullscreen == 0, "put back");
 	kp_t_eq(T, m->ui->portrait.mode, KP_UI_PORTRAITS_ANIMATED, "the portraits put back");
-	kp_t_ok(T, o->serial > serial + 6 && m->ui->options_committed == 0, "a change, no commit");
+	kp_t_ok(T, o->serial > serial + 9 && m->ui->options_committed == 0, "a change, no commit");
 	/* the context takes the BC blocks */
 	o->available = KP_VIDEO_HAS_HD2 | KP_VIDEO_HAS_LIGHTING | KP_VIDEO_HAS_GPU;
 	key(m, 0x56, 'v', 10);
@@ -4062,11 +4070,17 @@ static void video_options_set_and_revert(KpT *T)
 	choose(m, 12);
 	choose(m, 62);
 	choose(m, 72);
+	/* the window full screen by its own key or button under the dialog: its box follows, and Cancel's state */
+	kp_ui_video_fullscreen(m->ui, 1);
+	kp_t_ok(T, !(m->ui->controls[video_control(m, KP_VIDEO_ID_FULLSCREEN)].flags & KP_UI_VISIBLE),
+		"no window to change (a phone): no box");
+	kp_t_ok(T, chosen(m, KP_VIDEO_ID_FULLSCREEN) && m->ui->options_snapshot.video.fullscreen == 1, "the window's change");
 	key(m, 0x4f, 'o', 10); /* OK: back to the game */
 	kp_t_eq_str(T, modeless(m->ui, name, sizeof name), "", NULL);
 	kp_t_eq(T, o->graphics, KP_GRAPHICS_HD2, "kept");
 	kp_t_eq(T, o->lighting, KP_LIGHTING_ON, "the lighting kept");
 	kp_t_eq(T, o->renderer, KP_RENDERER_GPU, "SDL_GPU kept");
+	kp_t_eq(T, o->fullscreen, 1, "the full screen kept");
 	kp_t_eq(T, m->ui->options_committed, KP_UI_SECTION_VIDEO, "a commit");
 	kp_t_eq(T, m->ui->gamma, KP_UI_GAMMA_DEFAULT, "the gamma untouched");
 	o->available = 0; /* nothing imported: no HD art, no water masks; GL alone (a phone, the web) */

@@ -30,6 +30,9 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
+#ifdef SDL_PLATFORM_MACOS
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 #define KP_AUTOPAUSE 1 /* mobile devices pause without the focus */
@@ -89,7 +92,7 @@ static void data_dir(KpAppFlags *f, const char *dir)
 
 static void usage_flags(KpAppFlags *f, int argc, char **argv)
 {
-	int k;
+	int k, window_given = 0;
 	memset(f, 0, sizeof *f);
 	f->fog = 1;
 	f->console_edges = KP_CONSOLE_EDGES;
@@ -100,6 +103,7 @@ static void usage_flags(KpAppFlags *f, int argc, char **argv)
 	f->watch_delay = -1; /* KP_WATCH_DELAY_SECONDS */
 	f->win_w = KP_APP_WINDOW_W;
 	f->win_h = KP_APP_WINDOW_H;
+	f->fullscreen = KP_VIDEO_AUTO;
 	for (k = 1; k < argc; k++) {
 		const char *s = argv[k], *next = k + 1 < argc ? argv[k + 1] : NULL;
 		if (strcmp(s, "--data") == 0 && next) data_dir(f, argv[++k]);
@@ -166,7 +170,8 @@ static void usage_flags(KpAppFlags *f, int argc, char **argv)
 		else if (strcmp(s, "--camera") == 0 && next) f->camera = sscanf(argv[++k], "%d,%d", &f->camera_x, &f->camera_y) == 2;
 		else if (strcmp(s, "--bench-frames") == 0 && next) f->bench_frames = atoi(argv[++k]);
 		else if (strcmp(s, "--frame-cap") == 0 && next) f->frame_cap = atoi(argv[++k]);
-		else if (strcmp(s, "--window") == 0 && next) sscanf(argv[++k], "%dx%d", &f->win_w, &f->win_h);
+		else if (strcmp(s, "--window") == 0 && next) window_given = sscanf(argv[++k], "%dx%d", &f->win_w, &f->win_h) == 2;
+		else if (strcmp(s, "--fullscreen") == 0) f->fullscreen = 1;
 		else if (strcmp(s, "--locale") == 0 && next) snprintf(f->locale, sizeof f->locale, "%s", argv[++k]);
 		else if (strcmp(s, "--speech") == 0 && next) snprintf(f->speech, sizeof f->speech, "%s", argv[++k]);
 		else if (strcmp(s, "--vector-font") == 0 && next) snprintf(f->vector_font, sizeof f->vector_font, "%s", argv[++k]);
@@ -199,6 +204,8 @@ static void usage_flags(KpAppFlags *f, int argc, char **argv)
 			SDL_Log("koprulu: %s: no such flag, or no value after it: ignored", s);
 		}
 	}
+	/* a size asked for is a window's, whatever the profile keeps; with --fullscreen the one to go back to */
+	if (window_given && f->fullscreen == KP_VIDEO_AUTO) f->fullscreen = 0;
 }
 
 /* What the flags imply once a script's header is in them. */
@@ -251,6 +258,20 @@ static void window_size(KpApp *a)
 	SDL_Rect safe;
 	SDL_GetWindowSize(a->window, &w, &h);
 	SDL_GetWindowSizeInPixels(a->window, &pw, &ph);
+#ifdef KP_WINDOW_FULLSCREEN
+	if (a->fullscreen != a->fullscreen_wanted && kp_app_wall() - a->fullscreen_since > KP_APP_FULLSCREEN_WAIT) {
+		SDL_Log("window: %s asked for, the system did not change it", a->fullscreen_wanted ? "full screen" : "a window");
+		a->fullscreen_wanted = a->fullscreen; /* no window manager, a locked screen */
+	}
+	/* as SDL keeps it for itself, with no public getter (window->floating); not while a change is under way, whose size
+	 * may come before its state (X11) */
+	if (a->fullscreen == a->fullscreen_wanted
+		&& !(SDL_GetWindowFlags(a->window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) {
+		SDL_GetWindowPosition(a->window, &a->windowed.x, &a->windowed.y);
+		a->windowed.w = w;
+		a->windowed.h = h;
+	}
+#endif
 	a->flow.screen.full_w = pw > 0 ? pw : 1;
 	a->flow.screen.full_h = ph > 0 ? ph : 1;
 	a->density = w > 0 ? (float)pw / (float)w : 1.0f;
@@ -315,6 +336,7 @@ static int start_flow(Main *m)
 {
 	KpApp *a = &m->app;
 	if (kp_app_flow_init(a, m->error, sizeof m->error) != 0) return -1;
+	kp_flow_fullscreen(&a->flow, a->fullscreen, 0);
 	if (kp_dev_init(a) != 0) return -1;
 	if (a->flags.cine_play[0]) { /* the numbers of --cine-play, played before the first screen */
 		int ids[KP_CINE_RUN_QUEUE], n = 0;
@@ -366,18 +388,64 @@ static void gl_core(KpGfxApi *api, int glsl)
 }
 #endif
 
-/* A window's place, kept while it is made again for another API (the renderer switched, ADR 0028): its position, size
- * and state (fullscreen, maximized). */
+/* A window's place, kept while it is made again for another API (the renderer switched, ADR 0028): its state (fullscreen,
+ * maximized) and its position and size without them, which SDL goes back to when it leaves them. */
 typedef struct {
 	int x, y, w, h;
 	SDL_WindowFlags state;
 } WindowPlace;
 
+#ifdef SDL_PLATFORM_MACOS
+/* AppKit's word that the window's full screen animation begins (Will) or is over (Did), whoever asked for it: the game,
+ * the green button, the menu. SDL tells only of its end. */
+static void space_animated(CFNotificationCenterRef center, void *app, CFNotificationName name, const void *window,
+	CFDictionaryRef info)
+{
+	(void)center;
+	(void)window;
+	(void)info;
+	((KpApp *)app)->fullscreen_animated = CFStringHasPrefix(name, CFSTR("NSWindowWill")) ? kp_app_wall() : 0;
+}
+
+/* Hears them for the window (not: for none) through CoreFoundation, whose local center is AppKit's default one. */
+static void watch_space(KpApp *a, int on)
+{
+	const CFStringRef names[4] = { CFSTR("NSWindowWillEnterFullScreenNotification"),
+		CFSTR("NSWindowDidEnterFullScreenNotification"), CFSTR("NSWindowWillExitFullScreenNotification"),
+		CFSTR("NSWindowDidExitFullScreenNotification") };
+	CFNotificationCenterRef center = CFNotificationCenterGetLocalCenter();
+	void *window = on ? SDL_GetPointerProperty(SDL_GetWindowProperties(a->window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, NULL)
+		: NULL;
+	int k;
+	CFNotificationCenterRemoveEveryObserver(center, a);
+	a->fullscreen_animated = 0;
+	for (k = 0; window && k < 4; k++) {
+		CFNotificationCenterAddObserver(center, a, space_animated, names[k], window,
+			CFNotificationSuspensionBehaviorDeliverImmediately);
+	}
+}
+#endif
+
+static void destroy_window(KpApp *a)
+{
+#ifdef SDL_PLATFORM_MACOS
+	watch_space(a, 0);
+#endif
+	SDL_DestroyWindow(a->window);
+	a->window = NULL;
+}
+
 /* The window (extra: SDL_WINDOW_OPENGL for GL), hidden for --headless; on the phones fullscreen. In the place of the
- * window before it (NULL: the flags' size). */
+ * window before it (NULL: the start's, the flags' size, full screen where the flags or the profile want it). */
 static int make_window(KpApp *a, SDL_WindowFlags extra, const WindowPlace *place)
 {
 	SDL_WindowFlags flags = extra | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifdef KP_WINDOW_FULLSCREEN
+	/* made hidden in its windowed place, then shown full screen: a window made with SDL_WINDOW_FULLSCREEN is first a
+	 * window of the display's size, which SDL on macOS (3.4.18) goes back to when it leaves the full screen */
+	int full = place ? (place->state & SDL_WINDOW_FULLSCREEN) != 0 : a->fullscreen_start;
+	if (full) flags |= SDL_WINDOW_HIDDEN;
+#endif
 #ifdef __EMSCRIPTEN__
 	flags |= SDL_WINDOW_FILL_DOCUMENT; /* the page's whole window */
 #endif
@@ -392,7 +460,8 @@ static int make_window(KpApp *a, SDL_WindowFlags extra, const WindowPlace *place
 			SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_Y_NUMBER, place->y);
 			SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, place->w);
 			SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, place->h);
-			SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, (Sint64)(flags | place->state));
+			SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
+				(Sint64)(flags | (place->state & ~SDL_WINDOW_FULLSCREEN)));
 			a->window = SDL_CreateWindowWithProperties(p);
 			SDL_DestroyProperties(p);
 		}
@@ -403,8 +472,17 @@ static int make_window(KpApp *a, SDL_WindowFlags extra, const WindowPlace *place
 		SDL_Log("SDL_CreateWindow: %s", SDL_GetError());
 		return -1;
 	}
+#ifdef SDL_PLATFORM_MACOS
+	watch_space(a, 1);
+#endif
 #if defined(SDL_PLATFORM_LINUX) && !defined(SDL_PLATFORM_ANDROID)
 	window_icon(a);
+#endif
+#ifdef KP_WINDOW_FULLSCREEN
+	if (full) { /* hidden, SDL keeps the full screen for the show */
+		if (!SDL_SetWindowFullscreen(a->window, true)) SDL_Log("SDL_SetWindowFullscreen: %s", SDL_GetError());
+		SDL_ShowWindow(a->window);
+	}
 #endif
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
 	/* the phones' immersive mode: no status and navigation bars (a swipe from the edge shows them for a while), the
@@ -455,10 +533,52 @@ static int gl_start(KpApp *a, KpGfxApi *api, const WindowPlace *place)
 	} else {
 		SDL_Log("SDL_GL_CreateContext: %s", SDL_GetError());
 	}
-	SDL_DestroyWindow(a->window);
-	a->window = NULL;
+	destroy_window(a);
 	return -1;
 }
+
+#ifdef KP_WINDOW_FULLSCREEN
+void kp_app_ask_fullscreen(KpApp *a, int on)
+{
+	if (a->flags.headless) return;
+	a->fullscreen_wanted = on != 0;
+	a->fullscreen_since = kp_app_wall();
+	a->fullscreen_asked = 1;
+}
+
+/* The full screen asked for: the desktop's own size in a window without borders (no display mode set). The window's event
+ * says when it is there: at once, or after the system's animation (macOS's Space). */
+static void take_fullscreen(KpApp *a)
+{
+	a->fullscreen_asked = a->fullscreen_start = 0;
+	if (!SDL_SetWindowFullscreen(a->window, a->fullscreen_wanted)) {
+		SDL_Log("SDL_SetWindowFullscreen: %s", SDL_GetError());
+		a->fullscreen_wanted = a->fullscreen;
+	}
+}
+
+/* The window went full screen or left it (its event), asked by the game or by the system's own button. Full screen keeps
+ * the mouse (SDL lets it go with the focus): on a second display's side the edge would not scroll. On macOS it takes the
+ * focus back too: as the window's Space comes up the system may put another application in front (seen: Finder), and the
+ * Dock then leaves that Space for the other's window. */
+static void fullscreen_changed(Main *m, int on)
+{
+	KpApp *a = &m->app;
+	int start = a->fullscreen_start && on;
+	a->fullscreen_start = 0;
+	a->fullscreen = a->fullscreen_wanted = on;
+	/* the checks and scripts give their own input: the desk's mouse stays free */
+	SDL_SetWindowMouseGrab(a->window, on && !a->flags.autotest && !a->script);
+	SDL_Log("window: %s", on ? "full screen" : "a window");
+#ifdef SDL_PLATFORM_MACOS
+	if (on && !a->flags.autotest && !a->script && !(SDL_GetWindowFlags(a->window) & SDL_WINDOW_INPUT_FOCUS)) {
+		SDL_Log("window: full screen without the focus, raised");
+		SDL_RaiseWindow(a->window);
+	}
+#endif
+	if (m->ready) kp_flow_fullscreen(&a->flow, on, !start);
+}
+#endif
 
 #ifdef KP_GFX_GPU
 /* The renderer --gfx auto takes on this platform where the oracles and the benchmarks showed SDL_GPU's parity on real
@@ -507,8 +627,7 @@ static int gpu_start(KpApp *a, KpGfxApi *api, const WindowPlace *place, int soft
 		SDL_Log("SDL_ClaimWindowForGPUDevice: %s", SDL_GetError());
 	}
 	/* a window SDL_GPU had takes no GL context: GL gets a new one */
-	if (a->window) SDL_DestroyWindow(a->window);
-	a->window = NULL;
+	if (a->window) destroy_window(a);
 	SDL_DestroyGPUDevice(a->gpu);
 	a->gpu = NULL;
 	api->backend = KP_GFX_BACKEND_GL;
@@ -523,11 +642,26 @@ static int wants_gpu(int renderer) { return renderer == KP_RENDERER_GPU || (rend
  * its place kept for the next. */
 static void gfx_stop(KpApp *a, WindowPlace *place)
 {
-	SDL_GetWindowPosition(a->window, &place->x, &place->y);
-	SDL_GetWindowSize(a->window, &place->w, &place->h);
-	/* TODO: a fullscreen or maximized window's windowed geometry, to restore after leaving that state: SDL 3 has no
-	 * public getter, so the new window keeps the current size as its windowed one (ADR 0028) */
+	window_size(a); /* its place of now, unless it is full screen or maximized */
+	if (a->windowed.w > 0) {
+		place->x = a->windowed.x;
+		place->y = a->windowed.y;
+		place->w = a->windowed.w;
+		place->h = a->windowed.h;
+	} else { /* full screen or maximized since its start: the start's size, on the display it is on */
+		place->x = place->y = (int)SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetDisplayForWindow(a->window));
+		place->w = a->flags.win_w;
+		place->h = a->flags.win_h;
+	}
 	place->state = SDL_GetWindowFlags(a->window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED);
+	if (a->fullscreen_asked) { /* the same OK's: the new window made so, not changed after */
+		place->state &= ~SDL_WINDOW_FULLSCREEN;
+		if (a->fullscreen_wanted) place->state |= SDL_WINDOW_FULLSCREEN;
+	}
+	a->fullscreen_wanted = (place->state & SDL_WINDOW_FULLSCREEN) != 0;
+	a->fullscreen_start = a->fullscreen_wanted && !a->fullscreen_asked; /* as it was: no change of the player's */
+	a->fullscreen_since = kp_app_wall();
+	a->fullscreen_asked = 0;
 	kp_gfx_detach(a->gfx);
 	if (a->gl) SDL_GL_DestroyContext(a->gl);
 	a->gl = NULL;
@@ -536,8 +670,7 @@ static void gfx_stop(KpApp *a, WindowPlace *place)
 		SDL_DestroyGPUDevice(a->gpu);
 		a->gpu = NULL;
 	}
-	SDL_DestroyWindow(a->window);
-	a->window = NULL;
+	destroy_window(a);
 }
 
 /* The renderer the video options' OK kept, taken between two frames (ADR 0028). Where it names the other API, kp_gfx's
@@ -558,8 +691,8 @@ static int switch_renderer(Main *m)
 	a->renderer_started = a->renderer_wanted;
 	if (gpu == (a->gpu != NULL)) return 0; /* Auto and the platform's API, or a GPU that failed and GL chosen */
 	gfx_stop(a, &place);
-	SDL_Log("gfx: the renderer switched to %s (the window %dx%d at %d,%d%s%s)", gpu ? KP_GFX_GPU_NAME : "OpenGL", place.w,
-		place.h, place.x, place.y, (place.state & SDL_WINDOW_FULLSCREEN) ? ", fullscreen" : "",
+	SDL_Log("gfx: the renderer switched to %s (the window %dx%d%s%s)", gpu ? KP_GFX_GPU_NAME : "OpenGL", place.w, place.h,
+		(place.state & SDL_WINDOW_FULLSCREEN) ? ", fullscreen" : "",
 		(place.state & SDL_WINDOW_MAXIMIZED) ? ", maximized" : "");
 	ok = gpu ? gpu_start(a, &m->api, &place, 0) == 0 : gl_start(a, &m->api, &place) == 0;
 	if (!ok) {
@@ -571,6 +704,12 @@ static int switch_renderer(Main *m)
 		return -1;
 	}
 	gfx_started(a);
+#ifdef KP_WINDOW_FULLSCREEN
+	/* full screen left with the same OK: the new window never was, so no event of its says so; else its own event says
+	 * when it is there again */
+	if (a->fullscreen && !a->fullscreen_wanted) fullscreen_changed(m, 0);
+	a->fullscreen = 0;
+#endif
 	/* the new window's picture and the new API's options first: the world's art is chosen by them (art_wanted) */
 	window_size(a);
 	a->flow.video.available = a->flow.host.video_available(a, a->flow.view.ui);
@@ -594,6 +733,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 	KpApp *a;
 	KpGfxApi *api;
 	char err[512];
+#ifdef KP_WINDOW_FULLSCREEN
+	KpVideoSettings kept;
+#endif
 #ifdef KP_GFX_GPU
 	int renderer;
 #endif
@@ -651,11 +793,16 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
 	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+#ifdef KP_WINDOW_FULLSCREEN
+	kp_app_profile_video(a, &kept);
+	a->fullscreen_start = a->fullscreen_wanted = kp_flow_starts_fullscreen(&a->flags, kept.fullscreen);
+	a->fullscreen_since = kp_app_wall();
+#endif
 #ifdef KP_GFX_GPU
 	/* the profile's renderer (a script's its own) under --gfx; the checks keep the flag's, as their other options */
 	renderer = a->flags.renderer;
 	if (!(a->flags.video_given & KP_VIDEO_GIVEN_RENDERER) && !kp_flow_dev_checks(&a->flags)) {
-		renderer = kp_app_profile_renderer(a);
+		renderer = kept.renderer;
 	}
 	a->renderer_started = renderer;
 	a->gpu_software = kp_flow_software_gpu(&a->flags);
@@ -798,6 +945,17 @@ static void present(Main *m)
 		m->next_frame = m->next_frame + period > now ? m->next_frame + period : now + period;
 	}
 #endif
+#ifdef SDL_PLATFORM_MACOS
+	/* the window animated to its Space or back is off the screen: Metal's vsync would hold the frame, and with it the
+	 * program, for a second in which the system finds it does not respond (a change AppKit gave up has no Did) */
+	if (m->app.gpu && m->app.fullscreen_animated > 0) {
+		if (kp_app_wall() - m->app.fullscreen_animated < KP_APP_FULLSCREEN_WAIT) {
+			kp_gfx_skip(m->app.gfx);
+			return;
+		}
+		m->app.fullscreen_animated = 0;
+	}
+#endif
 	if (!kp_gfx_present(m->app.gfx)) m->app.presents_missed++;
 }
 
@@ -852,6 +1010,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 		if (!a->flags.headless) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, KP_APP_TITLE, m->error, NULL);
 		return SDL_APP_FAILURE;
 	}
+#endif
+#ifdef KP_WINDOW_FULLSCREEN
+	if (a->fullscreen_asked) take_fullscreen(a); /* a renderer's switch made its new window so already */
 #endif
 	if (frame_skipped(m)) return SDL_APP_CONTINUE;
 	kp_app_clock_frame(a);
@@ -925,6 +1086,14 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
 	case SDL_EVENT_WINDOW_RESTORED:
 		window_event(a, KP_WINDOW_DEICONIFIED);
 		break;
+#ifdef KP_WINDOW_FULLSCREEN
+	case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+	case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: /* not the window's before a renderer's switch */
+		if (a->window && e->window.windowID == SDL_GetWindowID(a->window)) {
+			fullscreen_changed(m, e->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN);
+		}
+		break;
+#endif
 	case SDL_EVENT_DID_ENTER_FOREGROUND:
 		a->recheck_context = 1;
 		window_event(a, KP_WINDOW_DEICONIFIED);
@@ -963,7 +1132,7 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 		SDL_ReleaseWindowFromGPUDevice(m->app.gpu, m->app.window);
 		SDL_DestroyGPUDevice(m->app.gpu);
 	}
-	if (m->app.window) SDL_DestroyWindow(m->app.window);
+	if (m->app.window) destroy_window(&m->app);
 	kp_app_log_close();
 	free(m);
 #ifdef KP_EXIT_CODES

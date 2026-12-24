@@ -682,11 +682,23 @@ int kp_flow_software_gpu(const KpAppFlags *fl)
 
 static int dev_checks(const KpFlow *f) { return kp_flow_dev_checks(f->flags); }
 
+static int measures(const KpAppFlags *fl)
+{
+	return kp_flow_dev_checks(fl) || fl->bench_frames > 0 || fl->screenshot[0] != 0;
+}
+
 /* A run that checks, measures or captures has the originals' options and the clock's speed, and writes none of the
  * player's: the tips' dialog would pause its game, a silence close its music, the speed change what its frames show. */
 static int keeps_originals(const KpFlow *f)
 {
-	return dev_checks(f) || f->flags->bench_frames > 0 || f->flags->screenshot[0] != 0;
+	return measures(f->flags);
+}
+
+int kp_flow_starts_fullscreen(const KpAppFlags *fl, int kept)
+{
+	if (fl->headless) return 0;
+	if (fl->fullscreen != KP_VIDEO_AUTO) return fl->fullscreen;
+	return !measures(fl) && kept;
 }
 
 int kp_flow_frame_cap(const KpFlow *f)
@@ -2205,9 +2217,20 @@ void kp_flow_video_to_ui(KpFlow *f, KpUi *ui)
 	o->font = (int8_t)f->flags->font_mode;
 	o->lighting = (int8_t)f->flags->lighting;
 	o->renderer = (int8_t)f->flags->renderer;
+	o->fullscreen = f->video.fullscreen != 0;
 	o->available = f->video.available;
 	o->gpu_name = f->host.gpu_name;
 	f->video.serial = o->serial;
+}
+
+void kp_flow_fullscreen(KpFlow *f, int on, int keep)
+{
+	on = on != 0;
+	f->video.fullscreen = on;
+	if (f->view.ui) kp_ui_video_fullscreen(f->view.ui, on);
+	if (!keep || keeps_originals(f) || f->profile->video.fullscreen == on) return;
+	f->profile->video.fullscreen = on;
+	f->host.save_profile(f->host.ctx);
 }
 
 /* The dialog's changes (each frame): applied at once (the world's art at its next frame, kp_world_frame). */
@@ -2244,6 +2267,7 @@ static void keep_video(KpFlow *f)
 	run.font = fl->font_mode;
 	run.lighting = fl->lighting;
 	run.renderer = fl->renderer;
+	run.fullscreen = f->video.fullscreen;
 	kp_profile_commit_video(&f->profile->video, &run, &f->video.flags, fl->video_given);
 }
 
@@ -2295,6 +2319,7 @@ static int keep_settings(KpFlow *f, uint32_t sections)
  * or a dialog closed with no answer (put back by the interface) write nothing. */
 static int committed_options(KpFlow *f)
 {
+	KpUiVideoOptions *o = &f->view.ui->video_options;
 	uint32_t sections = f->view.ui->options_committed;
 	int changed = keep_settings(f, sections);
 	f->view.ui->options_committed = 0;
@@ -2304,6 +2329,12 @@ static int committed_options(KpFlow *f)
 		/* the renderer switched once its choice is kept: each choice under the open dialog would make the window
 		 * again, and a Cancel puts the running one back (ADR 0028) */
 		if (f->host.renderer) f->host.renderer(f->host.ctx, f->flags->renderer);
+		/* the window changes later or not at all (a window manager's refusal): until it does, the option stays its state,
+		 * and the profile keeps it at the change (kp_flow_fullscreen) */
+		if (o->fullscreen != f->video.fullscreen) {
+			if (f->host.fullscreen) f->host.fullscreen(f->host.ctx, o->fullscreen);
+			o->fullscreen = f->video.fullscreen != 0;
+		}
 		if (!dev_checks(f)) { /* the checks' options are not the player's */
 			keep_video(f);
 			changed = 1;

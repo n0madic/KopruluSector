@@ -551,8 +551,32 @@ static uint16_t text_key(const SDL_KeyboardEvent *k)
 	return k->mod & (SDL_KMOD_ALT | SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_MODE) ? 0 : vk_of(k->scancode);
 }
 
+#ifdef KP_WINDOW_FULLSCREEN
+/* Alt+Enter, the window's full screen and back, on any screen and under a movie (whose Enter would end it): 1 when e is
+ * its press, a repeat of it or its release, which reach nothing else. */
+static int fullscreen_key(KpApp *a, const SDL_Event *e)
+{
+	const SDL_KeyboardEvent *k = &e->key;
+	if (e->type != SDL_EVENT_KEY_DOWN && e->type != SDL_EVENT_KEY_UP) return 0;
+	if (k->scancode != SDL_SCANCODE_RETURN && k->scancode != SDL_SCANCODE_KP_ENTER) return 0;
+	if (e->type == SDL_EVENT_KEY_UP || k->repeat) {
+		int taken = a->fullscreen_key == k->scancode;
+		if (taken && e->type == SDL_EVENT_KEY_UP) a->fullscreen_key = SDL_SCANCODE_UNKNOWN;
+		return taken;
+	}
+	a->fullscreen_key = SDL_SCANCODE_UNKNOWN; /* a release lost with the focus */
+	if (!(k->mod & SDL_KMOD_ALT) || (k->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) return 0;
+	a->fullscreen_key = k->scancode;
+	kp_app_ask_fullscreen(a, !(SDL_GetWindowFlags(a->window) & SDL_WINDOW_FULLSCREEN));
+	return 1;
+}
+#endif
+
 void kp_input_event(KpApp *a, const SDL_Event *e)
 {
+#ifdef KP_WINDOW_FULLSCREEN
+	if (fullscreen_key(a, e)) return;
+#endif
 	if (e->type == SDL_EVENT_KEY_DOWN) a->text_vk = text_key(&e->key);
 	if (kp_app_cine_active(a)) {
 		cine_event(a, e);

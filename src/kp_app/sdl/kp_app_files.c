@@ -422,20 +422,22 @@ void kp_app_load_profile(KpApp *a)
 	free(bytes);
 }
 
-int kp_app_profile_renderer(KpApp *a)
+void kp_app_profile_video(KpApp *a, KpVideoSettings *video)
 {
 	char path[1100];
 	uint8_t *bytes;
 	size_t size;
 	KpError err;
-	KpProfile *p;
-	int renderer = KP_VIDEO_AUTO;
+	KpProfile *p = (KpProfile *)malloc(sizeof *p); /* the whole profile is large for the stack */
+	memset(video, 0, sizeof *video);
+	video->renderer = KP_VIDEO_AUTO;
+	if (!p) return;
+	kp_profile_init(p);
 	kp_app_pref_path(a, KP_APP_PROFILE, path, sizeof path);
-	if ((bytes = kp_read_file(path, &size)) == NULL) return KP_VIDEO_AUTO;
-	if ((p = (KpProfile *)malloc(sizeof *p)) != NULL) { /* the whole profile is large for the stack */
-		if (kp_profile_decode(p, bytes, size, &err) == 0) renderer = p->video.renderer;
-		free(p);
+	if ((bytes = kp_read_file(path, &size)) != NULL && kp_profile_decode(p, bytes, size, &err) != 0) {
+		kp_profile_init(p); /* damaged: a new one's, as the flow takes it */
 	}
+	*video = p->video;
 	free(bytes);
-	return renderer;
+	free(p);
 }

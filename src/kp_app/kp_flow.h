@@ -99,6 +99,8 @@ typedef struct {
 	char cine_play[64];    /* --cine-play LIST: cinematic numbers (comma separated) played at once, then the menu */
 	int vsync;
 	int win_w, win_h;
+	int fullscreen;        /* --fullscreen: the window's state at the start, 1; 0 under --window alone; KP_VIDEO_AUTO: the
+	                        * profile's (kp_flow_starts_fullscreen; the desktops) */
 	int headless;          /* --headless: a hidden window, no vsync, no sound device, no message box (the desktops) */
 	char script[512];      /* --script FILE: a scripted run (kp_script.h, ADR 0017), its files in --script-out DIR */
 	char script_out[512];
@@ -150,6 +152,9 @@ typedef struct {
 	/* the renderer the video options' OK kept (KP_RENDERER_*, KP_VIDEO_AUTO), taken by the running game: its window made
 	 * again for the other API between two frames (ADR 0028); NULL where SDL_GPU is not built */
 	void (*renderer)(void *ctx, int renderer);
+	/* the full screen the video options' OK asks for (1) or leaves (0), not under the flow's frame; the window's change
+	 * comes back by kp_flow_fullscreen. NULL where the window is the screen (a phone, the web) */
+	void (*fullscreen)(void *ctx, int on);
 	/* the cinematics (kp_app.h's kp_app_cine_has, kp_app_cine_start, kp_app_cine_active) */
 	int (*cine_has)(void *ctx, int id);
 	int (*cine_start)(void *ctx, const int *ids, int n, int preludes);
@@ -243,6 +248,7 @@ typedef struct {
 typedef struct {
 	int32_t gamma, portraits;
 	KpVideoSettings flags; /* the art, fog, water, text, lighting the flags gave (kp_profile_commit_video) */
+	int fullscreen;        /* the window's state as the host last told it (kp_flow_fullscreen) */
 	uint8_t available;     /* KP_VIDEO_HAS_* */
 	uint32_t serial;       /* the interface's counter last applied */
 	uint32_t commits;      /* the video options' OKs kept */
@@ -465,6 +471,12 @@ int kp_flow_scripted(const KpAppFlags *fl);
  * in a container). It draws on the CPU, many times slower than GL on the machine's GPU: auto and the video options'
  * Vulkan, the profile's choice, want a hardware device and fall back to GL without one. */
 int kp_flow_software_gpu(const KpAppFlags *fl);
+/* Whether the window starts full screen: --fullscreen's, else a window under --window, else what the profile kept (the
+ * player's last), which a check, a measurement or a capture does not take; never a hidden window. */
+int kp_flow_starts_fullscreen(const KpAppFlags *fl, int kept);
+/* The window is full screen now (on) or not, whatever asked for it (the video options' OK, Alt+Enter, the system's own
+ * button): the video options show it, and with keep (the player's change, not the start's state) the profile keeps it. */
+void kp_flow_fullscreen(KpFlow *f, int on, int keep);
 /* The language of languages wanted names ("ru_RU", "ru-RU", "ruRU", "ru"; ADR 0016) that is installed for the text:
  * its language and country, else the first of its language; -1 none. */
 int kp_flow_match_language(const KpUiLanguages *languages, const char *wanted);

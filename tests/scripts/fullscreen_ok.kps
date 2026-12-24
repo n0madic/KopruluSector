@@ -1,0 +1,11 @@
+# The video options' check box Full screen turned over in the running game and taken by OK (fullscreen.kps's steps).
+key F10
+wait dialog gamemenu
+key O
+wait dialog options
+key V
+wait dialog video
+choose fullscreen
+check video-choice
+key O
+wait nodialog

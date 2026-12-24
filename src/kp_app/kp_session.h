@@ -338,9 +338,10 @@ typedef struct {
 } KpProfileCharacter;
 /* The video options (the dialog's, kp_ui.h): the gamma (KP_UI_GAMMA_MIN..MAX), the portraits (0 none, 1 still, 2
  * animated) and the art, fog, water, text, lighting and renderer (KP_GRAPHICS_*, KP_FOG_*, KP_WATER_*, KP_VTEXT_*,
- * KP_LIGHTING_*, KP_RENDERER_* or KP_VIDEO_AUTO). */
+ * KP_LIGHTING_*, KP_RENDERER_* or KP_VIDEO_AUTO), and the window full screen (0 or 1: the desktops', as the player last
+ * left it). */
 typedef struct {
-	int32_t gamma, portraits, graphics, fog, water, font, lighting, renderer;
+	int32_t gamma, portraits, graphics, fog, water, font, lighting, renderer, fullscreen;
 } KpVideoSettings;
 /* The video options a command-line flag gave for its run (the art, the fog, the water, the text, the lighting, the
  * renderer): the profile's do not replace them at the start, and they are not kept in the profile unless the dialog
@@ -398,7 +399,8 @@ int kp_profile_login_list(const KpProfile *p, KpUiProfile *list, int max);
  * longer listed leaves none. */
 void kp_profile_from_login_list(KpProfile *p, const KpUiProfile *list, int count, const char *player);
 /* The video options the profile keeps at the dialog's OK: the run's, but the profile's own for an option a flag gave
- * (`given`, KP_VIDEO_GIVEN_*) that still has the flag's value (`flags`). */
+ * (`given`, KP_VIDEO_GIVEN_*) that still has the flag's value (`flags`). Not the full screen: the profile keeps it when
+ * the window changes (kp_flow_fullscreen). */
 void kp_profile_commit_video(KpVideoSettings *profile, const KpVideoSettings *run, const KpVideoSettings *flags,
 	int given);
 int kp_profile_encode(const KpProfile *p, uint8_t **out, size_t *size);

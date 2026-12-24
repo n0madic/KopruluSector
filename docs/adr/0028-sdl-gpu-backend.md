@@ -76,8 +76,8 @@ tiles and water in ETC2 ([ADR 0013](0013-remastered-data-source-and-hd.md)). SDL
 9. **The renderer switches in a running game.** The dialog's OK asks the host (`KpFlowHost.renderer`), and the next
    frame starts with the switch: the drawing is detached (`kp_gfx_detach`: the backend's textures, targets and pipelines
    freed, the palette and gamma kept; the effects are the host's each frame), the GL context or the GPU device and the
-   window destroyed, a window made at the old one's place, size and fullscreen or maximized state
-   (`SDL_CreateWindowWithProperties`), and the new API attached (`kp_gfx_attach`). The window is always made anew: a
+   window destroyed, a window made at the old one's windowed place and size and in its full screen or maximized state
+   (`SDL_CreateWindowWithProperties`; the full screen asked for before the window is shown), and the new API attached (`kp_gfx_attach`). The window is always made anew: a
    Metal or Vulkan window takes no GL context through SDL's public API. The video options the new API offers are
    computed first, then the world's art is chosen again by them and the API's texture formats (`kp_world_reload_art`:
    an HD set of BC pages on Metal may be ASTC's elsewhere), without resetting the gfx just attached (GL would build
@@ -93,8 +93,12 @@ tiles and water in ETC2 ([ADR 0013](0013-remastered-data-source-and-hd.md)). SDL
   without a metallib, or one Metal refuses (an older macOS than the file's 15.0), compiles its MSL as before.
 - Without vsync in a window Metal presents at the display's refresh (S9.6), where GL's swap does not wait: a run that
   measures frames without vsync shows SDL_GPU's frames at the refresh rate (headless runs present nothing).
-- Switching the renderer recreates the window: a fullscreen or maximized window comes back at its current size, since
-  SDL 3 has no public getter of the windowed geometry to restore after leaving it. Metal to GL takes about 60 ms, GL to
+- Switching the renderer recreates the window: its picture is gone for the switch's time. SDL 3 has no public getter of the
+  geometry a full screen or maximized window goes back to, so the app keeps its own (`KpApp.windowed`, each frame of a plain
+  window; since 2026-12-24, before it the new window's was the full size). Metal to GL takes about 60 ms, GL to
   Metal about 20 ms (M4 Max, warm caches); the frames after a switch are the unswitched run's byte for byte (the index
   path).
+- Metal's swapchain under vsync holds the frame for a second while macOS animates the window to its full screen Space:
+  those frames are ended without being shown (`kp_gfx_skip`, since 2026-12-24:
+  [phase 10](../phase10.md#full-screen-on-the-desktops-2026-12-24)).
 - `kp_gb_alive` is always 1 on SDL_GPU: a lost device is not reported on desktops, so GL's context-loss path stays GL's.

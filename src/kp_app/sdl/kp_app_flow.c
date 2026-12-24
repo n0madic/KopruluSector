@@ -211,6 +211,10 @@ static void host_renderer(void *ctx, int renderer)
 }
 #endif
 
+#ifdef KP_WINDOW_FULLSCREEN
+static void host_fullscreen(void *ctx, int on) { kp_app_ask_fullscreen((KpApp *)ctx, on); }
+#endif
+
 /* The options the player has: the HD variants the data has and this context draws (a computer's x4; a phone's and the
  * web's x2 only; kp_world_hd_pick), the lighting where the context takes such a variant's pages' blocks (decoded pages
  * draw unlit) and the vector text's TrueType fonts. */
@@ -239,6 +243,9 @@ static uint8_t host_video_available(void *ctx, const KpUi *ui)
 	if (kp_ui_vector_fonts(ui, &fonts, &font_sizes) > 0 || a->flags.vector_font[0]) has |= KP_VIDEO_HAS_VECTOR;
 #ifdef KP_GFX_GPU
 	has |= KP_VIDEO_HAS_GPU; /* the renderer's choice (ADR 0028), taken at the dialog's OK */
+#endif
+#ifdef KP_WINDOW_FULLSCREEN
+	has |= KP_VIDEO_HAS_FULLSCREEN;
 #endif
 	return has;
 }
@@ -322,6 +329,11 @@ static void flow_setup(KpApp *a)
 #else
 	h->gpu_name = NULL;
 	h->renderer = NULL;
+#endif
+#ifdef KP_WINDOW_FULLSCREEN
+	h->fullscreen = host_fullscreen;
+#else
+	h->fullscreen = NULL;
 #endif
 	h->cine_has = host_cine_has;
 	h->cine_start = host_cine_start;

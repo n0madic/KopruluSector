@@ -48,6 +48,11 @@
 #endif
 #endif
 
+#if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS) && !defined(__EMSCRIPTEN__)
+#define KP_WINDOW_FULLSCREEN 1 /* the desktops' window goes full screen and back; a phone's and a page's is the screen */
+#define KP_APP_FULLSCREEN_WAIT 5.0 /* seconds for the window's event: macOS's animation takes under one */
+#endif
+
 /* The sound mixer: the interface's channels, the music, the streams and the click. */
 typedef struct {
 	MIX_Mixer *mixer;
@@ -294,6 +299,17 @@ struct KpApp {
 	/* the renderer setting (KP_RENDERER_*, KP_VIDEO_AUTO) the drawing was last started for, and the one the video
 	 * options' OK asks for, taken before the next frame (kp_app_main.c's switch_renderer) */
 	int renderer_started, renderer_wanted, renderer_asked;
+	/* the window's full screen (the desktops: KP_WINDOW_FULLSCREEN). fullscreen: its state, as the window's own events tell
+	 * it; wanted: the last asked for (kp_app_ask_fullscreen) or come to, another than fullscreen while the change is under
+	 * way (since: when it was asked for; given up after KP_APP_FULLSCREEN_WAIT without the event); asked: to take before the
+	 * next frame; start: the window was made full screen by the start or a renderer's switch, its first event no change of
+	 * the player's; key: the Enter pressed with Alt, until its release; windowed: the window's place while it was neither
+	 * full screen nor maximized (w 0: never), which it goes back to; animated: when macOS began to animate the window to
+	 * its own Space or back (0: it does not) */
+	int fullscreen, fullscreen_wanted, fullscreen_asked, fullscreen_start;
+	double fullscreen_since, fullscreen_animated;
+	SDL_Scancode fullscreen_key;
+	SDL_Rect windowed;
 	int gpu_software;      /* a software Vulkan device allowed at the start (kp_flow_software_gpu) */
 	int presents_missed;   /* the frames the present did not show (an SDL_GPU swapchain that gave no image) */
 	KpGfx *gfx;
@@ -434,10 +450,13 @@ SDL_IOStream *kp_io_open_head(const char *path, uint8_t *head, size_t cap, size_
 void kp_app_pref_path(KpApp *a, const char *file, char *out, size_t size);
 void kp_app_save_profile(KpApp *a);
 void kp_app_load_profile(KpApp *a);
-/* The renderer the player's profile keeps (KP_RENDERER_*, KP_VIDEO_AUTO: none or no profile), read before the drawing
- * starts: the flow loads the whole profile after it (kp_app_flow_init); a change in the video options is taken at
- * the dialog's OK (renderer_asked, the window and the drawing made anew at the next frame's start). */
-int kp_app_profile_renderer(KpApp *a);
+/* The video options the player's profile keeps (a new profile's without one), read before the window is made, for its full
+ * screen and its renderer: the flow loads the whole profile after it (kp_app_flow_init); a change in the video options is
+ * taken at the dialog's OK (renderer_asked, fullscreen_asked: at the next frame's start). */
+void kp_app_profile_video(KpApp *a, KpVideoSettings *video);
+/* Full screen asked for (on) or left, taken before the next frame (kp_app_main.c); a hidden window's is not. The window's
+ * event tells the flow (kp_flow_fullscreen). */
+void kp_app_ask_fullscreen(KpApp *a, int on);
 /* The web's files written to IndexedDB (a no-op elsewhere). */
 void kp_app_sync_files(KpApp *a);
 /* kp_app_pick.c: Load Replay's Import and Export over the platform's file picker: the flow's hooks (none in a scripted or
