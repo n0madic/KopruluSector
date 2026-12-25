@@ -30,6 +30,8 @@ If the system will not open the program
              xattr -dr com.apple.quarantine KopruluSector.app kp_convert
   Windows  SmartScreen may warn about an unsigned program: More info, then Run anyway.
   Linux    chmod +x koprulu kp_convert. The window needs OpenGL or Vulkan drivers (Mesa is enough).
+           It is a Wayland or an X11 window, as SDL chooses; SDL_VIDEO_DRIVER=x11 or =wayland before the
+           command chooses it yourself. On GNOME the libdecor library draws a Wayland window's title bar.
 
 Licenses
   The project's own code is under the MIT License (LICENSE). The libraries built into the program

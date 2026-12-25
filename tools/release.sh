@@ -276,6 +276,10 @@ case "$PLATFORM" in
       version_at_most "${newest:-0}" "$GLIBC_MAX" || die "$bin needs glibc $newest, over $GLIBC_MAX"
       echo "release: $(basename "$bin") needs glibc $newest at most"
     done
+    # SDL's window drivers: one whose files the image lacks is left out of the build without a word
+    for lib in libX11.so.6 libwayland-client.so.0 libdecor-0.so.0; do
+      grep -aqF "$lib" "$PKG/koprulu" || die "the program does not load $lib: SDL was built without that driver (tools/native/linux-release.Dockerfile)"
+    done
     if [ "${KOPRULU_RELEASE_SMOKE:-1}" != 0 ]; then
       # Xvfb by hand: xvfb-run waits for a ready signal that never comes in a container
       Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp >/dev/null 2>&1 &

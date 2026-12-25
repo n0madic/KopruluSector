@@ -154,7 +154,7 @@ tools around the game.
 |---|---|
 | CMake 3.20+ (3.24+ for Android), Ninja, a C compiler (Clang or GCC) and a C++ compiler | every build (the sources are C99, checked as C++11; CascLib and the Arm ASTC encoder are C++) |
 | curl, `patch` | `tools/toolchain/fetch.sh` downloads the pinned SDL 3.4 sources, the readers of the original data (StormLib, CascLib, zlib, bzip2), the video decoders (libvpx, nestegg) and the encoders of the tools (libvpx's VP9, libogg, libvorbis) and checks them by SHA-256 |
-| `pkg-config` and SDL's development packages (Debian/Ubuntu: `pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libgl-dev libegl-dev libgles-dev libpulse-dev libasound2-dev`) | the [desktop build for development](#desktop-build-for-development) on Linux |
+| `pkg-config` and SDL's development packages (Debian/Ubuntu: `pkg-config libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libdecor-0-dev libgl-dev libegl-dev libgles-dev libpulse-dev libasound2-dev`) | the [desktop build for development](#desktop-build-for-development) on Linux |
 | Xcode | macOS and iOS |
 
 ### For other platforms

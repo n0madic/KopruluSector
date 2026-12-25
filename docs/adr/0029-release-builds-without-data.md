@@ -83,6 +83,28 @@ constant.
 - The packages are built by the maintainer's checkout or the hosted workflow; the data checks of `tools/ci.sh` do not
   run on a release.
 
+## Addition: the Wayland driver of the Linux package (2026-12-25)
+
+SDL's configuration leaves out a window driver whose development files it does not find, without a word: neither Linux
+image had Wayland's, so every Linux build up to 0.1.2 was an X11 program. On a Wayland desktop it ran through XWayland, and
+where there is none it stopped with `No available video device`.
+
+- Both images, the hosted build and the README's package list now have `libwayland-dev`, `libxkbcommon-dev` and
+  `libdecor-0-dev`. SDL loads the libraries as it runs: the program needs no more at start than before.
+- `tools/release.sh` stops when the program does not name the libraries of the X11 driver, the Wayland driver and
+  libdecor, so that a driver cannot be lost unnoticed again.
+- SDL chooses, and the game does not change that: Wayland where the compositor has the `fifo-v1` protocol (KWin 6.4 and
+  Mutter 49 here), else X11, and Wayland again where X11 cannot be opened. `SDL_VIDEO_DRIVER` overrides it.
+- On GNOME a program draws its own title bar, which SDL leaves to libdecor. Without libdecor's plugins the window has
+  none, where the XWayland one had; Alt+Enter and the options work. The package's `README.txt` names the library.
+
+Checked with the aarch64 package in a container (software GL, a repack of the 1.17 install): labwc without XWayland (a
+package of the image before stops there); KWin and Mutter choosing by themselves; X11 alone; the Wayland libraries taken
+away (X11 again); Mutter without libdecor's plugins; `--gfx gpu` on lavapipe; an output scaled by 2 (a click on the console's Menu, a
+hotkey) and by 1.5; full screen there and back under Mutter, at the scale of 1.5 and, by `tests/scripts/fullscreen.kps`,
+under KWin and for `--gfx gpu`. `determinism.kps`, `hotkeys.kps` and `play_1.kps` with a hidden window write the same files
+on Wayland as on X11, byte for byte. Not checked: the x86-64 package, a real desktop, a hardware driver.
+
 ## Not done
 
 - Release builds of the phones and the web, arm64 Linux and Windows, a universal macOS program, notarization and Windows
