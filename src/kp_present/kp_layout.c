@@ -76,7 +76,7 @@ static const Panel NARROW_PANELS[] = { { "rez\\statlb.bin", ANCHOR_TOP_LEFT, 0, 
 static const char *const CENTRED[] = { "rez\\gamemenu.bin", "rez\\abrtmenu.bin", "rez\\objctdlg.bin",
 	"rez\\options.bin", "rez\\helpmenu.bin", "rez\\help.bin", "rez\\quit.bin", "rez\\quit2mnu.bin",
 	"rez\\quitrepl.bin", "rez\\restart.bin", "rez\\savegame.bin", "rez\\loadgame.bin", "rez\\snd_dlg.bin",
-	"rez\\spd_dlg.bin", "koprulu\\video.bin", "rez\\ok.bin", "rez\\okcancel.bin", "rez\\wait.bin", "rez\\tips_dlg.bin",
+	"rez\\spd_dlg.bin", "koprulu\\video.bin", "koprulu\\hotkeys.bin", "rez\\ok.bin", "rez\\okcancel.bin", "rez\\wait.bin", "rez\\tips_dlg.bin",
 	"rez\\wmission.bin", "rez\\lmission.bin", "rez\\allyfltr.bin", "rez\\teamfltr.bin", "rez\\msgfltr.bin",
 	"rez\\netdlg.bin", "rez\\timeout.bin" };
 

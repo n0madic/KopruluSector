@@ -9,6 +9,10 @@
 #include <math.h>
 #include <string.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 enum { SIDE_LSHIFT, SIDE_RSHIFT, SIDE_LCTRL, SIDE_RCTRL, SIDE_LALT, SIDE_RALT };
 
 /* The virtual-key code of a scancode, 0 for a key the window does not get. */
@@ -309,9 +313,34 @@ static void touch_button(void *ud, int moment, int32_t x, int32_t y)
 	console(a, &in);
 }
 
+#ifdef __EMSCRIPTEN__
+/* What the keyboard prints in the places of A..Z, asked of the browser: kp_key_labels, 26 characters (0 one it does not
+ * name), when its answer comes. Chromium has the map, in a secure page; Firefox and Safari have none. SDL knows a key's
+ * character only after its press there. */
+EM_JS(void, web_ask_key_labels, (void), {
+	var keyboard = navigator.keyboard;
+	if (!keyboard || !keyboard.getLayoutMap) return;
+	keyboard.getLayoutMap().then(function(map) {
+		var labels = [];
+		for (var k = 0; k < 26; k++) {
+			var key = map.get("Key" + String.fromCharCode(65 + k));
+			labels.push(key && key.length === 1 ? key.charCodeAt(0) : 0);
+		}
+		Module.kp_key_labels = labels.some(function(c) { return c !== 0; }) ? labels : null;
+	}).catch(function(e) { console.warn("keyboard map: " + e); });
+});
+
+EM_JS(int, web_key_label, (int place), { return Module.kp_key_labels ? Module.kp_key_labels[place] : -1; });
+
+int kp_input_web_key(uint8_t letter) { return web_key_label(letter - 'a'); }
+#endif
+
 void kp_input_init(KpApp *a)
 {
 	KpTouchHost host;
+#ifdef __EMSCRIPTEN__
+	web_ask_key_labels();
+#endif
 	memset(&host, 0, sizeof host);
 	host.ud = a;
 	host.target = touch_target;
@@ -397,6 +426,9 @@ void kp_input_focus(KpApp *a, int active)
 	 * release here */
 	memset(a->held_sides, 0, sizeof a->held_sides);
 	kp_touch_cancel(&a->touch);
+#ifdef __EMSCRIPTEN__
+	if (active) web_ask_key_labels(); /* the player may have changed the keyboard's layout meanwhile */
+#endif
 	if (!a->flow.view.ui) return;
 	kp_ui_set_active(a->flow.view.ui, active);
 	if (a->flow.view.hud_on) kp_hud_keys_cleared(&a->flow.view.hud); /* the pad's Shift with the Shift byte */
@@ -544,11 +576,15 @@ static int movie_release(KpApp *a, const SDL_Event *e)
 	}
 }
 
-/* The key a text event after this press stands for outside an edit box (kp_hud_text_key): none under Alt, Option, AltGr,
- * Ctrl or Command, whose characters are the layout's symbols, or for a key with no virtual key. */
+/* The key a text event after this press stands for outside an edit box (kp_hud_text_key): 0, none, under Alt, Option,
+ * AltGr, Ctrl or Command, whose characters are the layout's symbols, and for a key SDL does not know. A key without a
+ * virtual key is a sign's place (KP_UI_VK_NO_LETTER): some keyboards have a letter there (Dvorak's s on the semicolon). */
 static uint16_t text_key(const SDL_KeyboardEvent *k)
 {
-	return k->mod & (SDL_KMOD_ALT | SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_MODE) ? 0 : vk_of(k->scancode);
+	uint16_t vk;
+	if (k->scancode == SDL_SCANCODE_UNKNOWN || (k->mod & (SDL_KMOD_ALT | SDL_KMOD_CTRL | SDL_KMOD_GUI | SDL_KMOD_MODE))) return 0;
+	vk = vk_of(k->scancode);
+	return vk ? vk : KP_UI_VK_NO_LETTER;
 }
 
 #ifdef KP_WINDOW_FULLSCREEN

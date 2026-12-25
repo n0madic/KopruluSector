@@ -615,6 +615,11 @@ void kp_input_mouse(KpApp *a, int event, int32_t lx, int32_t ly);
 void kp_input_wheel(KpApp *a, int rows, int32_t lx, int32_t ly);
 /* The touch layer's host (once, before the first event). */
 void kp_input_init(KpApp *a);
+#ifdef __EMSCRIPTEN__
+/* The character the keyboard prints in the letter's place ('a'..'z') as the browser tells: 0 none of ASCII there, -1 a
+ * browser that does not tell. */
+int kp_input_web_key(uint8_t letter);
+#endif
 /* Each frame: the gestures' density and clock (a long press), a gesture cancelled when its screen changed. */
 void kp_input_frame(KpApp *a);
 /* A finger event (KP_TOUCH_DOWN ...) at the logical screen's point (a script's fingers too). */

@@ -105,7 +105,7 @@ if [ -n "${KOPRULU_KEYSTORE:-}" ]; then
 fi
 
 # The template's edition: a project of an earlier one is made again.
-TEMPLATE_EDITION=7
+TEMPLATE_EDITION=8
 if [ ! -d "$OUT/app/jni" ] || [ "$(cat "$OUT/.kp_template" 2>/dev/null)" != "$TEMPLATE_EDITION" ]; then
   rm -rf "$OUT"
   mkdir -p "$OUT"
@@ -180,6 +180,14 @@ helpers = ("    /* Koprulu: the next save dialog's suggested name. */\n"
            "        } catch (Exception e) {\n"
            "            return null;\n"
            "        }\n"
+           "    }\n\n"
+           "    /* Koprulu: \"1\" while a keyboard with letters is connected (the hotkeys' options, kp_app_flow.c). */\n"
+           "    public static String kpHasKeyboard(String unused) {\n"
+           "        if (mSingleton == null) {\n"
+           "            return \"0\";\n"
+           "        }\n"
+           "        android.content.res.Configuration c = mSingleton.getResources().getConfiguration();\n"
+           "        return c.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY ? \"1\" : \"0\";\n"
            "    }\n\n"
            "    /* Koprulu: the Wi-Fi multicast lock while the LAN provider's sockets are open (\"1\") or not. */\n"
            "    static android.net.wifi.WifiManager.MulticastLock kpMulticast;\n"

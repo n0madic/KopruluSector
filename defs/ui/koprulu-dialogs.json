@@ -13,8 +13,13 @@
   "label 6 and button 7 (a button's text is the language's own name, set at run time; a click takes the next",
   "language). koprulu\\address.bin: the host's address of the join screen (phase N, stage N5; an edit popup over",
   "pEPopup.pcx in rez\\gluPEdit.bin's layout, kp_ui_menus.c): OK 1, the prompt 2, Cancel 3, the edit 4, the label 5",
-  "shown when the address has no host. \"extend\": records appended to an original's dialog after its own (their",
-  "indices go on from its last): rez\\gluMain.bin's Language (ID 11), shown when there is more than one language to",
+  "shown when the address has no host. koprulu\\hotkeys.bin: the command card's keys (ADR 0032, kp_ui_hotkey_dialog.c;",
+  "KP_HOTKEY_ID_* of kp_ui.h): the layouts 10..13, the races 20..22, the units' list 30, the card's cells 40..48 (their",
+  "letters are set at run time), its other pages 50, the first command without a key 51 (hidden; shown when there is",
+  "one), the defaults 52, the command's name 60, the message 61 and its hidden texts 70..78 (%s a command's name).",
+  "\"extend\": records appended to an original's dialog after its own (their indices go on from its last):",
+  "rez\\options.bin's Hotkeys (ID 5), in the place of Network outside a network game and only on a host with a keyboard;",
+  "rez\\gluMain.bin's Language (ID 11), shown when there is more than one language to",
   "choose; rez\\gluCustm.bin's labels of an unverified replay (IDs 39..41, by reason), Load Replay's Import and Export",
   "(42, 43) and Play Custom's Import (44, above Ok: its slots fill the space under the list), shown when the platform",
   "has a file picker; rez\\gluJoin.bin's Address (16, beside Create Game), shown when the provider takes one. Each",
@@ -83,6 +88,45 @@
    {"type": 14, "id": 3, "flags": 35652184, "rect": [186, 159, 158, 29], "text": "c\u0004C\u0001ancel"},
    {"type": 8, "id": 4, "flags": 24, "rect": [23, 80, 322, 27]},
    {"type": 9, "id": 5, "flags": 2048, "rect": [10, 114, 340, 20], "text": "No host was found at this address."}
+  ],
+  "koprulu\\hotkeys.bin": [
+   {"type": 0, "id": 0, "flags": 8, "rect": [70, 20, 500, 346], "text": "Hotkeys"},
+   {"type": 1, "id": -2, "flags": 2584, "rect": [126, 306, 104, 28], "text": "o\u0004O\u0001K"},
+   {"type": 2, "id": 52, "flags": 2072, "rect": [344, 222, 144, 28], "text": "Defaults"},
+   {"type": 2, "id": -3, "flags": 2584, "rect": [270, 306, 104, 28], "text": "c\u0004C\u0001ancel"},
+   {"type": 3, "id": 10, "flags": 24, "rect": [12, 54, 118, 20], "text": "Standard"},
+   {"type": 3, "id": 11, "flags": 24, "rect": [12, 76, 118, 20], "text": "Grid"},
+   {"type": 3, "id": 12, "flags": 24, "rect": [12, 98, 118, 20], "text": "WASD"},
+   {"type": 3, "id": 13, "flags": 24, "rect": [12, 120, 118, 20], "text": "Custom"},
+   {"type": 3, "id": 20, "flags": 24, "rect": [12, 168, 118, 20], "text": "Zerg"},
+   {"type": 3, "id": 21, "flags": 24, "rect": [12, 190, 118, 20], "text": "Terran"},
+   {"type": 3, "id": 22, "flags": 24, "rect": [12, 212, 118, 20], "text": "Protoss"},
+   {"type": 12, "id": 30, "flags": 24, "rect": [134, 36, 196, 196]},
+   {"type": 2, "id": 40, "flags": 24, "rect": [344, 36, 48, 50]},
+   {"type": 2, "id": 41, "flags": 24, "rect": [392, 36, 48, 50]},
+   {"type": 2, "id": 42, "flags": 24, "rect": [440, 36, 48, 50]},
+   {"type": 2, "id": 43, "flags": 24, "rect": [344, 88, 48, 50]},
+   {"type": 2, "id": 44, "flags": 24, "rect": [392, 88, 48, 50]},
+   {"type": 2, "id": 45, "flags": 24, "rect": [440, 88, 48, 50]},
+   {"type": 2, "id": 46, "flags": 24, "rect": [344, 140, 48, 50]},
+   {"type": 2, "id": 47, "flags": 24, "rect": [392, 140, 48, 50]},
+   {"type": 2, "id": 48, "flags": 24, "rect": [440, 140, 48, 50]},
+   {"type": 2, "id": 50, "flags": 2584, "rect": [344, 192, 71, 28], "text": "m\u0004M\u0001ore"},
+   {"type": 2, "id": 51, "flags": 2576, "rect": [417, 192, 71, 28], "text": "f\u0004F\u0001ind"},
+   {"type": 9, "id": 60, "flags": 8, "rect": [12, 246, 326, 16]},
+   {"type": 9, "id": 61, "flags": 8, "rect": [12, 262, 476, 32]},
+   {"type": 9, "id": -1, "flags": 8, "rect": [12, 36, 118, 14], "text": "Layout"},
+   {"type": 9, "id": -1, "flags": 8, "rect": [12, 150, 118, 14], "text": "Race"},
+   {"type": 9, "id": 70, "flags": 0, "rect": [12, 262, 476, 32], "text": "The game's own keys."},
+   {"type": 9, "id": 71, "flags": 0, "rect": [12, 262, 476, 32], "text": "A command's key is its place on the card: QWE, ASD, ZXC."},
+   {"type": 9, "id": 72, "flags": 0, "rect": [12, 262, 476, 32], "text": "W, A, S and D scroll the map. The commands are on RTY, FGH and VBN."},
+   {"type": 9, "id": 73, "flags": 0, "rect": [12, 262, 476, 32], "text": "Choose a unit and one of its commands, then press a letter."},
+   {"type": 9, "id": 74, "flags": 0, "rect": [12, 262, 476, 32], "text": "Press the letter for this command. Esc: no change."},
+   {"type": 9, "id": 75, "flags": 0, "rect": [12, 262, 476, 32], "text": "%s has no key now. Every command needs one."},
+   {"type": 9, "id": 76, "flags": 0, "rect": [12, 262, 476, 32], "text": "The Custom layout is the one that takes other keys."},
+   {"type": 9, "id": 77, "flags": 0, "rect": [12, 262, 476, 32], "text": "On a QWERTY keyboard the card is QWE, ASD, ZXC. This browser does not tell what yours prints there."},
+   {"type": 9, "id": 78, "flags": 0, "rect": [12, 262, 476, 32], "text": "On a QWERTY keyboard W, A, S and D scroll the map, the card is RTY, FGH, VBN. This browser does not tell what yours prints there."},
+   {"type": 10, "id": -1, "flags": 2056, "rect": [0, 8, 500, 24], "text": "Hotkeys"}
   ]
  },
  "extend": {
@@ -99,6 +143,9 @@
   ],
   "rez\\gluJoin.bin": [
    {"type": 14, "id": 16, "flags": 2114072, "rect": [212, 333, 146, 20], "text": "a\u0004A\u0001ddress"}
+  ],
+  "rez\\options.bin": [
+   {"type": 2, "id": 5, "flags": 2584, "rect": [20, 172, 224, 28], "text": "h\u0004H\u0001otkeys"}
   ]
  },
  "labels": {

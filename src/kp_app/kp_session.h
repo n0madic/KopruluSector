@@ -375,6 +375,7 @@ typedef struct {
 	                                   * profile's KP_UI_OPTIONS_DEFAULT, also in one older than schema 5); the bits of a
 	                                   * later build kept */
 	KpGameSettings settings;          /* a new profile's in one older than schema 6 */
+	KpUiKeyLayout keys;               /* the command card's keys (ADR 0032): the original's in a profile without them */
 	char text_locale[KP_PROFILE_LOCALE];   /* the language the player chose for the text ("ruRU"; ADR 0016), "" none:
 	                                        * the system's, else the base's; "" in one older than schema 8 */
 	char speech_locale[KP_PROFILE_LOCALE]; /* and for the speech */

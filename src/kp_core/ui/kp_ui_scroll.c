@@ -142,6 +142,14 @@ uint16_t kp_ui_edge_scroll(KpUi *ui, int32_t cursor_x, int32_t cursor_y, int *dx
 
 static int held(KpUi *ui, int a, int b) { return in(ui)->vk[a] || in(ui)->vk[b]; }
 
+/* Whether W, A, S and D scroll as the arrows do: their layout's, but not in a text (they are letters there) nor with Ctrl
+ * or Alt (Ctrl+S, Alt+S are the game's). */
+static int letters_scroll(KpUi *ui)
+{
+	const uint8_t *keys = in(ui)->keys; /* Shift, Ctrl, Alt */
+	return ui->key_layout.layout == KP_UI_LAYOUT_WASD && !keys[1] && !keys[2] && !kp_ui_edit_focused(ui);
+}
+
 /* GetScrollKeyDirection 0x49bcc0. */
 static void key_direction(KpUi *ui, int *dx, int *dy)
 {
@@ -163,6 +171,10 @@ static void key_direction(KpUi *ui, int *dx, int *dy)
 	else if (held(ui, VK_UP, VK_NUMPAD8)) *dy = -1;
 	if (held(ui, VK_RIGHT, VK_NUMPAD6)) *dx = 1;
 	else if (held(ui, VK_LEFT, VK_NUMPAD4)) *dx = -1;
+	if (letters_scroll(ui)) {
+		if (*dy == 0) *dy = p->vk['S'] ? 1 : p->vk['W'] ? -1 : 0;
+		if (*dx == 0) *dx = p->vk['D'] ? 1 : p->vk['A'] ? -1 : 0;
+	}
 }
 
 void kp_ui_view_target(const KpUi *ui, int32_t *x, int32_t *y)

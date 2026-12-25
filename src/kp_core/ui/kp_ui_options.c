@@ -4,7 +4,7 @@
  * dialog's game speed (the command 0x0f at OK) and scroll speeds (live). The video options are our own dialog
  * (koprulu\video.bin in place of rez\video.bin): the original's gamma (previewed) and portrait mode with the art, the
  * fog, the water, the text and the lighting (live), the renderer and the window's full screen (at OK); the host applies them
- * (ui->video_options). Every dialog alike:
+ * (ui->video_options). The hotkeys' is ours too (kp_ui_hotkey_dialog.c). Every dialog alike:
  * its OK keeps all it changed (ui->options_committed, the host's profile), any other end puts the snapshot back. */
 #include "kp_ui.h"
 
@@ -175,6 +175,16 @@ static void arm_preview(KpUi *ui, uint32_t dialog, int32_t value)
 	(void)dialog;
 	(void)value;
 	if (ui->options_preview == 0) ui->options_preview = PREVIEW_IDLES;
+}
+
+void kp_ui_options_created(KpUi *ui, int32_t dialog) { init_sub_dialog(ui, dialog); }
+
+int kp_ui_options_destroyed(KpUi *ui, KpUiControl *d, KpUiEvent *e) { return sub_dialog_destroyed(ui, d, e); }
+
+void kp_ui_options_closed(KpUi *ui, int32_t dialog, uint32_t section)
+{
+	apply_or_revert(ui, section);
+	back_to_options(ui, dialog);
 }
 
 /* --- the sound options (rez\snd_dlg.bin) --- */
@@ -656,6 +666,7 @@ void kp_ui_options_dialog(KpUi *ui, int which)
 	case KP_UI_OPTIONS_VIDEO:
 		(void)kp_ui_open_modeless(ui, "koprulu\\video.bin", video_proc);
 		break;
+	case KP_UI_OPTIONS_HOTKEYS: (void)kp_ui_open_modeless(ui, "koprulu\\hotkeys.bin", kp_ui_hotkey_proc); break;
 	case KP_UI_OPTIONS_NETWORK: (void)kp_ui_open_modeless(ui, "rez\\netdlg.bin", network_proc); break; /* 0x46f990 */
 	case KP_UI_OPTIONS_TIPS:
 	case KP_UI_OPTIONS_TIPS_AUTOMATIC: /* OpenTipsDialog 0x4b4f50 */

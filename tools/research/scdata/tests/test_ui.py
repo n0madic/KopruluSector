@@ -72,7 +72,7 @@ class UiTest(unittest.TestCase):
         """koprulu\\video.bin: one container, the gamma slider, OK and Cancel, and radio groups whose IDs run on
         (a group is the run of consecutive IDs: SelectOptionInGroup) within the original's 640 x 480 screen."""
         bins = kpd.koprulu_dialogs()
-        assert list(bins) == ["koprulu\\video.bin", "koprulu\\language.bin", "koprulu\\address.bin"]
+        assert list(bins) == ["koprulu\\video.bin", "koprulu\\language.bin", "koprulu\\address.bin", "koprulu\\hotkeys.bin"]
         widgets = dialog.parse(bins["koprulu\\video.bin"])
         root = widgets[0]
         x, y = root.rect[:2]
@@ -94,6 +94,31 @@ class UiTest(unittest.TestCase):
         assert note.type == 10 and not note.flags & 0x8 and note.text is not None and note.text.startswith(b"HD art")
         assert note.rect[1] > max(w.rect[3] for w in widgets if w.type == 3)
         assert note.rect[3] < min(w.rect[1] for w in widgets if w.type in (1, 2))
+
+    def test_the_hotkeys_dialog_and_the_options_menus_button(self):
+        """koprulu\\hotkeys.bin (ADR 0032): the layouts 10..13 and the races 20..22, each a radio group, the units' list
+        30, the card's cells 40..48 three to a row, More 50, Find 51 (hidden until a command has no key), Defaults 52,
+        the command's name 60, the message 61 and its hidden texts 70..78 in the message's place; rez\\options.bin's
+        Hotkeys (5) a button in the menu's column."""
+        widgets = dialog.parse(kpd.koprulu_dialogs()["koprulu\\hotkeys.bin"])
+        root = widgets[0]
+        assert root.rect[0] + root.size[0] <= 640 and root.rect[1] + root.size[1] <= 480 and root.size[0] <= 502
+        by_id = {w.identifier: w for w in widgets[1:] if w.identifier != 0xFFFF}
+        assert sorted(by_id) == [10, 11, 12, 13, 20, 21, 22, 30, *range(40, 49), 50, 51, 52, 60, 61, *range(70, 79),
+                                 0xFFFD, 0xFFFE]
+        cells = [by_id[40 + k].rect for k in range(9)]
+        assert all(cells[k][0] == cells[k % 3][0] and cells[k][1] == cells[k // 3 * 3][1] for k in range(9))
+        assert not by_id[51].flags & 0x8 and all(not by_id[k].flags & 0x8 and by_id[k].rect == by_id[61].rect
+                                                 for k in range(70, 79))
+        assert [k for k in range(70, 79) if b"%" in by_id[k].text] == [75] and by_id[75].text.count(b"%s") == 1
+        shown = [w for w in widgets[1:] if not 70 <= w.identifier <= 78]
+        for k, w in enumerate(shown):
+            assert 0 <= w.rect[0] and w.rect[2] < root.size[0] and 0 <= w.rect[1] and w.rect[3] < root.size[1]
+            assert not any(w.rect[0] <= v.rect[2] and w.rect[2] >= v.rect[0] and w.rect[1] <= v.rect[3]
+                           and w.rect[3] >= v.rect[1] for v in shown[k + 1:]), (w.identifier, w.rect)
+        (hotkeys,) = kpd.koprulu_extensions()["rez\\options.bin"]
+        assert hotkeys.parent == 0 and hotkeys.identifier == 5 and hotkeys.flags & dialog.FLAG_HOTKEY
+        assert hotkeys.text == b"h\x04H\x01otkeys"
 
     def test_the_language_dialog_and_the_main_menus_button(self):
         """koprulu\\language.bin: a glue popup of pDPopup.pcx's 360 x 200 with OK 1 and Cancel 3 where

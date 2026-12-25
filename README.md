@@ -396,6 +396,21 @@ For `tools/product.sh`, set `KOPRULU_WERROR=ON`.
 
 Every build has the cinematics player and the WebM decoder (libvpx and nestegg, fetched by `tools/toolchain/fetch.sh`; ADR 0015, ADR 0018).
 
+## Hotkeys
+
+The commands have the original's hotkeys. In a game, Menu (F10), Options, Hotkeys changes them:
+
+| Layout | Commands | View |
+|---|---|---|
+| Standard | the original's keys | the arrow keys |
+| Grid | by the button's place: `QWE` / `ASD` / `ZXC` | the arrow keys |
+| WASD | by the button's place: `RTY` / `FGH` / `VBN` | `W`, `A`, `S`, `D` and the arrow keys |
+| Custom | any letter for any command | the arrow keys |
+
+The function keys, the control groups and Esc (cancel) stay as they are. The layout is kept in your profile and changes
+nothing for the other players of a network game ([ADR 0032](docs/adr/0032-hotkey-layouts.md)). Grid and WASD go by the
+key's place on the keyboard; in Firefox and Safari the letters shown for them are a QWERTY keyboard's.
+
 ## Command-line options
 
 The game is played from its menus, and the in-game Video Options hold the graphics settings. These options override

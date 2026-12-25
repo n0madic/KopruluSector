@@ -3945,6 +3945,7 @@ static void glue_text_takes_code_points(KpT *T)
 	kp_hud_text(ui, "\321\245"); /* U+0465: its low byte is 'e', the screen's hotkey */
 	kp_hud_text(ui, "\320\233"); /* U+041B: its low byte is Escape */
 	kp_hud_text_key(ui, "\321\203", '1'); /* a key that is no letter */
+	kp_hud_text_key(ui, "\321\245", KP_UI_VK_NO_LETTER); /* a letter in a sign's place, as the Russian layout has */
 	for (k = 0; k < 40; k++) glue_frame(G);
 	kp_t_eq(T, ui->menus.screen >= 0 && ui->menus.action == KP_UI_MENU_NONE, 1, "no hotkey of a key's low byte");
 	kp_hud_key(ui, 1, 'E', 0);

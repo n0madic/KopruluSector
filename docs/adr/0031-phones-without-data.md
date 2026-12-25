@@ -28,7 +28,7 @@ two things: a way to be told where the data is, and a way to put the data into t
    (the repack is about 1.4 GB) and the reader does not change. A provider that cannot seek (some cloud drives) fails with a
    message; the text asks for a local folder. Code: `src/kp_app/sdl/kp_app_tree.c` (the second `repack_file` hook beside
    the APK's, `kp_app_files.c`; the question and the wait, `kp_app_install.c`) and the SDLActivity patches of
-   `tools/native/android_app.sh` (`kpTreePick`, `kpTreeResult`, `kpTreeUse`, `kpTreeOpen`; `TEMPLATE_EDITION` 7), called
+   `tools/native/android_app.sh` (`kpTreePick`, `kpTreeResult`, `kpTreeUse`, `kpTreeOpen`; `TEMPLATE_EDITION` 7 then), called
    through the JNI bridge the player already has (`kp_app_android_call`).
 3. **`kp_convert package PACKAGE.apk|.ipa` puts the repack into a built, data-free package (M2);** a web player's zip takes
    the same command, `generated/repack/` beside its `index.html` and no signature ([ADR 0030](0030-players-without-data-web.md),

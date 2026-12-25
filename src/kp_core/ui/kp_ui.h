@@ -445,6 +445,7 @@ struct KpUiOptionsBlock {
 #define KP_UI_SECTION_SOUND 0x2u
 #define KP_UI_SECTION_VIDEO 0x4u
 #define KP_UI_SECTION_TIPS 0x8u
+#define KP_UI_SECTION_KEYS 0x10u
 
 /* The string tables of strings.kpd (GetTblString 0x4c13b0). */
 enum { KP_UI_STAT_TXT, KP_UI_NETWORK, KP_UI_GLUALL, KP_UI_GLUHIST, KP_UI_TIPS, KP_UI_HELP, KP_UI_TBLS };
@@ -471,13 +472,50 @@ typedef struct {
 	int count;
 } KpUiAccelTable;
 enum { KP_UI_HANDLER_GAME, KP_UI_HANDLER_DEFAULT }; /* the WM_COMMAND handlers 0x4487a0, 0x448f20 (0x665e30) */
+#define KP_UI_VK_NO_LETTER 0xff      /* typed_vk: a key in no letter's place that has no virtual key here (Windows has none) */
 typedef struct {
 	KpUiAccelTable tables[KP_UI_ACCEL_TABLES];
 	int active;                       /* 0x665de8 */
 	int handler;                      /* 0x665e30 */
 	int saved_active, saved_handler;  /* 0x665e4c, 0x665e50 (SaveAccelerators 0x43f180) */
+	uint16_t typed_vk;                /* ours: the key of the character under way, by its US position (0: not known, no
+	                                   * key brought it; KP_UI_VK_NO_LETTER: a sign's place); the layouts that go by
+	                                   * the place take it (kp_ui_layout_letter) */
 } KpUiKeys;
-
+/* The command card's keys (kp_ui_hotkeys.c; not the original's, ADR 0032). A command is its button's string in
+ * stat_txt.tbl, whose first byte is its key: the same in every set of buttons that has it. */
+enum {
+	KP_UI_LAYOUT_STANDARD,            /* the strings' keys: the original's */
+	KP_UI_LAYOUT_GRID,                /* a letter for each place on the card: QWE, ASD, ZXC */
+	KP_UI_LAYOUT_WASD,                /* the same with RTY, FGH, VBN; W, A, S and D scroll the map */
+	KP_UI_LAYOUT_CUSTOM,              /* the strings' keys, but those the player gave */
+	KP_UI_LAYOUTS
+};
+#define KP_UI_LAYOUT_COMMANDS 2048   /* the strings a layout knows (1.17 has 1547) */
+#define KP_UI_KEY_NONE 1             /* own: the command's key went to another command. The dialog's OK takes no custom
+                                      * layout with one; under another layout it waits there (and in the profile) */
+#define KP_UI_KEY_ESCAPE 0x1b        /* a cancel's key, the same in every layout */
+typedef struct {
+	uint8_t layout;                   /* KP_UI_LAYOUT_* */
+	uint8_t own[KP_UI_LAYOUT_COMMANDS]; /* the custom layout's letters 'a'..'z' by the command, 0: the string's */
+} KpUiKeyLayout;
+/* The hotkeys dialog (kp_ui_hotkey_dialog.c). */
+#define KP_UI_CARD_CELLS 9
+#define KP_UI_HOTKEY_PAGES 8
+typedef struct {
+	KpUiKeyLayout draft;              /* what its OK applies */
+	uint8_t race;                     /* 0 Zerg, 1 Terran, 2 Protoss */
+	uint8_t waiting;                  /* the next letter is the selected command's */
+	uint8_t held;                     /* the letter given is still down: its repeats press nothing */
+	uint8_t note;                     /* the message's text, KP_HOTKEY_TEXT_* */
+	uint16_t unit;                    /* the unit type whose buttons it shows */
+	uint16_t command;                 /* the selected command, 0 none */
+	uint16_t lost;                    /* the command without a key that the message names, 0 none */
+	uint8_t page, pages;              /* the card shown of the unit's */
+	struct { uint16_t set; uint8_t lifted, nth; } page_of[KP_UI_HOTKEY_PAGES]; /* the nth of each cell's buttons */
+	const uint8_t *cells[KP_UI_CARD_CELLS]; /* the card's button records, NULL none */
+	char labels[KP_UI_CARD_CELLS][8], name[256], message[384];
+} KpUiHotkeyDialog;
 
 /* The in-game input (kp_ui_input.c; atlas P13, P16, P25, P41): the input procedures, the drag box, the key bytes
  * and the mouse and the commands the interface queues for the game (the network selection's mirror is the game's,
@@ -1585,6 +1623,8 @@ struct KpUi {
 	struct KpUiOptionsBlock options_snapshot; /* the open options dialog's (+0x26) */
 	uint8_t options_pending;         /* ours: the open options dialog has no answer yet; closed so, it is put back */
 	uint32_t options_committed;      /* ours: the KP_UI_SECTION_* whose OK the host keeps (and clears) */
+	KpUiKeyLayout key_layout;        /* ours: the command card's keys (the host's: the profile's) */
+	KpUiHotkeyDialog hotkeys;        /* ours: the dialog that changes them */
 	uint32_t speed_chosen;           /* ours: the game speed slider's at the speed dialog's last OK with a game + 1 (0: none yet) */
 	uint8_t options_preview;         /* the snapshot's +0x26: idle events to the volumes' or the gamma's preview */
 	uint16_t cursor;                 /* 0x665d74: the cursor's id (cursor\<name>.grp of the CURS table) */
@@ -1679,6 +1719,11 @@ struct KpUi {
 	int (*replay_exists)(void *host, const char *name);
 	int (*copy_last_replay)(void *host, const char *name);
 	int (*delete_replay)(void *host, const char *name);
+	/* What the keyboard prints on the key at the US layout's letter ('a'..'z'), an ASCII character, a letter's capital;
+	 * 0: no keyboard, the options menu has no hotkeys then. NULL: none ever (kp_ui_hotkeys.c). */
+	uint8_t (*key_label)(void *host, uint8_t letter);
+	/* 1: the host cannot tell what the keyboard prints, key_label's are a US keyboard's (NULL: it can). */
+	int (*key_labels_us)(void *host);
 	void *host;                      /* delete_save's, delete_profile_saves', list_entries', check_replay's, check_save's,
 	                                  * import_file's, export_replay's and the replays' */
 	const KpUiNet *net;              /* the multiplayer screens' network (NULL: none) */
@@ -2004,8 +2049,40 @@ void kp_ui_game_menu(KpUi *ui, int which);
 /* The options dialogs (kp_ui_options.c): OpenSoundOptions 0x49ed20, OpenSpeedOptions 0x49f060, OpenVideoOptions
  * 0x4be5c0; ApplyVolumeOptions 0x49ea60. */
 enum { KP_UI_OPTIONS_SPEED = 1, KP_UI_OPTIONS_SOUND, KP_UI_OPTIONS_VIDEO, KP_UI_OPTIONS_TIPS, KP_UI_OPTIONS_TIPS_AUTOMATIC,
-	KP_UI_OPTIONS_NETWORK };
+	KP_UI_OPTIONS_NETWORK, KP_UI_OPTIONS_HOTKEYS };
 void kp_ui_options_dialog(KpUi *ui, int which);
+/* What the options dialogs share: the frame, the buttons' art and the snapshot at a dialog's creation, its destruction,
+ * and its answer (OK keeps section, any other puts the snapshot back) with the way back to the options menu. */
+void kp_ui_options_created(KpUi *ui, int32_t dialog);
+int kp_ui_options_destroyed(KpUi *ui, KpUiControl *d, KpUiEvent *e);
+void kp_ui_options_closed(KpUi *ui, int32_t dialog, uint32_t section);
+/* The hotkeys dialog's procedure (kp_ui_hotkey_dialog.c) and whether the options menu offers it (a host with a
+ * keyboard). */
+int kp_ui_hotkey_proc(KpUi *ui, KpUiControl *d, KpUiEvent *e);
+int kp_ui_hotkeys_offered(const KpUi *ui);
+/* The hotkeys dialog's IDs (koprulu\hotkeys.bin): the layouts' and the races' option buttons, the units' list, the
+ * card's nine buttons, the card's other pages, the first command without a key, the defaults, the two lines, the hidden
+ * texts of the second. */
+#define KP_HOTKEY_ID_LAYOUTS 10      /* + KP_UI_LAYOUT_* */
+#define KP_HOTKEY_ID_RACES 20        /* + the race */
+#define KP_HOTKEY_ID_UNITS 30
+#define KP_HOTKEY_ID_CELLS 40        /* + the cell 0..8 */
+#define KP_HOTKEY_ID_MORE 50
+#define KP_HOTKEY_ID_FIND 51
+#define KP_HOTKEY_ID_DEFAULTS 52
+#define KP_HOTKEY_ID_COMMAND 60
+#define KP_HOTKEY_ID_MESSAGE 61
+#define KP_HOTKEY_ID_TEXTS 70
+enum {
+	KP_HOTKEY_TEXT_STANDARD,          /* + KP_UI_LAYOUT_*: what the layout is */
+	KP_HOTKEY_TEXT_GRID, KP_HOTKEY_TEXT_WASD, KP_HOTKEY_TEXT_CUSTOM,
+	KP_HOTKEY_TEXT_PRESS,             /* a command waits for its letter */
+	KP_HOTKEY_TEXT_TAKEN,             /* "%s has no key now" */
+	KP_HOTKEY_TEXT_CHOOSE,            /* a command pressed in another layout than the custom one */
+	KP_HOTKEY_TEXT_GRID_US,           /* GRID's and WASD's where the letters are a US keyboard's (key_labels_us) */
+	KP_HOTKEY_TEXT_WASD_US,
+	KP_HOTKEY_TEXTS
+};
 /* The window went full screen or left it, whatever asked for it: the video options' value, which an open options dialog's
  * Cancel keeps and an open video dialog's check box shows. */
 void kp_ui_video_fullscreen(KpUi *ui, int on);
@@ -2554,6 +2631,35 @@ int64_t kp_ui_cursor_key(KpUi *ui);
  * (ui->hud.selection, selection_count, status_unit). Returns 0 hidden, < 0 disabled (the requirement evaluators leave
  * their error in the game's KP_REQUIREMENT_ERROR, 0x6be654), > 0 enabled. */
 int kp_ui_button_condition(KpUi *ui, uint32_t address, uint8_t value, int64_t player, int64_t status_unit);
+/* Whether a button of the condition is a lifted building's only, whose other buttons are hidden then. */
+int kp_ui_condition_lifted(uint32_t address);
+/* --- the command card's keys (kp_ui_hotkeys.c) --- */
+/* A set of buttons: its count and first record of KP_UI_BUTTON_RECORD bytes (u16 the cell 1..9, u16 the icon, u32 the
+ * condition, u32 the action, u16 its values, u16 the string, u16 the disabled one's); NULL past the sets. */
+#define KP_UI_BUTTON_RECORD 20
+const uint8_t *kp_ui_button_set(const KpUi *ui, uint16_t set, uint16_t *linked, int *count);
+uint16_t kp_ui_button_command(const uint8_t *record);
+/* The key of a command in the string's language: a letter 'a'..'z', KP_UI_KEY_ESCAPE, 0 none. */
+int kp_ui_command_default(const KpUi *ui, uint16_t command);
+/* The key of the button at cell 1..9 that has the command, in the layout: the character the card matches, 0 none. */
+int kp_ui_command_key(const KpUi *ui, const KpUiKeyLayout *l, uint16_t command, int cell);
+/* Whether the player gave the command its key in the layout (another command's default key does not reach it). */
+int kp_ui_command_own(const KpUiKeyLayout *l, uint16_t command);
+/* The letter a character stands for on the card: its own, or in a layout by the place the US letter of its key. */
+int kp_ui_layout_letter(const KpUi *ui, const KpUiKeyLayout *l, uint16_t code);
+/* The capital letter the player sees on the layout's key. */
+char kp_ui_layout_label(const KpUi *ui, const KpUiKeyLayout *l, int key);
+/* The command's text for the button at the cell: its string's, or, when the layout has another key than the string
+ * shows, the string without its marked letter and the key after its first line, written into buf. */
+const uint8_t *kp_ui_command_text(const KpUi *ui, const KpUiKeyLayout *l, uint16_t command, int cell, char *buf,
+	size_t size);
+/* The custom layout's command gets the letter. The commands on a card with it that had the letter have no key then
+ * (KP_UI_KEY_NONE), unless both have it by default; returns how many, the first in *lost. */
+int kp_ui_layout_bind(const KpUi *ui, KpUiKeyLayout *l, uint16_t command, int letter, uint16_t *lost);
+/* The first line of the command's text without its colours and a key named after it, into buf: what follows the line. */
+const uint8_t *kp_ui_command_name(const KpUi *ui, uint16_t command, char *buf, size_t size);
+/* The first command without a key, 0 none. */
+uint16_t kp_ui_layout_unbound(const KpUiKeyLayout *l);
 /* The command card (kp_ui_card.c): InitCommandCard 0x4a0f20 (0 or -1), RefreshCommandCard 0x4a1760 (UpdateStatusUi's,
  * each frame) and SetCommandCardOverride 0x4a11e0 (a forced set: 229 targeting, 230 placement, the build menus,
  * 228 none). The button actions (kp_ui_actions.c; atlas P27 0x47c310..0x47ca50): the action at the original's address
@@ -2565,6 +2671,10 @@ void kp_ui_draw_progress(KpUi *ui, KpUiControl *c, int32_t x, int32_t y, const i
 void kp_ui_card_refresh(KpUi *ui);
 void kp_ui_card_modes(KpUi *ui); /* ComputeCommandCardModes 0x4a18d0 */
 void kp_ui_card_override(KpUi *ui, uint16_t set);
+/* A command's button drawn w x h at x, y of the target (DrawCommandButton 0x4a0c00): the race's background and the icon
+ * of cmdicons.grp (state KP_UI_FACE_*). */
+enum { KP_UI_FACE_NORMAL, KP_UI_FACE_DISABLED, KP_UI_FACE_LIT };
+void kp_ui_draw_command(KpUi *ui, int32_t x, int32_t y, int32_t w, int32_t h, uint16_t icon, int state, int pressed);
 /* UpdateCommandTooltip 0x4a1240 for the card's control c (-1 none) and HideCommandTooltip 0x4a0ef0. */
 void kp_ui_card_tooltip(KpUi *ui, int32_t c);
 void kp_ui_card_hide_tooltip(KpUi *ui);

@@ -1450,6 +1450,18 @@ static int delete_replay(void *host, const char *name)
 	return 1;
 }
 
+static uint8_t key_label(void *host, uint8_t letter)
+{
+	const KpFlow *f = (const KpFlow *)host;
+	return f->host.key_label(f->host.ctx, letter);
+}
+
+static int key_labels_us(void *host)
+{
+	const KpFlow *f = (const KpFlow *)host;
+	return f->host.key_labels_us(f->host.ctx);
+}
+
 void kp_flow_interface_host(KpFlow *f, KpUi *ui)
 {
 	ui->list_entries = list_entries;
@@ -1467,6 +1479,8 @@ void kp_flow_interface_host(KpFlow *f, KpUi *ui)
 	ui->replay_exists = replay_exists;
 	ui->copy_last_replay = copy_last_replay;
 	ui->delete_replay = delete_replay;
+	ui->key_label = f->host.key_label ? key_label : NULL;
+	ui->key_labels_us = f->host.key_labels_us ? key_labels_us : NULL;
 	ui->host = f;
 }
 

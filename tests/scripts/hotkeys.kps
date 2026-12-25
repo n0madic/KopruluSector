@@ -1,0 +1,127 @@
+# The hotkeys' layouts (ADR 0032) in a game, through the host's own keys: twelve Marines aim Attack (their card's third
+# button) by the key each layout has for it and by no other; the hotkeys dialog, opened by its keys, gives the layout at
+# its OK; a key in no letter's place is none of a place's, whatever it types; the Custom layout takes a letter for the
+# command, and one taken from another command has to be given back before that layout's OK, not another's; in the message
+# line the letters are text. With the originals' options the profile stays as it was. tools/ci.sh wants exit code 0 and
+# "0 failures".
+mission scenarios/bench_200
+options originals
+
+wait game
+wait frames 3
+camera 1255 1360 &
+press world 990 1350 &
+release world 1520 1370
+wait selected == 12
+expect keys.layout == 0
+# the original's keys: A, and E is nothing
+key E
+wait frames 4
+expect targeting == 0
+key A
+wait targeting == 1
+cancel-targeting
+wait targeting == 0
+# the grid: E, the third place
+key F10
+wait dialog gamemenu
+key O
+wait dialog options
+key H
+wait dialog hotkeys
+wait frames 2
+click control hotkeys.11
+wait frames 2
+shot grid
+expect keys.layout == 0
+click control hotkeys.-2
+wait nodialog
+expect keys.layout == 1
+# a keyboard with letters in the signs' places (Dvorak's semicolon is its s), and a sign in the third place
+key Semicolon text "e"
+wait frames 4
+expect targeting == 0
+key E text "."
+wait targeting == 1
+# Cancel is Escape in every layout
+key Escape
+wait targeting == 0
+# WASD: Y; W, A, S and D are the map's
+options-dialog hotkeys
+wait dialog hotkeys
+wait frames 2
+click control hotkeys.12
+wait frames 2
+click control hotkeys.-2
+wait nodialog
+expect keys.layout == 2
+key E
+wait frames 4
+key A
+wait frames 4
+expect targeting == 0
+key Y
+wait targeting == 1
+cancel-targeting
+wait targeting == 0
+# the custom layout: Attack on S, the letter of Stop, and Stop on J
+options-dialog hotkeys
+wait dialog hotkeys
+wait frames 2
+click control hotkeys.13
+wait frames 2
+click control hotkeys.42
+wait frames 2
+key S
+wait frames 2
+shot taken
+# no OK while a command has no key
+click control hotkeys.-2
+wait frames 2
+expect dialog hotkeys
+# but the Standard layout needs none of the player's: its OK is there, and the letters wait in the Custom one
+click control hotkeys.10
+wait frames 2
+click control hotkeys.-2
+wait nodialog
+expect keys.layout == 0
+key A
+wait targeting == 1
+cancel-targeting
+wait targeting == 0
+options-dialog hotkeys
+wait dialog hotkeys
+wait frames 2
+click control hotkeys.13
+wait frames 2
+click control hotkeys.-2
+wait frames 2
+expect dialog hotkeys
+# Find goes to the command, and once it has its letter Enter is OK
+click control hotkeys.51
+wait frames 2
+key J
+wait frames 2
+shot given
+key Return
+wait nodialog
+expect keys.layout == 3
+key A
+wait frames 4
+expect targeting == 0
+key S
+wait targeting == 1
+cancel-targeting
+wait targeting == 0
+# in the message line S is a letter
+key Return
+wait text.input == 1
+key S
+wait frames 4
+expect targeting == 0
+expect selected == 12
+shot message
+key Escape
+wait text.input == 0
+key S
+wait targeting == 1

@@ -250,6 +250,36 @@ static uint8_t host_video_available(void *ctx, const KpUi *ui)
 	return has;
 }
 
+#ifdef __EMSCRIPTEN__
+/* The browser names no key: Firefox, Safari, a page that is not secure (kp_input_web_key). */
+static int host_key_labels_us(void *ctx)
+{
+	(void)ctx;
+	return kp_input_web_key('a') < 0;
+}
+#endif
+
+static uint8_t host_key_label(void *ctx, uint8_t letter)
+{
+	SDL_Keycode key;
+	(void)ctx;
+#if defined(SDL_PLATFORM_ANDROID) /* SDL reports none there (tools/native/android_app.sh's kpHasKeyboard) */
+	char has[2];
+	kp_app_android_call("kpHasKeyboard", "Ljava/lang/String;", NULL, has, sizeof has);
+	if (has[0] != '1') return 0;
+#elif defined(SDL_PLATFORM_IOS)
+	if (!SDL_HasKeyboard()) return 0;
+#endif
+#ifdef __EMSCRIPTEN__
+	/* not SDL's: it has the US letters there, and one by one those of the keys pressed */
+	key = (SDL_Keycode)SDL_max(kp_input_web_key(letter), 0);
+#else
+	key = SDL_GetKeyFromScancode((SDL_Scancode)(SDL_SCANCODE_A + (letter - 'a')), SDL_KMOD_NONE, false);
+#endif
+	if (key <= ' ' || key > '~') key = letter; /* a Cyrillic layout: the keys have Latin letters too */
+	return (uint8_t)SDL_toupper((int)key);
+}
+
 static int host_cine_has(void *ctx, int id) { return kp_app_cine_has((const KpApp *)ctx, id); }
 
 static int host_cine_start(void *ctx, const int *ids, int n, int preludes)
@@ -334,6 +364,12 @@ static void flow_setup(KpApp *a)
 	h->fullscreen = host_fullscreen;
 #else
 	h->fullscreen = NULL;
+#endif
+	h->key_label = host_key_label;
+#ifdef __EMSCRIPTEN__
+	h->key_labels_us = host_key_labels_us;
+#else
+	h->key_labels_us = NULL;
 #endif
 	h->cine_has = host_cine_has;
 	h->cine_start = host_cine_start;

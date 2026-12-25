@@ -176,6 +176,12 @@ typedef struct {
 	 * replay's bytes go, under its name (the host copies the bytes) */
 	void (*pick_file)(void *ctx, int kind);
 	void (*export_replay)(void *ctx, const char *name, const uint8_t *bytes, size_t size);
+	/* what the keyboard prints on the key at the US layout's letter ('a'..'z'): an ASCII character, a letter's capital; 0:
+	 * no keyboard, no hotkeys in the options menu. NULL: never any */
+	uint8_t (*key_label)(void *ctx, uint8_t letter);
+	/* 1: the host cannot tell what the keyboard prints (a browser without the keyboard map), key_label's are a US
+	 * keyboard's and the hotkeys dialog says so. NULL: it can */
+	int (*key_labels_us)(void *ctx);
 	/* the LAN provider's sockets opened (1) and closed (0): Android's Wi-Fi multicast lock (NULL: nothing to do) */
 	void (*lan_lock)(void *ctx, int on);
 } KpFlowHost;

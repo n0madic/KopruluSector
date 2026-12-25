@@ -4111,9 +4111,10 @@ static void video_options_set_and_revert(KpT *T)
 static void options_dialogs_keep_at_ok_alone(KpT *T)
 {
 	enum { END_OK, END_CANCEL, END_NO_ANSWER, ENDS };
-	static const struct { int which; uint32_t section; } DIALOGS[4] = { { KP_UI_OPTIONS_SPEED, KP_UI_SECTION_SPEED },
+	static const struct { int which; uint32_t section; } DIALOGS[5] = { { KP_UI_OPTIONS_SPEED, KP_UI_SECTION_SPEED },
 		{ KP_UI_OPTIONS_SOUND, KP_UI_SECTION_SOUND }, { KP_UI_OPTIONS_VIDEO, KP_UI_SECTION_VIDEO },
-		{ KP_UI_OPTIONS_TIPS, KP_UI_SECTION_TIPS } };
+		{ KP_UI_OPTIONS_TIPS, KP_UI_SECTION_TIPS },
+		{ KP_UI_OPTIONS_HOTKEYS, KP_UI_SECTION_KEYS } };
 	KpOracleGame *og;
 	Menu *m;
 	KpUi *ui;
@@ -4123,7 +4124,7 @@ static void options_dialogs_keep_at_ok_alone(KpT *T)
 	m = game_menu(T, og->g);
 	ui = m->ui;
 	ui->tip_index = 1; /* a valid one: the tips' opening takes 0 for the first */
-	for (d = 0; d < 4; d++) {
+	for (d = 0; d < 5; d++) {
 		for (end = 0; end < ENDS; end++) {
 			const uint32_t bits = ui->options, mouse = ui->mouse_scroll_speed, tip = ui->tip_index;
 			const uint32_t gamma = ui->gamma, portrait = ui->portrait.mode, music = ui->sound.music;
@@ -4181,6 +4182,604 @@ static void options_dialogs_keep_at_ok_alone(KpT *T)
 			}
 		}
 	}
+}
+
+/* --- the hotkeys' layouts (kp_ui_hotkeys.c, ADR 0032) and their dialog (kp_ui_hotkey_dialog.c) --- */
+
+#define UNIT_MARINE 0
+#define SEND_STOP 0x1a /* the commands' bytes */
+#define SEND_HOLD 0x2b
+#define KEY_ENTER 0x0d
+#define KEY_ESCAPE 0x1b
+#define CELL(k) ((int16_t)(KP_HOTKEY_ID_CELLS + (k) - 1)) /* the card's cell 1..9 */
+#define LAYOUT_ID(l) ((int16_t)(KP_HOTKEY_ID_LAYOUTS + (l)))
+
+/* The host's keyboard: a German one (Y and Z change places), or none. */
+static uint8_t german_label(void *host, uint8_t letter)
+{
+	(void)host;
+	return (uint8_t)(letter == 'y' ? 'Z' : letter == 'z' ? 'Y' : letter - 'a' + 'A');
+}
+
+static uint8_t no_keyboard(void *host, uint8_t letter)
+{
+	(void)host;
+	(void)letter;
+	return 0;
+}
+
+/* A browser that does not tell the keyboard's letters: the US ones. */
+static uint8_t us_label(void *host, uint8_t letter)
+{
+	(void)host;
+	return (uint8_t)(letter - 'a' + 'A');
+}
+
+static int labels_us(void *host)
+{
+	(void)host;
+	return 1;
+}
+
+static int64_t local_unit(KpGame *g, int type)
+{
+	int64_t n;
+	for (n = g->lists[KP_LIST_ACTIVE].head; n > 0; n = kp_unit_get_next(g, n)) {
+		if (kp_unit_get_owner(g, n) == g->local_player && kp_unit_get_type(g, n) == type) return n;
+	}
+	return 0;
+}
+
+/* The console with a unit of the type selected: its command card. */
+static void select_type(Menu *m, KpGame *g, int type)
+{
+	int64_t n = local_unit(g, type);
+	kp_t_ok(m->T, n != 0, "a unit of type %d", type);
+	kp_select_locally(g, &n, 1);
+	kp_ui_hud_frame(m->ui);
+	frames(&m->clock, 5);
+	(void)kp_t_ui_take_commands(m->ui, NULL, NULL);
+}
+
+/* A character from the key at a US letter's place (0: from no key, a text event alone): the byte of the command the
+ * card sent, -1 none. */
+static int card_key(Menu *m, uint16_t vk, int ch)
+{
+	uint8_t first[KP_UI_COMMAND_BYTES];
+	size_t size = 0;
+	int n;
+	m->ui->keys.typed_vk = vk;
+	kp_ui_window_char(m->ui, (uint16_t)ch, 0);
+	m->ui->keys.typed_vk = 0;
+	frames(&m->clock, 10);
+	n = kp_t_ui_take_commands(m->ui, first, &size);
+	return n > 0 ? first[0] : -1;
+}
+
+/* The command of a unit's cell (its first button there), 0 none. */
+static uint16_t command_at(const KpUi *ui, int set, int cell)
+{
+	int count = 0, k;
+	const uint8_t *r = kp_ui_button_set(ui, (uint16_t)set, NULL, &count);
+	for (k = 0; r != NULL && k < count; k++, r += KP_UI_BUTTON_RECORD) {
+		if ((int)kp_le_u16(r) == cell) return kp_ui_button_command(r);
+	}
+	return 0;
+}
+
+static void hotkeys_follow_the_layout(KpT *T)
+{
+	KpOracleGame *og;
+	Menu *m;
+	KpUi *ui;
+	uint16_t move, stop, hold;
+	if (!kp_t_ready(T, "test_kp_ui.hotkeys_follow_the_layout", GAME_FILES)) return;
+	og = terran01(T);
+	m = game_menu(T, og->g);
+	ui = m->ui;
+	select_type(m, og->g, UNIT_MARINE);
+	move = command_at(ui, UNIT_MARINE, 1);
+	stop = command_at(ui, UNIT_MARINE, 2);
+	hold = command_at(ui, UNIT_MARINE, 5);
+	kp_t_eq(T, ui->key_layout.layout, KP_UI_LAYOUT_STANDARD, "a new interface has the original's keys");
+	kp_t_eq(T, card_key(m, 'S', 's'), SEND_STOP, "S stops");
+	kp_t_eq(T, card_key(m, 0, 'S'), SEND_STOP, "with Shift or Caps Lock, by the character alone");
+	kp_t_eq(T, card_key(m, KP_UI_VK_NO_LETTER, 's'), SEND_STOP, "from a sign's place (Dvorak's semicolon)");
+	kp_t_eq(T, card_key(m, 'H', 'h'), SEND_HOLD, "H holds the position");
+	kp_t_eq(T, card_key(m, 'W', 'w'), -1, "W is nothing");
+	ui->key_layout.layout = KP_UI_LAYOUT_GRID;
+	kp_t_eq(T, card_key(m, 'W', 'w'), SEND_STOP, "the grid's second place");
+	kp_t_eq(T, card_key(m, 'S', 's'), SEND_HOLD, "and its fifth");
+	kp_t_eq(T, card_key(m, 'H', 'h'), -1, "the string's key is no key");
+	kp_t_eq(T, card_key(m, 'W', 'z'), SEND_STOP, "a French keyboard's key in W's place");
+	kp_t_eq(T, card_key(m, 0, 'w'), SEND_STOP, "a character from no key: by itself");
+	kp_t_eq(T, card_key(m, KP_UI_VK_NO_LETTER, 'w'), -1, "a letter in a sign's place (Dvorak's w is on the comma)");
+	kp_t_eq(T, card_key(m, 'W', ','), SEND_STOP, "and the sign in W's place");
+	ui->key_layout.layout = KP_UI_LAYOUT_WASD;
+	kp_t_eq(T, card_key(m, 'T', 't'), SEND_STOP, "beside W, A, S and D: T");
+	kp_t_eq(T, card_key(m, 'G', 'g'), SEND_HOLD, "G");
+	kp_t_eq(T, card_key(m, 'S', 's'), -1, "S scrolls the map");
+	ui->key_layout.layout = KP_UI_LAYOUT_CUSTOM;
+	kp_t_eq(T, card_key(m, 'S', 's'), SEND_STOP, "nothing changed: the strings' keys");
+	kp_t_eq(T, card_key(m, KP_UI_VK_NO_LETTER, 's'), SEND_STOP, "wherever the keyboard has them");
+	ui->key_layout.own[stop] = 'x';
+	kp_t_eq(T, card_key(m, 'X', 'x'), SEND_STOP, "the player's key");
+	kp_t_eq(T, card_key(m, 'S', 's'), -1, "in place of the string's");
+	kp_t_eq(T, card_key(m, 'Y', 'x'), SEND_STOP, "by the character, as the strings' keys");
+	kp_t_eq(T, card_key(m, KP_UI_VK_NO_LETTER, 'x'), SEND_STOP, "from a sign's place too");
+	/* left without a key in the custom layout: none there, the others' own as ever */
+	ui->key_layout.own[stop] = KP_UI_KEY_NONE;
+	kp_t_eq(T, card_key(m, 'S', 's'), -1, "a command without a key");
+	ui->key_layout.layout = KP_UI_LAYOUT_STANDARD;
+	kp_t_eq(T, card_key(m, 'S', 's'), SEND_STOP, "the string's key in the standard layout");
+	ui->key_layout.layout = KP_UI_LAYOUT_GRID;
+	kp_t_eq(T, card_key(m, 'W', 'w'), SEND_STOP, "its place's in the grid");
+	ui->key_layout.layout = KP_UI_LAYOUT_CUSTOM;
+	/* another language's string may have the player's key: the player's goes first (the strings' order has Move first) */
+	ui->key_layout.own[stop] = (uint8_t)kp_ui_command_default(ui, move);
+	kp_t_eq(T, card_key(m, 'M', kp_ui_command_default(ui, move)), SEND_STOP, "the player's key before a string's");
+	ui->key_layout.layout = KP_UI_LAYOUT_STANDARD;
+	kp_t_eq(T, card_key(m, 'S', 's'), SEND_STOP, "the standard layout leaves the player's keys out");
+	kp_t_eq(T, kp_ui_command_key(ui, &ui->key_layout, hold, 5), 'h', NULL);
+}
+
+/* The texts of the card's buttons: the original's own in the standard layout, and where a layout changes a key, the
+ * words with the key after them; the other lines stay. */
+static void hotkey_texts_name_the_key(KpT *T)
+{
+	KpUiKeyLayout l;
+	KpUi *ui;
+	char buf[256], name[256];
+	uint16_t stop, cancel = 0;
+	const uint8_t *s, *text;
+	int count = 0, k;
+	if (!kp_t_ready(T, "test_kp_ui.hotkey_texts_name_the_key", GAME_FILES)) return;
+	ui = game_menu(T, terran01(T)->g)->ui;
+	ui->key_label = german_label;
+	memset(&l, 0, sizeof l);
+	stop = command_at(ui, UNIT_MARINE, 2);
+	s = kp_ui_tbl(ui, KP_UI_STAT_TXT, stop);
+	kp_t_ok(T, s[0] == 's' && strcmp((const char *)s + 2, "\003S\001top") == 0, "the string");
+	kp_t_ok(T, kp_ui_command_text(ui, &l, stop, 2, buf, sizeof buf) == s + 2, "the original's bytes");
+	l.layout = KP_UI_LAYOUT_CUSTOM;
+	kp_t_ok(T, kp_ui_command_text(ui, &l, stop, 2, buf, sizeof buf) == s + 2, "an unchanged key: the same");
+	l.own[stop] = 'y';
+	kp_t_eq_str(T, (const char *)kp_ui_command_text(ui, &l, stop, 2, buf, sizeof buf), "Stop (\003Y\001)",
+		"the player's key, the character typed");
+	l.layout = KP_UI_LAYOUT_WASD;
+	kp_t_eq_str(T, (const char *)kp_ui_command_text(ui, &l, stop, 3, buf, sizeof buf), "Stop (\003Z\001)",
+		"a place's key as the keyboard prints it");
+	l.layout = KP_UI_LAYOUT_GRID;
+	kp_t_ok(T, kp_ui_command_text(ui, &l, stop, 5, buf, sizeof buf) == s + 2, "a place whose key is the string's");
+	l.own[stop] = KP_UI_KEY_NONE;
+	kp_t_eq_str(T, (const char *)kp_ui_command_text(ui, &l, stop, 2, buf, sizeof buf), "Stop (\003W\001)",
+		"left without a key in the custom layout: its place's in the grid");
+	l.layout = KP_UI_LAYOUT_STANDARD;
+	kp_t_ok(T, kp_ui_command_text(ui, &l, stop, 2, buf, sizeof buf) == s + 2, "and the original's bytes in the standard one");
+	l.layout = KP_UI_LAYOUT_CUSTOM;
+	kp_t_eq_str(T, (const char *)kp_ui_command_text(ui, &l, stop, 2, buf, sizeof buf), "Stop", "no key to name");
+	for (k = 0; k < 250 && cancel == 0; k++) {
+		int i;
+		const uint8_t *r = kp_ui_button_set(ui, (uint16_t)k, NULL, &count);
+		for (i = 0; r != NULL && i < count; i++, r += KP_UI_BUTTON_RECORD) {
+			if (kp_ui_command_default(ui, kp_ui_button_command(r)) == KP_UI_KEY_ESCAPE) cancel = kp_ui_button_command(r);
+		}
+	}
+	kp_t_ok(T, cancel != 0, "a cancel");
+	kp_t_eq(T, kp_ui_command_key(ui, &l, cancel, 9), KP_UI_KEY_ESCAPE, "Escape in every layout");
+	text = kp_ui_command_text(ui, &l, cancel, 9, buf, sizeof buf);
+	kp_t_ok(T, text == kp_ui_tbl(ui, KP_UI_STAT_TXT, cancel) + 2, "and its text the original's");
+	(void)kp_ui_command_name(ui, stop, name, sizeof name);
+	kp_t_eq_str(T, name, "Stop", "the name without the colours");
+	(void)kp_ui_command_name(ui, stop, name, 4);
+	kp_t_eq_str(T, name, "Sto", "cut at the buffer's end");
+}
+
+/* The view's columns and rows after the key held for 6 calls of UpdateMapScroll from the map's middle. */
+static void held_scrolls(KpUi *ui, uint16_t vk, int32_t *dx, int32_t *dy)
+{
+	int32_t x, y;
+	int k;
+	kp_ui_set_screen(ui, 512, 512);
+	x = ui->input.screen_x;
+	y = ui->input.screen_y;
+	kp_ui_window_key(ui, 1, vk, 0);
+	for (k = 0; k < 6; k++) kp_ui_update_scroll(ui, 320, 240);
+	kp_ui_window_key(ui, 0, vk, 0);
+	kp_ui_update_scroll(ui, 320, 240); /* no key: the step back at 0 */
+	*dx = ui->input.screen_x - x;
+	*dy = ui->input.screen_y - y;
+}
+
+static void letters_scroll_the_map(KpT *T)
+{
+	static const struct { uint16_t vk, arrow; } KEYS[4] = { { 'W', 0x26 }, { 'A', 0x25 }, { 'S', 0x28 }, { 'D', 0x27 } };
+	KpOracleGame *og;
+	Menu *m;
+	KpUi *ui;
+	int32_t dx, dy, ax, ay;
+	int k, layout;
+	if (!kp_t_ready(T, "test_kp_ui.letters_scroll_the_map", GAME_FILES)) return;
+	og = terran01(T);
+	m = game_menu(T, og->g);
+	ui = m->ui;
+	frames(&m->clock, 5);
+	for (k = 0; k < 4; k++) {
+		held_scrolls(ui, KEYS[k].arrow, &ax, &ay);
+		kp_t_ok(T, ax != 0 || ay != 0, "the arrow scrolls");
+		for (layout = 0; layout < KP_UI_LAYOUTS; layout++) {
+			ui->key_layout.layout = (uint8_t)layout;
+			held_scrolls(ui, KEYS[k].vk, &dx, &dy);
+			if (layout == KP_UI_LAYOUT_WASD) kp_t_ok(T, dx == ax && dy == ay, "%c as its arrow: %d, %d", KEYS[k].vk, dx, dy);
+			else kp_t_ok(T, dx == 0 && dy == 0, "%c is no scroll key in layout %d", KEYS[k].vk, layout);
+		}
+		ui->key_layout.layout = KP_UI_LAYOUT_WASD;
+		held_scrolls(ui, KEYS[k].arrow, &dx, &dy);
+		kp_t_ok(T, dx == ax && dy == ay, "the arrows too");
+	}
+	kp_ui_window_key(ui, 1, 0x11, 0); /* Ctrl+S is the sound's */
+	held_scrolls(ui, 'S', &dx, &dy);
+	kp_ui_window_key(ui, 0, 0x11, 0);
+	kp_t_ok(T, dx == 0 && dy == 0, "not with Ctrl");
+	key(m, KEY_ENTER, KEY_ENTER, 5); /* the message line */
+	kp_t_ok(T, kp_ui_edit_focused(ui), "a text is typed");
+	held_scrolls(ui, 'D', &dx, &dy);
+	kp_t_ok(T, dx == 0 && dy == 0, "a letter there");
+	key(m, KEY_ESCAPE, KEY_ESCAPE, 5);
+	held_scrolls(ui, 'D', &dx, &dy);
+	kp_t_ok(T, dx > 0, "and a scroll key again after it");
+}
+
+/* A letter given to a command leaves those that had it beside it on a card without one, and no others. */
+static void a_letter_leaves_its_command(KpT *T)
+{
+	KpUiKeyLayout l;
+	KpUi *ui;
+	uint16_t move, stop, hold, lost = 0, siege, tank = 0;
+	int count = 0, k;
+	const uint8_t *r;
+	if (!kp_t_ready(T, "test_kp_ui.a_letter_leaves_its_command", GAME_FILES)) return;
+	ui = game_menu(T, terran01(T)->g)->ui;
+	memset(&l, 0, sizeof l);
+	l.layout = KP_UI_LAYOUT_CUSTOM;
+	move = command_at(ui, UNIT_MARINE, 1);
+	stop = command_at(ui, UNIT_MARINE, 2);
+	hold = command_at(ui, UNIT_MARINE, 5);
+	kp_t_ok(T, kp_ui_layout_bind(ui, &l, stop, 'x', &lost) == 0 && l.own[stop] == 'x', "X given");
+	kp_t_ok(T, l.own[move] == 0 && l.own[hold] == 0, "Move and Hold untouched");
+	memset(l.own, 0, sizeof l.own);
+	kp_t_ok(T, kp_ui_layout_bind(ui, &l, stop, 'm', &lost) > 0, "Move's letter");
+	kp_t_eq(T, l.own[move], KP_UI_KEY_NONE, "Move has none");
+	kp_t_eq(T, kp_ui_command_key(ui, &l, move, 1), 0, NULL);
+	kp_t_ok(T, kp_ui_layout_unbound(&l) != 0, "a command without a key");
+	(void)kp_ui_layout_bind(ui, &l, stop, 's', &lost);
+	kp_t_eq(T, l.own[stop], 0, "the string's own letter again: no key of the player's");
+	kp_t_eq(T, l.own[move], KP_UI_KEY_NONE, "Move still needs one");
+	kp_t_eq(T, kp_ui_layout_bind(ui, &l, move, 'm', &lost), 0, "its own is free");
+	kp_t_eq(T, l.own[move], 0, NULL);
+	/* two states of one place are never on the card together: Siege Mode and Tank Mode have O in the original */
+	memset(l.own, 0, sizeof l.own);
+	siege = 0;
+	for (k = 0; k < 40 && tank == 0; k++) {
+		int i, j;
+		r = kp_ui_button_set(ui, (uint16_t)k, NULL, &count);
+		for (i = 0; r != NULL && i < count && tank == 0; i++) {
+			for (j = i + 1; j < count && tank == 0; j++) {
+				const uint8_t *a = r + (size_t)i * KP_UI_BUTTON_RECORD, *b = r + (size_t)j * KP_UI_BUTTON_RECORD;
+				if (kp_le_u16(a) != kp_le_u16(b) || kp_ui_button_command(a) == kp_ui_button_command(b)) continue;
+				siege = kp_ui_button_command(a);
+				tank = kp_ui_button_command(b);
+			}
+		}
+	}
+	kp_t_ok(T, tank != 0, "two commands of one place");
+	(void)kp_ui_layout_bind(ui, &l, siege, 'j', &lost);
+	(void)kp_ui_layout_bind(ui, &l, tank, 'j', &lost);
+	kp_t_ok(T, l.own[siege] == 'j' && l.own[tank] == 'j', "one letter for both");
+	/* no key for what is no command, no letter or a cancel */
+	memset(l.own, 0, sizeof l.own);
+	kp_t_eq(T, kp_ui_layout_bind(ui, &l, 0, 'x', &lost) + kp_ui_layout_bind(ui, &l, stop, '1', &lost)
+		+ kp_ui_layout_bind(ui, &l, KP_UI_LAYOUT_COMMANDS, 'x', &lost), 0, "nothing given");
+	for (k = 0; k < KP_UI_LAYOUT_COMMANDS; k++) kp_t_ok(T, l.own[k] == 0, "command %d", k);
+}
+
+static uint8_t control_flag(Menu *m, int16_t id, uint32_t flag)
+{
+	return (m->ui->controls[video_control(m, id)].flags & flag) != 0;
+}
+
+static const char *control_text(Menu *m, int16_t id)
+{
+	const uint8_t *s = m->ui->controls[video_control(m, id)].text;
+	return s ? (const char *)s : "";
+}
+
+static void open_hotkeys(Menu *m)
+{
+	char name[128];
+	key(m, 0x79, 0, 10); /* F10, Options, Hotkeys */
+	key(m, 0x4f, 'o', 10);
+	key(m, 0x48, 'h', 10);
+	kp_t_eq_str(m->T, modeless(m->ui, name, sizeof name), "koprulu\\hotkeys.bin", NULL);
+}
+
+static void hotkeys_dialog_changes_the_keys(KpT *T)
+{
+	KpOracleGame *og;
+	Menu *m;
+	KpUi *ui;
+	uint16_t move, stop;
+	int32_t network, hotkeys, top;
+	char name[128];
+	if (!kp_t_ready(T, "test_kp_ui.hotkeys_dialog_changes_the_keys", GAME_FILES)) return;
+	og = terran01(T);
+	m = game_menu(T, og->g);
+	ui = m->ui;
+	select_type(m, og->g, UNIT_MARINE);
+	move = command_at(ui, UNIT_MARINE, 1);
+	stop = command_at(ui, UNIT_MARINE, 2);
+	/* no keyboard: the options menu is the original's */
+	for (network = 0; network < 2; network++) {
+		ui->key_label = network ? no_keyboard : NULL;
+		key(m, 0x79, 0, 10);
+		key(m, 0x4f, 'o', 10);
+		kp_t_ok(T, video_control(m, 5) < 0, "no Hotkeys");
+		key(m, 0x48, 'h', 10);
+		kp_t_eq_str(T, modeless(ui, name, sizeof name), "rez\\options.bin", NULL);
+		key(m, KEY_ESCAPE, KEY_ESCAPE, 10);
+		key(m, KEY_ESCAPE, KEY_ESCAPE, 10);
+		kp_t_eq_str(T, modeless(ui, name, sizeof name), "", NULL);
+	}
+	ui->key_label = german_label;
+	key(m, 0x79, 0, 10);
+	key(m, 0x4f, 'o', 10);
+	network = video_control(m, 4);
+	hotkeys = video_control(m, 5);
+	kp_t_ok(T, hotkeys >= 0 && (ui->controls[hotkeys].flags & KP_UI_VISIBLE), "Hotkeys");
+	top = ui->controls[network].top;
+	kp_t_ok(T, !(ui->controls[network].flags & KP_UI_VISIBLE) && ui->controls[hotkeys].top == top, "in the hidden Network's place");
+	key(m, 0x48, 'h', 10);
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "koprulu\\hotkeys.bin", NULL);
+	/* the selected unit's card */
+	kp_t_ok(T, chosen(m, LAYOUT_ID(KP_UI_LAYOUT_STANDARD)) && chosen(m, KP_HOTKEY_ID_RACES + 1), "Standard, Terran");
+	kp_t_eq(T, ui->hotkeys.unit, UNIT_MARINE, "the selected Marine");
+	kp_t_eq_str(T, control_text(m, CELL(1)), "\003M", "Move's key");
+	kp_t_ok(T, control_flag(m, CELL(5), KP_UI_VISIBLE) && !control_flag(m, CELL(6), KP_UI_VISIBLE), "its five places and no more");
+	kp_t_ok(T, control_flag(m, KP_HOTKEY_ID_DEFAULTS, KP_UI_DISABLED) && !control_flag(m, KP_HOTKEY_ID_FIND, KP_UI_VISIBLE), NULL);
+	choose(m, LAYOUT_ID(KP_UI_LAYOUT_WASD));
+	kp_t_eq_str(T, control_text(m, CELL(3)), "\003Z", "a German keyboard's key in Y's place");
+	choose(m, LAYOUT_ID(KP_UI_LAYOUT_GRID));
+	kp_t_eq_str(T, control_text(m, CELL(1)), "\003Q", NULL);
+	choose(m, CELL(1));
+	kp_t_eq_str(T, control_text(m, KP_HOTKEY_ID_MESSAGE), control_text(m, KP_HOTKEY_ID_TEXTS + KP_HOTKEY_TEXT_CHOOSE),
+		"a place's key does not change");
+	kp_t_eq(T, ui->hotkeys.waiting, 0, NULL);
+	kp_t_eq(T, ui->key_layout.layout, KP_UI_LAYOUT_STANDARD, "nothing before OK");
+	key(m, 0x43, 'c', 10); /* Cancel */
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "rez\\options.bin", NULL);
+	kp_t_ok(T, ui->key_layout.layout == KP_UI_LAYOUT_STANDARD && ui->options_committed == 0, "Cancel keeps nothing");
+	key(m, 0x48, 'h', 10);
+	choose(m, LAYOUT_ID(KP_UI_LAYOUT_GRID));
+	key(m, 0x4f, 'o', 10); /* OK: back to the game */
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "", NULL);
+	kp_t_ok(T, ui->key_layout.layout == KP_UI_LAYOUT_GRID && ui->options_committed == KP_UI_SECTION_KEYS, "OK keeps the grid");
+	ui->options_committed = 0;
+	kp_t_eq(T, card_key(m, 'W', 'w'), SEND_STOP, "and the card has it");
+	/* the custom layout: a command, then its letter */
+	open_hotkeys(m);
+	kp_t_ok(T, chosen(m, LAYOUT_ID(KP_UI_LAYOUT_GRID)), "the grid shown");
+	choose(m, LAYOUT_ID(KP_UI_LAYOUT_CUSTOM));
+	choose(m, CELL(2));
+	kp_t_ok(T, ui->hotkeys.waiting && ui->hotkeys.command == stop, "Stop waits for its letter");
+	kp_t_eq_str(T, control_text(m, KP_HOTKEY_ID_COMMAND), "Stop", NULL);
+	key(m, KEY_ENTER, KEY_ENTER, 10);
+	key(m, '7', '7', 10);
+	kp_t_ok(T, ui->hotkeys.waiting, "Enter and a digit are no letters");
+	key(m, KEY_ESCAPE, KEY_ESCAPE, 10);
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "koprulu\\hotkeys.bin", "Escape ends the wait alone");
+	kp_t_ok(T, !ui->hotkeys.waiting && ui->hotkeys.draft.own[stop] == 0, NULL);
+	choose(m, CELL(2));
+	key(m, 'O', 'o', 10); /* OK's own hotkey */
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "koprulu\\hotkeys.bin", "the letter is the command's, not a button's");
+	kp_t_eq(T, ui->hotkeys.draft.own[stop], 'o', NULL);
+	kp_t_eq_str(T, control_text(m, CELL(2)), "\007O", "in the player's colour");
+	key(m, 'D', 'd', 10);
+	kp_t_eq(T, ui->hotkeys.draft.own[stop], 'o', "Defaults has no letter that a second try could press");
+	choose(m, KP_HOTKEY_ID_DEFAULTS);
+	kp_t_eq(T, ui->hotkeys.draft.own[stop], 0, "the defaults");
+	/* a letter taken: its command has none, and there is no OK until it gets one */
+	choose(m, CELL(2));
+	key(m, 'M', 'm', 10);
+	kp_t_eq_str(T, control_text(m, CELL(1)), "\006?", "Move has no key");
+	kp_t_eq(T, ui->hotkeys.note, KP_HOTKEY_TEXT_TAKEN, NULL);
+	kp_t_ok(T, control_flag(m, -2, KP_UI_DISABLED) && control_flag(m, KP_HOTKEY_ID_FIND, KP_UI_VISIBLE), "no OK, Find");
+	key(m, 0x4f, 'o', 10);
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "koprulu\\hotkeys.bin", NULL);
+	choose(m, KP_HOTKEY_ID_RACES + 2);
+	kp_t_ok(T, ui->hotkeys.race == 2 && ui->hotkeys.command == 0, "the Protoss");
+	while (kp_ui_layout_unbound(&ui->hotkeys.draft) != 0) {
+		uint16_t lost = kp_ui_layout_unbound(&ui->hotkeys.draft);
+		choose(m, KP_HOTKEY_ID_FIND);
+		kp_t_ok(T, ui->hotkeys.waiting && ui->hotkeys.command == lost, "command %d found", lost);
+		key(m, 'J', 'j', 10);
+		kp_t_eq(T, ui->hotkeys.draft.own[lost], 'j', NULL);
+	}
+	key(m, 0x4f, 'o', 10);
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "", NULL);
+	kp_t_ok(T, ui->key_layout.layout == KP_UI_LAYOUT_CUSTOM && ui->key_layout.own[stop] == 'm' && ui->key_layout.own[move] == 'j',
+		"OK keeps the letters");
+	kp_t_eq(T, card_key(m, 'M', 'm'), SEND_STOP, "and the card has them");
+	/* the letter's repeats, its key still down, press no button */
+	open_hotkeys(m);
+	choose(m, CELL(2));
+	kp_ui_window_key(ui, 1, 'C', 0);
+	kp_ui_window_char(ui, 'c', 0);
+	kp_ui_window_key(ui, 1, 'C', 1);
+	kp_ui_window_char(ui, 'c', 1);
+	frames(&m->clock, 10);
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "koprulu\\hotkeys.bin", "C held is not Cancel");
+	kp_ui_window_key(ui, 0, 'C', 0);
+	key(m, 0x43, 'c', 10);
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "rez\\options.bin", "a new press is");
+	kp_t_eq(T, ui->key_layout.own[stop], 'm', "and keeps nothing");
+}
+
+/* A press of a button by the mouse: its focus, then its activation. */
+static void press(Menu *m, int16_t id)
+{
+	kp_ui_focus_control(m->ui, video_control(m, id));
+	choose(m, id);
+}
+
+/* A command left without a key: Find goes to it, and Enter after its letter is OK, no other button. Only the custom
+ * layout waits for it: another's OK is there and keeps the player's letters, the lost one with them. */
+static void hotkeys_dialog_gives_back_a_lost_key(KpT *T)
+{
+	KpOracleGame *og;
+	Menu *m;
+	KpUi *ui;
+	uint16_t move, stop, hold;
+	char name[128];
+	if (!kp_t_ready(T, "test_kp_ui.hotkeys_dialog_gives_back_a_lost_key", GAME_FILES)) return;
+	og = terran01(T);
+	m = game_menu(T, og->g);
+	ui = m->ui;
+	ui->key_label = german_label;
+	select_type(m, og->g, UNIT_MARINE);
+	move = command_at(ui, UNIT_MARINE, 1);
+	stop = command_at(ui, UNIT_MARINE, 2);
+	hold = command_at(ui, UNIT_MARINE, 5);
+	open_hotkeys(m);
+	press(m, LAYOUT_ID(KP_UI_LAYOUT_CUSTOM));
+	press(m, CELL(5));
+	key(m, 'X', 'x', 10);
+	press(m, CELL(2));
+	key(m, 'M', 'm', 10); /* Move's */
+	kp_t_ok(T, control_flag(m, -2, KP_UI_DISABLED), "no OK in the custom layout");
+	kp_t_ok(T, strstr(control_text(m, KP_HOTKEY_ID_MESSAGE), "Move") != NULL, "the message names Move");
+	press(m, LAYOUT_ID(KP_UI_LAYOUT_STANDARD));
+	kp_t_ok(T, !control_flag(m, -2, KP_UI_DISABLED) && !control_flag(m, KP_HOTKEY_ID_FIND, KP_UI_VISIBLE),
+		"the standard layout has every key: OK, and nothing to find");
+	kp_t_eq(T, ui->hotkeys.note, KP_HOTKEY_TEXT_STANDARD, NULL);
+	key(m, 'O', 'o', 10);
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "", "its OK");
+	kp_t_eq(T, ui->options_committed, KP_UI_SECTION_KEYS, NULL);
+	kp_t_eq(T, ui->key_layout.layout, KP_UI_LAYOUT_STANDARD, NULL);
+	kp_t_ok(T, ui->key_layout.own[hold] == 'x' && ui->key_layout.own[stop] == 'm' && ui->key_layout.own[move] == KP_UI_KEY_NONE,
+		"the player's letters wait");
+	kp_t_eq(T, card_key(m, 'S', 's'), SEND_STOP, "and the card has the original's");
+	kp_t_eq(T, card_key(m, 'H', 'h'), SEND_HOLD, NULL);
+	open_hotkeys(m);
+	kp_t_ok(T, !control_flag(m, -2, KP_UI_DISABLED), "OK in the standard layout");
+	press(m, LAYOUT_ID(KP_UI_LAYOUT_CUSTOM));
+	kp_t_ok(T, control_flag(m, -2, KP_UI_DISABLED), "none in the custom one again");
+	kp_t_ok(T, strstr(control_text(m, KP_HOTKEY_ID_MESSAGE), "Move") != NULL, "and the message says why");
+	press(m, CELL(2));
+	key(m, KEY_ESCAPE, KEY_ESCAPE, 10);
+	kp_t_ok(T, strstr(control_text(m, KP_HOTKEY_ID_MESSAGE), "Move") != NULL, "after a try given up too");
+	press(m, KP_HOTKEY_ID_FIND);
+	kp_t_ok(T, ui->hotkeys.waiting && ui->hotkeys.command == move, "Find");
+	key(m, 'J', 'j', 10);
+	kp_t_ok(T, !control_flag(m, KP_HOTKEY_ID_FIND, KP_UI_VISIBLE), "nothing more to find");
+	kp_t_eq(T, ui->controls[ui->modeless].active, video_control(m, -2), "the focus on OK");
+	key(m, KEY_ENTER, KEY_ENTER, 10);
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "", "Enter is OK");
+	kp_t_eq(T, ui->key_layout.layout, KP_UI_LAYOUT_CUSTOM, NULL);
+	kp_t_ok(T, ui->key_layout.own[hold] == 'x' && ui->key_layout.own[stop] == 'm' && ui->key_layout.own[move] == 'j',
+		"with the player's letters");
+}
+
+/* Where the host cannot tell the keyboard's letters the message of the layouts by the place says whose they are. */
+static void hotkeys_dialog_says_whose_letters(KpT *T)
+{
+	static const struct { int layout, told, us; } ROWS[] = {
+		{ KP_UI_LAYOUT_GRID, KP_HOTKEY_TEXT_GRID, KP_HOTKEY_TEXT_GRID_US },
+		{ KP_UI_LAYOUT_WASD, KP_HOTKEY_TEXT_WASD, KP_HOTKEY_TEXT_WASD_US },
+		{ KP_UI_LAYOUT_CUSTOM, KP_HOTKEY_TEXT_CUSTOM, KP_HOTKEY_TEXT_CUSTOM },
+		{ KP_UI_LAYOUT_STANDARD, KP_HOTKEY_TEXT_STANDARD, KP_HOTKEY_TEXT_STANDARD } };
+	Menu *m;
+	KpUi *ui;
+	size_t k;
+	int us;
+	if (!kp_t_ready(T, "test_kp_ui.hotkeys_dialog_says_whose_letters", GAME_FILES)) return;
+	m = game_menu(T, terran01(T)->g);
+	ui = m->ui;
+	ui->key_label = us_label;
+	open_hotkeys(m);
+	for (us = 0; us < 2; us++) {
+		ui->key_labels_us = us ? labels_us : NULL;
+		for (k = 0; k < sizeof ROWS / sizeof ROWS[0]; k++) {
+			const char *text = control_text(m, (int16_t)(KP_HOTKEY_ID_TEXTS + (us ? ROWS[k].us : ROWS[k].told)));
+			press(m, LAYOUT_ID(ROWS[k].layout));
+			kp_t_ok(T, text[0] != 0, "layout %d has its text", ROWS[k].layout);
+			kp_t_eq_str(T, control_text(m, KP_HOTKEY_ID_MESSAGE), text, "layout %d, %s", ROWS[k].layout, us ? "not told" : "told");
+		}
+	}
+}
+
+/* Every command that a letter given to another can leave without a key is on a card of the dialog: Find shows it, so
+ * the player always gets back to an OK. */
+static void hotkeys_dialog_finds_every_command(KpT *T)
+{
+	static uint8_t shown[KP_UI_LAYOUT_COMMANDS];
+	KpOracleGame *og;
+	Menu *m;
+	KpUi *ui;
+	KpUiHotkeyDialog *h;
+	int race, c, letter, commands = 0, binds = 0;
+	if (!kp_t_ready(T, "test_kp_ui.hotkeys_dialog_finds_every_command", GAME_FILES)) return;
+	og = terran01(T);
+	m = game_menu(T, og->g);
+	ui = m->ui;
+	h = &ui->hotkeys;
+	ui->key_label = german_label;
+	memset(shown, 0, sizeof shown);
+	open_hotkeys(m);
+	choose(m, LAYOUT_ID(KP_UI_LAYOUT_CUSTOM));
+	for (race = 0; race < 3; race++) {
+		int32_t list;
+		int row, rows;
+		choose(m, (int16_t)(KP_HOTKEY_ID_RACES + race));
+		list = video_control(m, KP_HOTKEY_ID_UNITS);
+		rows = kp_ui_list_count(ui, list);
+		kp_t_ok(T, rows > 25, "race %d: %d units", race, rows);
+		for (row = 0; row < rows; row++) {
+			int page;
+			kp_ui_list_select(ui, list, row);
+			kp_t_eq(T, h->unit, kp_ui_list_data(ui, list, row), "race %d row %d", race, row);
+			kp_t_ok(T, h->pages > 0, "race %d row %d: a card", race, row);
+			for (page = 0; page < h->pages; page++) {
+				int cells = 0;
+				for (c = 0; c < KP_UI_CARD_CELLS; c++) {
+					if (h->cells[c] == NULL) continue;
+					cells++;
+					shown[kp_ui_button_command(h->cells[c])] = 1;
+				}
+				kp_t_ok(T, cells > 0, "race %d row %d page %d: a command", race, row, page);
+				if (h->pages > 1) (void)kp_ui_send_user(ui, video_control(m, KP_HOTKEY_ID_MORE), KP_UI_CLOSE, 0);
+			}
+			kp_t_eq(T, h->page, 0, "race %d row %d: the first card again", race, row);
+		}
+	}
+	for (c = 1; c < KP_UI_LAYOUT_COMMANDS; c++) {
+		commands += shown[c];
+		for (letter = 'a'; shown[c] && letter <= 'z'; letter++) {
+			KpUiKeyLayout l;
+			uint16_t lost;
+			int k;
+			memset(&l, 0, sizeof l);
+			l.layout = KP_UI_LAYOUT_CUSTOM;
+			if (kp_ui_layout_bind(ui, &l, (uint16_t)c, letter, &lost) == 0) continue;
+			binds++;
+			for (k = 1; k < KP_UI_LAYOUT_COMMANDS; k++) {
+				if (l.own[k] != KP_UI_KEY_NONE) continue;
+				kp_t_ok(T, shown[k], "%c for \"%s\" takes the key of \"%s\", on no card of the dialog", letter,
+					(const char *)kp_ui_tbl(ui, KP_UI_STAT_TXT, (uint32_t)c) + 2, (const char *)kp_ui_tbl(ui, KP_UI_STAT_TXT, (uint32_t)k) + 2);
+			}
+		}
+	}
+	kp_t_log(T, "%d commands on the dialog's cards, %d letters taken from another", commands, binds);
+	kp_t_ok(T, commands > 150 && binds > 1000, "%d commands, %d letters", commands, binds);
 }
 
 /* A dialog's keyboard focus (gamemenu.bin): Tab walks its ring of children to the next focusable control and
@@ -4515,6 +5114,36 @@ static void timeout_dialog_counts_down_and_drops(KpT *T)
 	kp_t_eq_str(T, modeless(m->ui, name, sizeof name), "", "the turn came");
 }
 
+/* A network game's options menu has Network and, below it, Hotkeys, over no other control. */
+static void network_options_have_the_hotkeys_below(KpT *T)
+{
+	KpTNetHost host;
+	Menu *m;
+	KpUi *ui;
+	int32_t network, hotkeys, c;
+	char name[128];
+	if (!kp_t_ready(T, "test_kp_ui.network_options_have_the_hotkeys_below", GAME_FILES)) return;
+	memset(&host, 0, sizeof host);
+	host.lagging = -1;
+	m = net_menu(T, terran01(T)->g, &host);
+	ui = m->ui;
+	ui->key_label = german_label;
+	key(m, 0x79, 0, 10);
+	key(m, 0x4f, 'o', 10);
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "rez\\options.bin", NULL);
+	network = video_control(m, 4);
+	hotkeys = video_control(m, 5);
+	kp_t_ok(T, hotkeys >= 0 && (ui->controls[network].flags & ui->controls[hotkeys].flags & KP_UI_VISIBLE), "both shown");
+	kp_t_ok(T, ui->controls[hotkeys].top > ui->controls[network].bottom, "Hotkeys below Network");
+	for (c = ui->controls[ui->modeless].child; c >= 0; c = ui->controls[c].next) {
+		const KpUiControl *k = &ui->controls[c], *h = &ui->controls[hotkeys];
+		if (c == hotkeys || !(k->flags & KP_UI_VISIBLE)) continue;
+		kp_t_ok(T, k->top > h->bottom || k->bottom < h->top || k->left > h->right || k->right < h->left, "over control %d", k->id);
+	}
+	key(m, 0x48, 'h', 10);
+	kp_t_eq_str(T, modeless(ui, name, sizeof name), "koprulu\\hotkeys.bin", NULL);
+}
+
 /* The options' Network (netdlg.bin, 0x46f990): shown in a network game only, the current extra latency checked; OK
  * queues the checked level's command 0x55 (QueueLatencyCommand 0x476de0). */
 static void network_options_queue_the_latency(KpT *T)
@@ -4684,7 +5313,16 @@ static const KpTest TESTS[] = {
 	{ "game_menus_quit_the_mission", game_menus_quit_the_mission, 0 },
 	{ "video_options_set_and_revert", video_options_set_and_revert, 0 },
 	{ "options_dialogs_keep_at_ok_alone", options_dialogs_keep_at_ok_alone, 0 },
+	{ "hotkeys_follow_the_layout", hotkeys_follow_the_layout, 0 },
+	{ "hotkey_texts_name_the_key", hotkey_texts_name_the_key, 0 },
+	{ "letters_scroll_the_map", letters_scroll_the_map, 0 },
+	{ "a_letter_leaves_its_command", a_letter_leaves_its_command, 0 },
+	{ "hotkeys_dialog_changes_the_keys", hotkeys_dialog_changes_the_keys, 0 },
+	{ "hotkeys_dialog_gives_back_a_lost_key", hotkeys_dialog_gives_back_a_lost_key, 0 },
+	{ "hotkeys_dialog_says_whose_letters", hotkeys_dialog_says_whose_letters, 0 },
+	{ "hotkeys_dialog_finds_every_command", hotkeys_dialog_finds_every_command, 0 },
 	{ "dialog_keys_walk_the_focus", dialog_keys_walk_the_focus, 0 },
+	{ "network_options_have_the_hotkeys_below", network_options_have_the_hotkeys_below, 0 },
 	{ "network_menu_follows_the_lowest_storm_id", network_menu_follows_the_lowest_storm_id, 0 },
 	{ "network_chat_goes_to_its_recipients", network_chat_goes_to_its_recipients, 0 },
 	{ "timeout_dialog_counts_down_and_drops", timeout_dialog_counts_down_and_drops, 0 },

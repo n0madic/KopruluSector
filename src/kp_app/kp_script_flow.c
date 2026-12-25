@@ -19,7 +19,7 @@ enum {
 	V_TICK, V_CAMERA_X, V_CAMERA_Y, V_CAMERA_TILE_X, V_CAMERA_TILE_Y, V_MINIMAP_X, V_MINIMAP_Y, V_SELECTED, V_UNITS,
 	V_CREEP_TILES, V_CREEP_RECEDING, V_TRIGGER_WAITING, V_PORTRAIT_MS, V_TARGETING, V_PLACING, V_GROUPS_HELD, V_PAD_OPEN,
 	V_PAD_COUNT, V_PAD_SHOWN, V_GAMMA, V_PORTRAITS, V_VIDEO_GRAPHICS, V_VIDEO_FOG, V_VIDEO_WATER, V_VIDEO_FONT,
-	V_VIDEO_LIGHTING, V_VIDEO_RENDERER, V_VIDEO_FULLSCREEN, V_VIDEO_SERIAL, V_VIDEO_COMMITS, V_TEXT_VECTOR,
+	V_VIDEO_LIGHTING, V_VIDEO_RENDERER, V_VIDEO_FULLSCREEN, V_VIDEO_SERIAL, V_VIDEO_COMMITS, V_KEYS_LAYOUT, V_TEXT_VECTOR,
 	V_SELECTION_HAS, V_SELECTION_FIRST, V_MOVED, V_GROUP_HELD, V_REPLAY_ENDED, V_REPLAY_FRAMES, V_SIM_CRC, V_SIM_SHARED,
 	V_LIST_TOP,
 	V_LIST_SELECTED, V_LIST_COUNT, V_SEAT, V_LOCAL_PLAYER, V_LOBBY_HUMANS, V_LOBBY_DISTRIBUTED, V_COUNT
@@ -60,6 +60,7 @@ static const struct {
 	{ "video.fullscreen", KP_SCRIPT_ARG_NONE, NEED_UI },   /* the check box's under the open dialog, else the window's */
 	{ "video.serial", KP_SCRIPT_ARG_NONE, NEED_UI },       /* the dialog's changes */
 	{ "video.commits", KP_SCRIPT_ARG_NONE, NEED_UI },      /* the dialog's OKs kept */
+	{ "keys.layout", KP_SCRIPT_ARG_NONE, NEED_UI },        /* the hotkeys' layout (KP_UI_LAYOUT_*: 0 standard, 1 grid, 2 WASD, 3 custom) */
 	{ "text.vector", KP_SCRIPT_ARG_NONE, NEED_UI },        /* the interface's text in the vector font */
 	{ "selection.has", KP_SCRIPT_ARG_PICK, NEED_GAME },    /* selection.has:PICK, 1 when the pick is selected */
 	{ "selection.first", KP_SCRIPT_ARG_PICK, NEED_GAME },  /* selection.first:PICK, 1 when the selection's first */
@@ -125,7 +126,7 @@ static const struct {
 };
 /* menu NAME (kp_ui_game_menu), options-dialog NAME (kp_ui_options_dialog) */
 static const char *const MENUS[] = { "game", "help", "options", "quit-mission", "quit", "save", "load" };
-static const char *const OPTIONS[] = { NULL, "speed", "sound", "video", "tips" };
+static const char *const OPTIONS[] = { NULL, "speed", "sound", "video", "tips", NULL, NULL, "hotkeys" };
 /* select NAME: the local player's worker, its main building (by its race), the unit a box takes the most units
  * around */
 enum { UNIT_WORKER, UNIT_MAIN, UNIT_GROUP, UNIT_COUNT };
@@ -140,8 +141,8 @@ static const char *const UNITS[UNIT_COUNT] = { "worker", "main", "group" };
 static const char *const DIALOGS[] = { "abrtmenu", "address", "allyfltr", "credits", "gamemenu", "gluChat", "gluCmpgn", "gluConn",
 	"gluCreat", "gluCustm", "gluExpCmpgn", "gluGameMode", "gluHist", "gluJoin", "gluLoad", "gluLogin", "gluMain", "gluPEdit",
 	"gluPOk", "gluPOkCancel", "gluScore", "glurdyp", "glurdyt",
-	"glurdyz", "help", "helpmenu", "language", "lmission", "loadgame", "msgfltr", "netdlg", "objctdlg", "ok", "okcancel",
-	"options", "quit", "quit2mnu", "quitrepl", "restart", "savegame", "snd_dlg", "spd_dlg", "teamfltr", "timeout",
+	"glurdyz", "help", "helpmenu", "hotkeys", "language", "lmission", "loadgame", "msgfltr", "netdlg", "objctdlg", "ok",
+	"okcancel", "options", "quit", "quit2mnu", "quitrepl", "restart", "savegame", "snd_dlg", "spd_dlg", "teamfltr", "timeout",
 	"tips_dlg", "titledlg", "video", "wait", "wmission" };
 static const char *const CONSOLE_DIALOGS[] = { "minimap", "ptextbox", "ttextbox", "ztextbox", "stat_f10", "statbtnn",
 	"statbtnp", "statbtnt", "statbtnz", "statdata", "statlb", "statport", "statres" };
@@ -299,7 +300,7 @@ int kp_script_flow_name(KpScriptKind kind, const char *word, KpScriptName *out)
 		for (k = N_OF(MENUS) - 1; k >= 0 && !same(word, strlen(word), MENUS[k]); k--) {}
 		break;
 	case KP_SCRIPT_NAME_OPTIONS:
-		for (k = N_OF(OPTIONS) - 1; k > 0 && !same(word, strlen(word), OPTIONS[k]); k--) {}
+		for (k = N_OF(OPTIONS) - 1; k > 0 && (OPTIONS[k] == NULL || !same(word, strlen(word), OPTIONS[k])); k--) {}
 		if (k == 0) k = -1;
 		break;
 	case KP_SCRIPT_NAME_UNIT:
@@ -579,6 +580,7 @@ int kp_script_flow_value(const KpFlow *f, const KpScriptRun *run, const KpScript
 	case V_VIDEO_FULLSCREEN: *out = ui->video_options.fullscreen; break;
 	case V_VIDEO_SERIAL: *out = ui->video_options.serial; break;
 	case V_VIDEO_COMMITS: *out = f->video.commits; break;
+	case V_KEYS_LAYOUT: *out = ui->key_layout.layout; break;
 	case V_TEXT_VECTOR: *out = ui->vector_text != 0; break;
 	case V_SELECTION_HAS:
 	case V_SELECTION_FIRST:

@@ -65,7 +65,8 @@
 #     twins), the video options (video.kps: clicked through, the art following them), a save (save.kps: made during a
 #     transmission, loaded in its game and from its file, the saved view and minimap in the load's frame and its
 #     trigger wait ending), the touch layer (touch.kps: terran01 played by synthetic fingers), a list's scrolling (lists.kps:
-#     the keystroke help scrolled by the wheel and a finger, a tap selecting its row), the music (music.kps: the
+#     the keystroke help scrolled by the wheel and a finger, a tap selecting its row), the hotkeys (hotkeys.kps: Attack
+#     by the key each layout has for it, the dialog's OK and its letters, ADR 0032), the music (music.kps: the
 #     title's after a ready room's Cancel and a quit mission, the room's again in the next room after the tutorial's
 #     Skip Tutorial, the game's after the room's Start and a load), a replay
 #     (replay.kps: a game's LastReplay.rep played back to the same simulation state, its console and its end), with an
@@ -809,6 +810,7 @@ if [ -n "${KOPRULU_APP:-}" ]; then
       video) [ -s build/script/video/kept.png ] ;;
       touch) [ -s build/script/touch/key_option.png ] ;;
       lists) [ -s build/script/lists/tap.png ] ;;
+      hotkeys) [ -s build/script/hotkeys/given.png ] ;;
       save)
         [ -s build/script/save/from-file.png ]
         [ ! -e "build/script/save/pref/save_-koprulu_20save_20check.kpsave" ] # check save-file took it
@@ -845,7 +847,7 @@ if [ -n "${KOPRULU_APP:-}" ]; then
   queue unit_determinism
   queue unit_gfx_index
   queue unit_renderer
-  for name in touch lists save replay; do queue unit_check "$name"; done
+  for name in touch lists hotkeys save replay; do queue unit_check "$name"; done
   for n in 1 2 3 4 5; do queue unit_play "$n"; done
   step "product checks on the fixed clock, $APP_JOBS at a time, and the repacks: the autotest, the fixed clock's runs, the checks' and play scripts"
   batch build/app-jobs "$APP_JOBS"

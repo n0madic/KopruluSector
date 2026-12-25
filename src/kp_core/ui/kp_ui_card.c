@@ -6,14 +6,12 @@
 #include "kp_text.h"
 #include "kp_ui.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "kp_game.h"
 #include "kp_ids.h"
 
-#define BUTTON_RECORD 20
 #define BUTTONS_FIRST 1
 #define BUTTONS_LAST 9
 #define PROGRESS_BAR 10
@@ -41,8 +39,6 @@
 #define GLU_SPEED_NAMES 0x55       /* + the speed: Slowest..Fastest */
 #define BLINK_MS 600
 #define SPEED_FAST 3               /* from Normal up a multiplier is "x", below "/" */
-#define SLICE_DISABLED 1
-#define SLICE_PRESSED 2
 #define REMAP_BYTES 16
 #define DAT_WORKER 0x08
 #define DAT_CLOAKABLE 0x200
@@ -73,17 +69,6 @@ static const char RACE_LETTERS[RACES] = { 'z', 't', 'p' };
 static KpGame *game(KpUi *ui) { return ui->game; }
 static KpUiCard *cc(KpUi *ui) { return &ui->card; }
 
-/* A button set: its linked set, its button count, its first record; NULL past the sets. */
-static const uint8_t *set_of(const KpUi *ui, uint16_t set, uint16_t *linked, int *count)
-{
-	const uint8_t *p;
-	if (ui->button_sets == NULL || set >= ui->button_set_count) return NULL;
-	p = ui->button_sets + ui->button_set_at[set];
-	if (linked) *linked = (uint16_t)kp_le_u16(p);
-	if (count) *count = (int)kp_le_u16(p + 2);
-	return p + 4;
-}
-
 static const uint8_t *record_of(const KpUi *ui, const KpUiControl *c)
 {
 	return c->user ? ui->button_sets + c->user - 1 : NULL;
@@ -91,41 +76,60 @@ static const uint8_t *record_of(const KpUi *ui, const KpUiControl *c)
 
 /* --- drawing --- */
 
-/* DrawCommandButton 0x4a0c00. */
-static void draw_button(KpUi *ui, KpUiControl *c, int32_t x, int32_t y, const int16_t clip[4])
+/* The icon of a command's button within w x h at x, y through ticon.pcx's row of its state. */
+static void draw_icon(KpUi *ui, int32_t x, int32_t y, int32_t w, int32_t h, uint16_t icon, int state, int pressed)
 {
 	KpUiCard *k = cc(ui);
-	int pressed = (c->flags & KP_UI_PRESSED) ? 1 : 0, slice, i;
-	int32_t w = c->right - c->left + 1, h = c->bottom - c->top + 1, fw, fh, crop[4];
-	(void)x;
-	(void)y;
-	(void)clip;
-	/* No background in a replay: statbtnn's buttons sit on the console's own frames. */
-	if (!game(ui)->w->replay && k->buttons
-		&& kp_ui_grp_frame_size(k->buttons->data, k->buttons->size, pressed, &fw, &fh) == 0) {
-		crop[0] = 0;
-		crop[1] = 0;
-		crop[2] = fw < w ? fw : w;
-		crop[3] = fh < h ? fh : h;
-		kp_ui_draw_grp_rle(ui, c->left, c->top, k->buttons->data, k->buttons->size, pressed, crop);
-	}
-	slice = (c->flags & KP_UI_DISABLED) ? SLICE_DISABLED : (pressed || c->wuser == k->highlight) ? SLICE_PRESSED : 0;
-	memcpy(ui->remap, k->slices + REMAP_BYTES * slice, REMAP_BYTES);
-	if (k->icons && kp_ui_grp_frame_size(k->icons->data, k->icons->size, c->wuser, &fw, &fh) == 0) {
+	int32_t fw, fh, crop[4], dx = 0, dy = 0;
+	int i;
+	memcpy(ui->remap, k->slices + REMAP_BYTES * (pressed && state == KP_UI_FACE_NORMAL ? KP_UI_FACE_LIT : state),
+		REMAP_BYTES);
+	if (k->icons && kp_ui_grp_frame_size(k->icons->data, k->icons->size, icon, &fw, &fh) == 0) {
 		crop[0] = 0;
 		crop[1] = 0;
 		crop[2] = fw;
 		crop[3] = fh;
-		int32_t dx = 0, dy = 0;
-		if (game(ui)->w->replay && c->wuser >= REPLAY_ICON_FIRST && c->wuser < REPLAY_ICON_FIRST + REPLAY_ICONS) {
+		if (game(ui)->w->replay && icon >= REPLAY_ICON_FIRST && icon < REPLAY_ICON_FIRST + REPLAY_ICONS) {
 			static const int8_t DX[REPLAY_ICONS] = { -2, -2, -4, -3 }; /* 0x4a0da8 */
-			dx = DX[c->wuser - REPLAY_ICON_FIRST];
+			dx = DX[icon - REPLAY_ICON_FIRST];
 			dy = REPLAY_ICON_DY;
 		}
-		kp_ui_draw_grp_rle(ui, c->left + (w - fw) / 2 + pressed + dx, c->top + (h - fh) / 2 + pressed + dy,
-			k->icons->data, k->icons->size, c->wuser, crop);
+		kp_ui_draw_grp_rle(ui, x + (w - fw) / 2 + pressed + dx, y + (h - fh) / 2 + pressed + dy, k->icons->data,
+			k->icons->size, icon, crop);
 	}
 	for (i = 0; i < REMAP_BYTES; i++) ui->remap[i] = (uint8_t)i;
+}
+
+static void draw_back(KpUi *ui, int32_t x, int32_t y, int32_t w, int32_t h, int pressed)
+{
+	KpUiCard *k = cc(ui);
+	int32_t fw, fh, crop[4];
+	if (!k->buttons || kp_ui_grp_frame_size(k->buttons->data, k->buttons->size, pressed, &fw, &fh) != 0) return;
+	crop[0] = 0;
+	crop[1] = 0;
+	crop[2] = fw < w ? fw : w;
+	crop[3] = fh < h ? fh : h;
+	kp_ui_draw_grp_rle(ui, x, y, k->buttons->data, k->buttons->size, pressed, crop);
+}
+
+void kp_ui_draw_command(KpUi *ui, int32_t x, int32_t y, int32_t w, int32_t h, uint16_t icon, int state, int pressed)
+{
+	draw_back(ui, x, y, w, h, pressed);
+	draw_icon(ui, x, y, w, h, icon, state, pressed);
+}
+
+/* DrawCommandButton 0x4a0c00. */
+static void draw_button(KpUi *ui, KpUiControl *c, int32_t x, int32_t y, const int16_t clip[4])
+{
+	int pressed = (c->flags & KP_UI_PRESSED) ? 1 : 0;
+	int32_t w = c->right - c->left + 1, h = c->bottom - c->top + 1;
+	(void)x;
+	(void)y;
+	(void)clip;
+	/* No background in a replay: statbtnn's buttons sit on the console's own frames. */
+	if (!game(ui)->w->replay) draw_back(ui, c->left, c->top, w, h, pressed);
+	draw_icon(ui, c->left, c->top, w, h, c->wuser, (c->flags & KP_UI_DISABLED) ? KP_UI_FACE_DISABLED
+		: c->wuser == cc(ui)->highlight ? KP_UI_FACE_LIT : KP_UI_FACE_NORMAL, pressed);
 }
 
 /* --- the button set on the card --- */
@@ -158,7 +162,7 @@ static void populate(KpUi *ui)
 	KpGame *g = game(ui);
 	int64_t status = ui->hud.status_unit;
 	int count = 0, i = 0, r = 0;
-	const uint8_t *rec = set_of(ui, k->set, NULL, &count);
+	const uint8_t *rec = kp_ui_button_set(ui, k->set, NULL, &count);
 	int32_t c;
 	for (c = kp_ui_find_control(ui, k->dialog, BUTTONS_FIRST); c >= 0 && ui->controls[c].id >= BUTTONS_FIRST;
 		c = ui->controls[c].next) {
@@ -168,7 +172,7 @@ static void populate(KpUi *ui)
 			r = kp_ui_button_condition(ui, kp_le_u32(rec + 4), rec[12], g->local_player, status);
 			if (r != 0) break;
 			i++;
-			rec += BUTTON_RECORD;
+			rec += KP_UI_BUTTON_RECORD;
 		}
 		if ((g->w->replay || status == 0 || kp_unit_get_owner(g, status) == g->local_player) && rec && i < count
 			&& b->id >= (int16_t)kp_le_u16(rec)) {
@@ -189,7 +193,7 @@ static void populate(KpUi *ui)
 				b->flags &= ~KP_UI_DISABLED;
 			}
 			i++;
-			rec += BUTTON_RECORD;
+			rec += KP_UI_BUTTON_RECORD;
 		} else {
 			kp_ui_hide_control(ui, c);
 			b->user = 0;
@@ -219,10 +223,10 @@ static void merge_sets(KpUi *ui)
 		if (!(kp_unit_get_status(g, n) & STATUS_IN_AIR) && kp_unit_race(g, n) == KP_RACE_ZERG) zerg_ground++;
 		if (f & DAT_BURROWABLE) burrowable = 1;
 		if (s == base) continue;
-		a = set_of(ui, s, &linked_s, &cs);
-		b = set_of(ui, base, &linked_base, &cb);
+		a = kp_ui_button_set(ui, s, &linked_s, &cs);
+		b = kp_ui_button_set(ui, base, &linked_base, &cb);
 		/* the same button array: in the stock data, the same buttons (no two arrays hold the same records) */
-		if (a && b && cs == cb && memcmp(a, b, (size_t)cs * BUTTON_RECORD) == 0) continue;
+		if (a && b && cs == cb && memcmp(a, b, (size_t)cs * KP_UI_BUTTON_RECORD) == 0) continue;
 		if (a && linked_s == base) continue;
 		if (b && linked_base == s) {
 			k->merged = s;
@@ -450,7 +454,10 @@ void kp_ui_card_tooltip(KpUi *ui, int32_t c)
 		memset(k->costs, 0, sizeof k->costs);
 		break;
 	}
-	show_text(ui, s ? s + 2 : NULL);
+	{
+		char buf[TOOLTIP_TEXT];
+		show_text(ui, s ? kp_ui_command_text(ui, &ui->key_layout, kp_ui_button_command(rec), b->id, buf, sizeof buf) : NULL);
+	}
 }
 
 /* --- a replay's panel --- */
@@ -644,19 +651,25 @@ static int progress_interact(KpUi *ui, KpUiControl *c, KpUiEvent *e)
 	return kp_ui_type_interact(c->type)(ui, c, e);
 }
 
-/* MatchButtonHotkey 0x4a0620 within CommandCardHotkey 0x4a07b0. */
+/* MatchButtonHotkey 0x4a0620 within CommandCardHotkey 0x4a07b0, over the key layout: the keys the player gave go before
+ * the strings' (a language's default letter never hides them). */
 static int hotkey(KpUi *ui, KpUiEvent *e)
 {
 	int32_t c;
-	int key;
+	int key, own;
 	if ((e->mods & CHAR_NO_HOTKEY) || e->key >= KP_TEXT_ASCII_END) return 0; /* a hotkey is ASCII (ADR 0016) */
-	key = tolower(e->key);
-	for (c = ui->controls[cc(ui)->dialog].child; c >= 0; c = ui->controls[c].next) {
-		KpUiControl *b = &ui->controls[c];
-		const uint8_t *rec = record_of(ui, b), *s;
-		if (b->id < 0 || b->id > 9 || !(b->flags & KP_UI_VISIBLE) || (b->flags & KP_UI_DISABLED) || rec == NULL) continue;
-		s = kp_ui_tbl(ui, KP_UI_STAT_TXT, kp_le_u16(rec + 16));
-		if (s && s[0] == (uint8_t)key) return kp_ui_send_user(ui, c, KP_UI_ACTIVATE, 0);
+	key = kp_ui_layout_letter(ui, &ui->key_layout, e->key);
+	if (key == 0) return 0;
+	for (own = 1; own >= 0; own--) {
+		for (c = ui->controls[cc(ui)->dialog].child; c >= 0; c = ui->controls[c].next) {
+			KpUiControl *b = &ui->controls[c];
+			const uint8_t *rec = record_of(ui, b);
+			uint16_t command;
+			if (b->id < 0 || b->id > 9 || !(b->flags & KP_UI_VISIBLE) || (b->flags & KP_UI_DISABLED) || rec == NULL) continue;
+			command = kp_ui_button_command(rec);
+			if (kp_ui_command_own(&ui->key_layout, command) != own) continue;
+			if (kp_ui_command_key(ui, &ui->key_layout, command, b->id) == key) return kp_ui_send_user(ui, c, KP_UI_ACTIVATE, 0);
+		}
 	}
 	return 0;
 }

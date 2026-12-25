@@ -923,6 +923,80 @@ static void session_profile_video_options(KpT *T)
 	kp_t_eq(T, q.video.water, KP_WATER_STILL, "the others kept");
 }
 
+/* The hotkeys (KEYS, ADR 0032) come back; a profile without the section, or with a damaged one, has the original's keys
+ * and the rest of it stays; an entry that names no command or no letter is left out. */
+static void session_profile_keys(KpT *T)
+{
+	static const uint8_t SHORT[] = { KP_UI_LAYOUT_CUSTOM, 2, 0, 5, 0, 'x' };           /* two entries, one there */
+	static const uint8_t NO_COUNT[] = { KP_UI_LAYOUT_CUSTOM, 0 };
+	static const uint8_t LAYOUT[] = { KP_UI_LAYOUTS, 1, 0, 5, 0, 'x' };                /* no such layout */
+	static const uint8_t ENTRIES[] = { KP_UI_LAYOUT_CUSTOM, 6, 0, 0, 0, 'x', 0xff, 0xff, 'x', 5, 0, 'X', 6, 0, 0xff, 7, 0, 0,
+		0xff, 7, 'z' };                                                                /* the last one alone is good */
+	static const struct { const uint8_t *data; size_t size; const char *what; } DAMAGED[] = {
+		{ SHORT, sizeof SHORT, "cut short" }, { NO_COUNT, sizeof NO_COUNT, "without its count" },
+		{ LAYOUT, sizeof LAYOUT, "an unknown layout" }, { ENTRIES, 0, "empty" } };
+	static const uint8_t PROG[8 * KP_CAMPAIGN_RACES] = { 0 };
+	static const uint8_t SAVES[2] = { 0, 0 };
+	enum { KEYS = 3, SECTIONS };
+	KpUiKeyLayout standard;
+	KpProfile p, q;
+	KpKpfOut old[SECTIONS];
+	KpError err;
+	uint8_t *bytes;
+	size_t size, k;
+	memset(&standard, 0, sizeof standard);
+	kp_profile_init(&p);
+	kp_t_ok(T, memcmp(&p.keys, &standard, sizeof standard) == 0, "a new profile has the original's keys");
+	p.keys.layout = KP_UI_LAYOUT_WASD;
+	p.keys.own[1] = 'q';
+	p.keys.own[665] = 'x';
+	p.keys.own[666] = KP_UI_KEY_NONE; /* its key went to 665, and WASD was chosen */
+	p.keys.own[KP_UI_LAYOUT_COMMANDS - 1] = 'a';
+	kp_t_ok(T, kp_profile_encode(&p, &bytes, &size) == 0, "encoded");
+	kp_t_ok(T, kp_profile_decode(&q, bytes, size, &err) == 0, "%s", err.msg);
+	free(bytes);
+	kp_t_ok(T, memcmp(&q.keys, &p.keys, sizeof p.keys) == 0, "the layout and the player's keys come back");
+	memset(old, 0, sizeof old);
+	old[0].fourcc = "NAME";
+	old[0].payload = (const uint8_t *)"Kerrigan";
+	old[0].size = 8;
+	old[1].fourcc = "PROG";
+	old[1].payload = PROG;
+	old[1].size = sizeof PROG;
+	old[2].fourcc = "SAVE";
+	old[2].payload = SAVES;
+	old[2].size = sizeof SAVES;
+	for (k = 0; k < SECTIONS; k++) old[k].schema_version = 1;
+	kp_t_ok(T, kp_kpf_build("PROF", 1, 0, "koprulu", NULL, old, KEYS, &bytes, &size) == 0, "a profile before the section");
+	kp_t_ok(T, kp_profile_decode(&q, bytes, size, &err) == 0, "%s", err.msg);
+	free(bytes);
+	kp_t_ok(T, memcmp(&q.keys, &standard, sizeof standard) == 0, "the original's keys");
+	old[KEYS].fourcc = "KEYS";
+	for (k = 0; k < sizeof DAMAGED / sizeof DAMAGED[0]; k++) {
+		old[KEYS].payload = DAMAGED[k].data;
+		old[KEYS].size = DAMAGED[k].size;
+		kp_t_ok(T, kp_kpf_build("PROF", 1, 0, "koprulu", NULL, old, SECTIONS, &bytes, &size) == 0, "%s", DAMAGED[k].what);
+		kp_t_ok(T, kp_profile_decode(&q, bytes, size, &err) == 0, "%s: %s", DAMAGED[k].what, err.msg);
+		free(bytes);
+		kp_t_ok(T, memcmp(&q.keys, &standard, sizeof standard) == 0, "%s: the original's keys", DAMAGED[k].what);
+		kp_t_eq_str(T, q.name, "Kerrigan", "%s: the rest stays", DAMAGED[k].what);
+	}
+	old[KEYS].payload = ENTRIES;
+	old[KEYS].size = sizeof ENTRIES;
+	kp_t_ok(T, kp_kpf_build("PROF", 1, 0, "koprulu", NULL, old, SECTIONS, &bytes, &size) == 0, "entries of nothing");
+	kp_t_ok(T, kp_profile_decode(&q, bytes, size, &err) == 0, "%s", err.msg);
+	free(bytes);
+	standard.layout = KP_UI_LAYOUT_CUSTOM;
+	standard.own[0x7ff] = 'z';
+	kp_t_ok(T, memcmp(&q.keys, &standard, sizeof standard) == 0, "the good entry alone");
+	/* what a build before KEYS does with it: a section it does not know is no error */
+	old[KEYS].fourcc = "ZZZZ";
+	kp_t_ok(T, kp_kpf_build("PROF", 1, 0, "koprulu", NULL, old, SECTIONS, &bytes, &size) == 0, "a section of a later build");
+	kp_t_ok(T, kp_profile_decode(&q, bytes, size, &err) == 0, "%s", err.msg);
+	free(bytes);
+	kp_t_eq_str(T, q.name, "Kerrigan", "the profile without it");
+}
+
 /* The options (OPTS, the original's word 0x6d3148): a new profile plays the first start's intro, the word comes back as
  * it was kept, and a profile before schema 4 (without the section) plays the intro once after the update. */
 static void session_profile_options(KpT *T)
@@ -2506,6 +2580,7 @@ static const KpTest TESTS[] = {
 	{ "session_profile_custom_choices", session_profile_custom_choices, 0 },
 	{ "session_profile_names_become_utf8", session_profile_names_become_utf8, 0 },
 	{ "session_profile_video_options", session_profile_video_options, 0 },
+	{ "session_profile_keys", session_profile_keys, 0 },
 	{ "session_profile_options", session_profile_options, 0 },
 	{ "session_profile_settings", session_profile_settings, 0 },
 	{ "session_profile_login_list_deletes_and_creates", session_profile_login_list_deletes_and_creates, 0 },

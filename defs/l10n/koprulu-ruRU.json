@@ -59,6 +59,35 @@
    "The host's address: a name or an IP, then :port if not 6111": "Адрес хоста: имя или IP, затем :порт, если не 6111",
    "c\u0004C\u0001ancel": "n\u041e\u0004\u0442\u0001\u043c\u0435\u043d\u0430",
    "No host was found at this address.": "По этому адресу хост не найден."
+  },
+  "rez\\options.bin": {
+   "h\u0004H\u0001otkeys": "r\u0004К\u0001лавиши"
+  },
+  "koprulu\\hotkeys.bin": {
+   "o\u0004O\u0001K": "rO\u0004К\u0001",
+   "c\u0004C\u0001ancel": "nО\u0004т\u0001мена",
+   "Defaults": "Сбросить",
+   "m\u0004M\u0001ore": "t\u0004Е\u0001щё",
+   "f\u0004F\u0001ind": "y\u0004Н\u0001айти",
+   "Standard": "Стандартная",
+   "Grid": "Сетка",
+   "WASD": "WASD",
+   "Custom": "Своя",
+   "Zerg": "Зерги",
+   "Terran": "Терраны",
+   "Protoss": "Протоссы",
+   "Layout": "Раскладка",
+   "Race": "Раса",
+   "Hotkeys": "Клавиши",
+   "The game's own keys.": "Стандартные клавиши игры.",
+   "A command's key is its place on the card: QWE, ASD, ZXC.": "Клавиша команды зависит от её места на панели: QWE, ASD, ZXC.",
+   "W, A, S and D scroll the map. The commands are on RTY, FGH and VBN.": "W, A, S и D двигают карту. Команды: RTY, FGH и VBN.",
+   "Choose a unit and one of its commands, then press a letter.": "Выберите юнит или здание, затем команду и нажмите букву.",
+   "Press the letter for this command. Esc: no change.": "Нажмите букву для этой команды. Esc: без изменений.",
+   "%s has no key now. Every command needs one.": "%s: клавиши больше нет. Она нужна каждой команде.",
+   "The Custom layout is the one that takes other keys.": "Другие клавиши назначаются в раскладке «Своя».",
+   "On a QWERTY keyboard the card is QWE, ASD, ZXC. This browser does not tell what yours prints there.": "На клавиатуре QWERTY: QWE, ASD, ZXC. Этот браузер не сообщает, какие буквы на вашей.",
+   "On a QWERTY keyboard W, A, S and D scroll the map, the card is RTY, FGH, VBN. This browser does not tell what yours prints there.": "На клавиатуре QWERTY: W, A, S, D двигают карту, команды на RTY, FGH, VBN. Этот браузер не сообщает, какие буквы на вашей."
   }
  }
 }

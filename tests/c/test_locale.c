@@ -1062,10 +1062,13 @@ static void on_cut(void *ctx, KpUi *ui, int32_t control, const uint8_t *text, si
 	kp_text_copy(k->text, sizeof k->text, (const char *)text);
 }
 
-/* The glue's dialogs draw with the glue's font set, the others with the game's (kp_ui_font_set). */
+/* The glue's dialogs draw with the glue's font set, the others with the game's (kp_ui_font_set); of Koprulu's own, the
+ * hotkeys' is over a game alone. */
+#define HOTKEYS_DIALOG "koprulu\\hotkeys.bin"
+
 static int glue_dialog(const char *name)
 {
-	return strncmp(name, "rez\\glu", 7) == 0 || strncmp(name, "koprulu\\", 8) == 0;
+	return strncmp(name, "rez\\glu", 7) == 0 || (strncmp(name, "koprulu\\", 8) == 0 && strcmp(name, HOTKEYS_DIALOG) != 0);
 }
 
 /* The stat_txt rows kp_ui_status.c sets into statdata.bin's text controls (its S_ constants and control IDs), a count
@@ -1315,6 +1318,112 @@ static void the_video_note_fits_its_label(KpT *T)
 	install(T, &in);
 	video_note_fits(T, ui_over(T, &in.d->ui), "enUS");
 	for_each_language(T, &in, "test_locale.video_note", language_video_note, NULL);
+}
+
+/* The hotkeys dialog's messages in their two lines, and its texts made of a command's name (kp_ui_hotkey_dialog.c), for
+ * every command a card has a letter for: the name's own line, and the message that names a command left without a key.
+ * And each button of the dialog, and Hotkeys in the options menu that opens it, has a letter of its own in the
+ * language. */
+
+#define BUTTON_HOTKEY 0x200u /* a control's text starts with its key */
+#define OPTIONS_HOTKEYS 5 /* rez\options.bin's Hotkeys */
+
+static void count_cut(void *ctx, KpUi *ui, int32_t control, const uint8_t *text, size_t at)
+{
+	(void)ui;
+	(void)control;
+	(void)text;
+	(void)at;
+	++*(int *)ctx;
+}
+
+/* ours: the one control that is Koprulu's (plPL's own Speed and Network share a letter), 0 all. */
+static void buttons_letters_differ(KpT *T, KpUi *ui, const char *what, const char *dialog, int ours)
+{
+	int32_t d = kp_ui_load_dialog(ui, dialog), c;
+	int by[128], buttons = 0;
+	memset(by, 0, sizeof by);
+	if (d < 0) kp_t_fail(T, "%s: %s: %s", what, dialog, ui->error);
+	for (c = ui->controls[d].child; c >= 0; c = ui->controls[c].next) {
+		const KpUiControl *k = &ui->controls[c];
+		int letter;
+		if (!(k->flags & BUTTON_HOTKEY) || k->text == NULL) continue;
+		letter = k->text[0];
+		kp_t_ok(T, letter == KP_UI_KEY_ESCAPE || (letter > ' ' && letter < 127), "%s: %s: control %d's key %d", what, dialog, k->id, letter);
+		kp_t_ok(T, by[letter] == 0 || (ours != 0 && by[letter] != ours && k->id != ours), "%s: %s: controls %d and %d have %c", what, dialog, by[letter], k->id, letter);
+		by[letter] = k->id;
+		buttons++;
+	}
+	kp_t_ok(T, buttons >= 4, "%s: %s: %d buttons with a letter", what, dialog, buttons);
+	kp_ui_destroy_dialog(ui, d);
+}
+
+static void hotkeys_texts_fit(KpT *T, KpUi *ui, const char *what)
+{
+	static uint8_t seen[KP_UI_LAYOUT_COMMANDS];
+	int32_t d, name, message, taken;
+	int set, k, commands = 0, cuts = 0;
+	char format[256];
+	const char *at;
+	memset(seen, 0, sizeof seen);
+	kp_ui_font_set(ui, !glue_dialog(HOTKEYS_DIALOG));
+	d = kp_ui_load_dialog(ui, HOTKEYS_DIALOG);
+	if (d < 0) kp_t_fail(T, "%s: %s: %s", what, HOTKEYS_DIALOG, ui->error);
+	kp_ui_init_dialog(ui, d, NULL);
+	name = kp_ui_find_control(ui, d, KP_HOTKEY_ID_COMMAND);
+	message = kp_ui_find_control(ui, d, KP_HOTKEY_ID_MESSAGE);
+	taken = kp_ui_find_control(ui, d, KP_HOTKEY_ID_TEXTS + KP_HOTKEY_TEXT_TAKEN);
+	kp_t_ok(T, name >= 0 && message >= 0 && taken >= 0, "%s: the dialog's lines", what);
+	kp_text_copy(format, sizeof format, (const char *)ui->controls[taken].text);
+	at = strstr(format, "%s");
+	kp_t_ok(T, at != NULL && strstr(at + 1, "%") == NULL, "%s: \"%s\" names one command", what, format);
+	ui->text_cut = count_cut;
+	ui->text_cut_ctx = &cuts;
+	for (k = 0; k < KP_HOTKEY_TEXTS; k++) {
+		int32_t c = kp_ui_find_control(ui, d, (int16_t)(KP_HOTKEY_ID_TEXTS + k));
+		kp_t_ok(T, c >= 0 && ui->controls[c].text != NULL && ui->controls[c].text[0] != 0, "%s: message %d", what, k);
+		paint_alone(ui, d, message, ui->controls[c].text);
+		kp_t_eq(T, cuts, 0, "%s: \"%s\" does not fit", what, (const char *)ui->controls[c].text);
+	}
+	for (set = 0; set < KP_UI_SET_NONE; set++) {
+		int count = 0;
+		const uint8_t *r = kp_ui_button_set(ui, (uint16_t)set, NULL, &count);
+		for (k = 0; r != NULL && k < count; k++, r += KP_UI_BUTTON_RECORD) {
+			uint16_t command = kp_ui_button_command(r);
+			int key = kp_ui_command_default(ui, command);
+			char line[256], text[512];
+			if (command >= KP_UI_LAYOUT_COMMANDS || seen[command] || key < 'a' || key > 'z') continue;
+			seen[command] = 1;
+			commands++;
+			(void)kp_ui_command_name(ui, command, line, sizeof line);
+			snprintf(text, sizeof text, "%.*s%s%s", (int)(at - format), format, line, at + 2);
+			paint_alone(ui, d, name, (const uint8_t *)line);
+			kp_t_eq(T, cuts, 0, "%s: \"%s\" does not fit", what, line);
+			paint_alone(ui, d, message, (const uint8_t *)text);
+			kp_t_eq(T, cuts, 0, "%s: \"%s\" does not fit", what, text);
+		}
+	}
+	ui->text_cut = NULL;
+	kp_t_ok(T, commands > 150, "%s: %d commands", what, commands);
+	kp_t_log(T, "%s: the names of %d commands fit the hotkeys dialog", what, commands);
+	kp_ui_destroy_dialog(ui, d);
+}
+
+static void language_hotkeys(KpT *T, const Install *in, const char *locale, void *ctx)
+{
+	(void)ctx;
+	KpUi *ui = real_language(T, in, locale);
+	hotkeys_texts_fit(T, ui, locale);
+	buttons_letters_differ(T, ui, locale, HOTKEYS_DIALOG, 0);
+	buttons_letters_differ(T, ui, locale, "rez\\options.bin", OPTIONS_HOTKEYS);
+}
+
+static void the_hotkeys_texts_fit(KpT *T)
+{
+	Install in;
+	install(T, &in);
+	hotkeys_texts_fit(T, ui_over(T, &in.d->ui), "enUS");
+	for_each_language(T, &in, "test_locale.hotkeys", language_hotkeys, NULL);
 }
 
 /* The main menu's buttons whose text is wider than its text box, in its font: a second line, which the game type popup
@@ -1944,6 +2053,7 @@ static const KpTest TESTS[] = {
 	{ "a_text_that_does_not_fit_is_told", a_text_that_does_not_fit_is_told, 0 },
 	{ "the_languages_texts_fit", the_languages_texts_fit, 0 },
 	{ "the_video_note_fits_its_label", the_video_note_fits_its_label, 0 },
+	{ "the_hotkeys_texts_fit", the_hotkeys_texts_fit, 0 },
 	{ "the_main_menus_texts_take_one_line", the_main_menus_texts_take_one_line, 0 },
 	{ "the_missions_texts_fit", the_missions_texts_fit, 0 },
 	{ "the_atlas_holds_the_supplement_at_scale_4", the_atlas_holds_the_supplement_at_scale_4, 0 },

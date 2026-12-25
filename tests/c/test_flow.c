@@ -4115,6 +4115,70 @@ static void settings_are_in_the_interface(KpT *T, const KpUi *ui, const KpGameSe
 	kp_t_eq(T, ui->cpu_throttle, s->cpu_throttle, "%s: the throttle", what);
 }
 
+/* A keyboard with an A in the Q's place, of a host that calls its letters a US keyboard's. */
+static uint8_t host_key_label(void *ctx, uint8_t letter)
+{
+	(void)ctx;
+	return (uint8_t)(letter == 'q' ? 'A' : letter - 'a' + 'A');
+}
+
+static int host_key_labels_us(void *ctx)
+{
+	(void)ctx;
+	return 1;
+}
+
+/* The hotkeys' layout reaches the glue's interface and a glue-less game's own from the profile, and the profile from its
+ * dialog's OK alone, written once and only when it is another; a check has the original's keys and writes none. */
+static void hotkeys_are_the_profiles(KpT *T)
+{
+	Host *H;
+	KpUi *ui;
+	KpUiKeyLayout standard;
+	memset(&standard, 0, sizeof standard);
+	if (!(H = new_host(T))) return;
+	H->profile.keys.layout = KP_UI_LAYOUT_CUSTOM;
+	H->profile.keys.own[665] = 'x';
+	init(H);
+	ui = H->f.view.ui;
+	kp_t_ok(T, memcmp(&ui->key_layout, &H->profile.keys, sizeof ui->key_layout) == 0, "the glue's interface");
+	kp_t_ok(T, ui->key_label == NULL && ui->key_labels_us == NULL, "a host without a keyboard");
+	H->profile_saves = 0;
+	ui->key_layout.layout = KP_UI_LAYOUT_WASD;
+	ui->options_committed |= KP_UI_SECTION_VIDEO;
+	frames(H, 2);
+	kp_t_eq(T, H->profile.keys.layout, KP_UI_LAYOUT_CUSTOM, "another dialog's OK: not its");
+	H->profile_saves = 0;
+	ui->options_committed |= KP_UI_SECTION_KEYS;
+	frames(H, 2);
+	kp_t_eq(T, H->profile_saves, 1, "its OK: written once");
+	kp_t_ok(T, H->profile.keys.layout == KP_UI_LAYOUT_WASD && H->profile.keys.own[665] == 'x', "the player's keys stay with WASD");
+	ui->options_committed |= KP_UI_SECTION_KEYS;
+	frames(H, 2);
+	kp_t_eq(T, H->profile_saves, 1, "the same again: nothing written");
+	if (!(H = new_host(T))) return;
+	H->profile.keys.layout = KP_UI_LAYOUT_GRID;
+	H->f.host.key_label = host_key_label;
+	H->f.host.key_labels_us = host_key_labels_us;
+	snprintf(H->flags.mission, sizeof H->flags.mission, "%s", EXPANSION_PROTOSS01);
+	init(H);
+	ui = H->f.view.ui;
+	kp_t_eq(T, ui->key_layout.layout, KP_UI_LAYOUT_GRID, "--mission's console");
+	kp_t_eq(T, ui->key_label(ui->host, 'q'), 'A', "the host's keyboard");
+	kp_t_eq(T, ui->key_labels_us(ui->host), 1, "and whether it tells its letters");
+	if (!(H = new_host(T))) return;
+	H->profile.keys.layout = KP_UI_LAYOUT_GRID;
+	H->flags.originals = 1;
+	init(H);
+	ui = H->f.view.ui;
+	kp_t_ok(T, memcmp(&ui->key_layout, &standard, sizeof standard) == 0, "options originals: the original's keys");
+	H->profile_saves = 0;
+	ui->key_layout.layout = KP_UI_LAYOUT_WASD;
+	ui->options_committed |= KP_UI_SECTION_KEYS;
+	frames(H, 2);
+	kp_t_ok(T, H->profile_saves == 0 && H->profile.keys.layout == KP_UI_LAYOUT_GRID, "options originals: the profile as it was");
+}
+
 /* The settings reach the glue's interface and a glue-less game's own; the checks keep the originals' and write none. */
 static void settings_come_from_the_profile(KpT *T)
 {
@@ -5644,6 +5708,8 @@ static void script_acts_over_a_game(KpT *T)
 	kp_t_ok(T, kp_script_flow_name(KP_SCRIPT_NAME_MENU, "save", &name) == 0 && name.id == KP_UI_GAME_MENU_SAVE, "menu save");
 	kp_t_ok(T, kp_script_flow_name(KP_SCRIPT_NAME_OPTIONS, "video", &name) == 0 && name.id == KP_UI_OPTIONS_VIDEO,
 		"options-dialog video");
+	kp_t_ok(T, kp_script_flow_name(KP_SCRIPT_NAME_OPTIONS, "hotkeys", &name) == 0 && name.id == KP_UI_OPTIONS_HOTKEYS,
+		"options-dialog hotkeys");
 	kp_t_ok(T, kp_script_flow_name(KP_SCRIPT_NAME_OPTIONS, "tips-automatic", &name) != 0, "no such options dialog");
 	kp_t_ok(T, kp_script_flow_name(KP_SCRIPT_NAME_UNIT, "group", &name) == 0, "select group");
 	kp_t_ok(T, kp_script_flow_name(KP_SCRIPT_NAME_VALUE, "moved", &name) == 0 && name.arg == KP_SCRIPT_ARG_PICK,
@@ -5834,6 +5900,7 @@ static const KpTest TESTS[] = {
 	{ "first_start_plays_the_logo_and_the_intro_once", first_start_plays_the_logo_and_the_intro_once, 0 },
 	{ "options_follow_the_profile_and_the_flag", options_follow_the_profile_and_the_flag, 0 },
 	{ "a_box_is_written_at_its_dialogs_ok", a_box_is_written_at_its_dialogs_ok, 0 },
+	{ "hotkeys_are_the_profiles", hotkeys_are_the_profiles, 0 },
 	{ "settings_come_from_the_profile", settings_come_from_the_profile, 0 },
 	{ "frame_cap_follows_the_throttle", frame_cap_follows_the_throttle, 0 },
 	{ "games_start_at_the_profiles_speed", games_start_at_the_profiles_speed, 0 },

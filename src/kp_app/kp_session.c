@@ -48,7 +48,9 @@ const int32_t KP_CLOCK_SPEED_MS[KP_CLOCK_SPEEDS] = { 167, 111, 83, 67, 56, 48, 4
                           * CUST; 9: CUST without the multiplayer values; 10: CUST without the host address */
 #define PROFILE_NAMES_UTF8 7
 #define PROFILE_ID "koprulu"
-#define PROFILE_SECTIONS 8     /* NAME, CHAR, SAVE, VOPT, OPTS, SOPT, LANG, CUST */
+#define PROFILE_SECTIONS 9     /* NAME, CHAR, SAVE, VOPT, OPTS, SOPT, LANG, CUST, KEYS */
+#define KEYS_HEAD 3            /* the layout and the count */
+#define KEYS_ENTRY 3
 #define FILE_PART_MAX 84       /* 28 bytes as _XX: no name of the original's limits, in windows-1252, goes past it */
 #define FNV_BASIS 0xcbf29ce484222325ull
 #define FNV_PRIME 0x100000001b3ull
@@ -1760,6 +1762,38 @@ void kp_profile_from_words(KpCampaignProfile *p, const int64_t words[6])
 	}
 }
 
+/* KEYS, below: whether a command's own key is one, a letter or none until the player gives it one. */
+static int kept_key(uint8_t key) { return (key >= 'a' && key <= 'z') || key == KP_UI_KEY_NONE; }
+
+static void encode_keys(const KpUiKeyLayout *l, Buf *out)
+{
+	uint32_t count = 0;
+	int c;
+	memset(out, 0, sizeof *out);
+	for (c = 1; c < KP_UI_LAYOUT_COMMANDS; c++) count += kept_key(l->own[c]) != 0;
+	put8(out, l->layout);
+	put16(out, count);
+	for (c = 1; c < KP_UI_LAYOUT_COMMANDS; c++) {
+		if (!kept_key(l->own[c])) continue;
+		put16(out, (uint32_t)c);
+		put8(out, l->own[c]);
+	}
+}
+
+static void decode_keys(const KpKpfSection *s, KpUiKeyLayout *l)
+{
+	uint32_t count, k;
+	if (s == NULL || s->size < KEYS_HEAD || s->data[0] >= KP_UI_LAYOUTS) return;
+	count = kp_le_u16(s->data + 1);
+	if (s->size < KEYS_HEAD + (size_t)count * KEYS_ENTRY) return;
+	l->layout = s->data[0];
+	for (k = 0; k < count; k++) {
+		const uint8_t *e = s->data + KEYS_HEAD + (size_t)k * KEYS_ENTRY;
+		uint32_t command = kp_le_u16(e);
+		if (command != 0 && command < KP_UI_LAYOUT_COMMANDS && kept_key(e[2])) l->own[command] = e[2];
+	}
+}
+
 /* PROF schema 6: NAME (the logged-in ID's bytes), CHAR (u16 count, per ID u8 length + name, u32 time, u32 per race of
  * the original's progress, then of the expansion's; in the list's order), SAVE (u16 count, per save u8 length + its
  * ID's name, u8 length + its name, newest first), VOPT (the video options: the gamma, the portraits, the art, the fog,
@@ -1772,14 +1806,18 @@ void kp_profile_from_words(KpCampaignProfile *p, const int64_t words[6])
  * a language that is not an ID of letters is none), CUST (Create Game's registry values, u8 length + UTF-8 each: Play
  * Custom's game type, then subtype; since schema 10 the multiplayer game type, then speed; since schema 11 the join
  * screen's host address; optional, schema 9, a damaged one or a value that is not UTF-8 below 32 bytes (the speed's and
- * the address's 64) is none). Schema 1 had
- * PROG (the progress) for the one ID NAME; schemas 1 and 2 had SAVE without the IDs (u8 length + name each), one list
- * for every ID. */
+ * the address's 64) is none), KEYS (the hotkeys, ADR 0032: u8 the layout KP_UI_LAYOUT_*, u16 count, per command of the
+ * custom layout with a key of the player's u16 its string of stat_txt.tbl, u8 the letter 'a'..'z', or 1 where another
+ * command took the key and the player gave no other yet (KP_UI_KEY_NONE, under another layout); optional in every
+ * schema: a build before it reads the profile without it; a damaged one is the original's keys, an entry that names no
+ * command or letter is left out). Schema 1 had PROG (the progress) for the one ID NAME; schemas 1 and 2 had SAVE
+ * without the IDs (u8 length + name each), one list for every ID. */
 int kp_profile_encode(const KpProfile *p, uint8_t **out, size_t *size)
 {
-	Buf chars, saves, video, options, settings, languages, custom;
+	Buf chars, saves, video, options, settings, languages, custom, keys;
 	KpKpfOut sections[PROFILE_SECTIONS];
 	int k, rc;
+	encode_keys(&p->keys, &keys);
 	memset(&custom, 0, sizeof custom);
 	put8(&custom, (uint32_t)strlen(p->custom_type));
 	put(&custom, p->custom_type, strlen(p->custom_type));
@@ -1864,9 +1902,12 @@ int kp_profile_encode(const KpProfile *p, uint8_t **out, size_t *size)
 	sections[7].fourcc = "CUST";
 	sections[7].payload = custom.b;
 	sections[7].size = custom.n;
+	sections[8].fourcc = "KEYS";
+	sections[8].payload = keys.b;
+	sections[8].size = keys.n;
 	for (k = 0; k < PROFILE_SECTIONS; k++) sections[k].schema_version = 1;
 	rc = chars.failed || saves.failed || video.failed || options.failed || settings.failed || languages.failed
-		|| custom.failed ? -1
+		|| custom.failed || keys.failed ? -1
 		: kp_kpf_build(PROFILE_KIND, PROFILE_SCHEMA, 0, PROFILE_ID, NULL, sections, PROFILE_SECTIONS, out, size);
 	free(chars.b);
 	free(saves.b);
@@ -1875,6 +1916,7 @@ int kp_profile_encode(const KpProfile *p, uint8_t **out, size_t *size)
 	free(settings.b);
 	free(languages.b);
 	free(custom.b);
+	free(keys.b);
 	return rc;
 }
 
@@ -2091,6 +2133,7 @@ int kp_profile_decode(KpProfile *p, const uint8_t *data, size_t size, KpError *e
 			p->lan_host[0] = 0;
 		}
 	}
+	decode_keys(kp_kpf_find(&c, "KEYS"), &p->keys);
 	rc = 0;
 done:
 	kp_kpf_free(&c);

@@ -18,6 +18,7 @@
 #define ID_HELP_LIST 1
 #define ID_OBSERVER 1                /* quit2mnu's Become Observer (0x4b8e80 returns 0: always hidden) */
 #define ID_NETWORK 4                 /* options.bin's Network button (multiplayer only) */
+#define ID_HOTKEYS 5                 /* the record we append to it (the host has a keyboard) */
 #define ID_SAVE 1                    /* gamemenu.bin's Save Game and Load Game */
 #define ID_LOAD 2
 #define ID_PAUSE 7                   /* gamemenu.bin's Pause Game and Resume Game (a network game's) */
@@ -171,6 +172,23 @@ static void quit_label(KpUi *ui, int32_t dialog)
 	if (label >= 0 && quit >= 0) kp_ui_set_control_text(ui, quit, ui->controls[label].text);
 }
 
+/* The options menu's Network is a network game's alone; our Hotkeys below it takes its place in the others. */
+static void options_menu(KpUi *ui, int32_t dialog)
+{
+	int32_t network = kp_ui_find_control(ui, dialog, ID_NETWORK), keys = kp_ui_find_control(ui, dialog, ID_HOTKEYS);
+	if (keys >= 0 && !kp_ui_hotkeys_offered(ui)) {
+		kp_ui_drop_control(ui, dialog, keys);
+		keys = -1;
+	}
+	if (ui->menus.multiplayer || network < 0) return;
+	if (keys >= 0) {
+		KpUiControl *k = &ui->controls[keys];
+		k->bottom = (int16_t)(k->bottom + ui->controls[network].top - k->top);
+		k->top = ui->controls[network].top;
+	}
+	kp_ui_hide_control(ui, network);
+}
+
 static void init_menu(KpUi *ui, int32_t dialog)
 {
 	/* InitMenuDialog 0x47b7f0 (single player: the abort menu keeps its buttons, the game menu its Save and Load) */
@@ -188,7 +206,7 @@ static void init_menu(KpUi *ui, int32_t dialog)
 	}
 	if ((ui->game->w->replay || ui->menus.multiplayer) && handler_of(ui) == game_menu_handler) network_game_menu(ui, dialog);
 	if (handler_of(ui) == quit_mission_handler) hide(ui, dialog, ID_OBSERVER);
-	if (handler_of(ui) == options_menu_handler && !ui->menus.multiplayer) hide(ui, dialog, ID_NETWORK);
+	if (handler_of(ui) == options_menu_handler) options_menu(ui, dialog);
 	ui->menu_depth++;
 }
 
@@ -430,6 +448,7 @@ static void options_menu_handler(KpUi *ui, int32_t dialog)
 	case 2: kp_ui_options_dialog(ui, KP_UI_OPTIONS_SOUND); break;
 	case 3: kp_ui_options_dialog(ui, KP_UI_OPTIONS_VIDEO); break;
 	case ID_NETWORK: kp_ui_options_dialog(ui, KP_UI_OPTIONS_NETWORK); break;
+	case ID_HOTKEYS: kp_ui_options_dialog(ui, KP_UI_OPTIONS_HOTKEYS); break;
 	default: break;
 	}
 }

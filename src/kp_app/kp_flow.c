@@ -709,8 +709,8 @@ int kp_flow_frame_cap(const KpFlow *f)
 		? KP_THROTTLE_FPS : 0;
 }
 
-/* The run's check boxes (options_seen) and the profile's options of the sound and speed dialogs and the tips into an
- * interface: the glue's at the start, a glue-less game's own. */
+/* The run's check boxes (options_seen) and the profile's options of the sound, speed and hotkeys dialogs and the tips
+ * into an interface: the glue's at the start, a glue-less game's own. */
 static void options_to_ui(const KpFlow *f, KpUi *ui)
 {
 	const KpGameSettings *s = &f->profile->settings;
@@ -724,6 +724,7 @@ static void options_to_ui(const KpFlow *f, KpUi *ui)
 	ui->multi_key_scroll_speed = s->multi_key_scroll;
 	ui->tip_index = s->tip;
 	ui->cpu_throttle = (uint8_t)s->cpu_throttle;
+	ui->key_layout = f->profile->keys;
 	kp_ui_apply_volumes(ui); /* a profile's silence closes the music before its first track */
 }
 
@@ -2311,6 +2312,10 @@ static int keep_settings(KpFlow *f, uint32_t sections)
 		if (ui->speed_chosen != 0) changed |= keep_setting(&s->game_speed, ui->speed_chosen - 1);
 	}
 	if (sections & KP_UI_SECTION_TIPS) changed |= keep_setting(&s->tip, ui->tip_index);
+	if ((sections & KP_UI_SECTION_KEYS) && memcmp(&f->profile->keys, &ui->key_layout, sizeof ui->key_layout) != 0) {
+		f->profile->keys = ui->key_layout;
+		changed = 1;
+	}
 	return changed;
 }
 

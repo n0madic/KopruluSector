@@ -298,6 +298,8 @@ static int64_t merge(KpUi *ui, int64_t tech, int64_t player, int64_t n)
 	return (uint8_t)ui->hud.selection_count == 1 ? -1 : 1;
 }
 
+int kp_ui_condition_lifted(uint32_t address) { return address == IS_LIFTED || address == CAN_LAND; }
+
 int kp_ui_button_condition(KpUi *ui, uint32_t address, uint8_t value, int64_t player, int64_t status_unit)
 {
 	KpGame *g = ui->game;
