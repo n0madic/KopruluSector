@@ -1385,18 +1385,21 @@ static int load_game(KpFlow *f, const char *file, char *why, size_t why_size)
 }
 
 /* LoadGameFromSave 0x499890 of a resumed network game (the file the lobby found, f->net.load): the save's state over
- * the game its start made, then the lobby's players back in their records (RestoreMultiplayerSaveSlots 0x4790b0: the
- * load brought back the saved ones). 0, or -1 with why. */
+ * the game its start made, then the lobby's players back in their records, a player whom nobody plays any more in none
+ * (RestoreMultiplayerSaveSlots 0x4790b0: the load brought back the saved ones). 0, or -1 with why. */
 static int load_net_game(KpFlow *f, char *why, size_t why_size)
 {
 	uint8_t *bytes;
 	size_t size;
+	KpGameSetup setup;
 	if (!f->net.play || !f->net.play->game_on || !(bytes = kp_flow_read_save_file(f->net.load, &size))) {
 		snprintf(why, why_size, "no save");
 		return -1;
 	}
 	if (load_game_bytes(f, bytes, size, 0, why, why_size) != 0) return -1;
-	kp_netgame_restore_slots(&f->net.play->game, &f->game.session->g->setup);
+	setup = f->game.session->g->setup;
+	kp_netgame_restore_slots(&f->net.play->game, &setup);
+	kp_start_records(f->game.session->g, &setup);
 	return 0;
 }
 

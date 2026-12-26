@@ -1112,6 +1112,39 @@ static void a_resumed_seat_is_its_storm_ids_record(KpT *T)
 	kp_t_eq(T, kp_t_team_game(T, &s, 1)->g->local_record, 0, "a replay's records: the first human's");
 }
 
+/* The lobby's records over a loaded game's (kp_start_records): the live players follow them, a player whom nobody plays
+ * has neither, its units and its trigger list stay as the load left them. A computer that had lost gets no slot either:
+ * it plays no more. */
+static void a_resumed_games_players_are_its_lobbys(KpT *T)
+{
+	KpGameSetup s;
+	KpGame *g;
+	int64_t head, unit;
+	int p;
+	if (!kp_t_ready(T, "test_multiplayer", FILES)) return;
+	g = game(T);
+	s = g->setup;
+	g->players.controller[2] = KP_CTRL_COMPUTER;
+	g->players.controller[3] = KP_CTRL_DEFEATED_COMPUTER;
+	head = g->trig.head[1];
+	unit = g->player_units[1];
+	kp_t_eq(T, g->players.controller[1], KP_CTRL_HUMAN, "the player who will not come back");
+	s.storm[1] = -1;
+	s.type[1] = s.race[1] = s.force[1] = 0;
+	s.type[2] = KP_CTRL_COMPUTER;
+	s.race[2] = KP_RACE_PROTOSS;
+	s.force[2] = 2;
+	s.type[3] = KP_CTRL_NONE;
+	s.type[KP_PLAYERS - 1] = KP_CTRL_HUMAN; /* the original has no player in slots 8..11 */
+	kp_start_records(g, &s);
+	for (p = 0; p < KP_PLAYERS; p++) {
+		kp_t_eq(T, g->setup.type[p], s.type[p], "record %d", p);
+		kp_t_eq(T, g->players.controller[p], p < 8 ? s.type[p] : 0, "player %d", p);
+		kp_t_ok(T, g->players.race[p] == s.race[p] && g->players.force[p] == s.force[p], "player %d's race and force", p);
+	}
+	kp_t_ok(T, g->trig.head[1] == head && g->player_units[1] == unit, "the player's triggers and units stay");
+}
+
 static const KpTest TESTS[] = {
 	{ "alliance_command_sets_the_issuers_stances", alliance_command_sets_the_issuers_stances, 0 },
 	{ "replay_circles_are_one_colour", replay_circles_are_one_colour, 0 },
@@ -1139,6 +1172,7 @@ static const KpTest TESTS[] = {
 	{ "a_team_members_advisor_is_of_its_own_race", a_team_members_advisor_is_of_its_own_race, 0 },
 	{ "a_team_members_loaded_selection_is_its_own", a_team_members_loaded_selection_is_its_own, 0 },
 	{ "a_resumed_seat_is_its_storm_ids_record", a_resumed_seat_is_its_storm_ids_record, 0 },
+	{ "a_resumed_games_players_are_its_lobbys", a_resumed_games_players_are_its_lobbys, 0 },
 };
 
 KP_SUITE(kp_suite_multiplayer, "test_multiplayer", TESTS);

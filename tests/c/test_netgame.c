@@ -1127,9 +1127,15 @@ static void network_save_keeps_the_lobby_part(KpT *T)
 	if (!kp_t_ready(T, "test_netgame.network_save_keeps_the_lobby_part", FILES)) return;
 	g = kp_t_game(T, TERRAN01, 0, 0, NULL)->g;
 	ng = results_game(T, g, MELEE);
-	g->setup.type[5] = KP_CTRL_COMPUTER;
+	/* the types are the live ones: a computer that plays, one that lost and a player who left */
+	for (k = 0; k < KP_PLAYERS; k++) g->players.controller[k] = g->setup.type[k];
+	g->setup.type[5] = g->players.controller[5] = KP_CTRL_COMPUTER;
+	g->setup.type[6] = KP_CTRL_COMPUTER;
+	g->players.controller[6] = KP_CTRL_DEFEATED_COMPUTER;
+	g->setup.type[7] = KP_CTRL_HUMAN;
+	g->players.controller[7] = KP_CTRL_DEFEATED_HUMAN;
 	g->setup.race_summary[ALPHA] = RACE_PROTOSS;
-	for (k = 0; k < 8; k++) computers += g->setup.type[k] == KP_CTRL_COMPUTER;
+	for (k = 0; k < 8; k++) computers += g->players.controller[k] == KP_CTRL_COMPUTER;
 	ng->header.id = 0x77;
 	ng->header.max_players = 4;
 	ng->local_slot = ALPHA;
@@ -1148,9 +1154,9 @@ static void network_save_keeps_the_lobby_part(KpT *T)
 	kp_t_eq(T, rec.rng_state, (uint32_t)g->rng->state, "the game RNG's state");
 	for (k = 0; k < KP_NETGAME_SLOTS; k++)
 		kp_t_ok(T, rec.players[k].slot == k && rec.players[k].storm == g->setup.storm[k] &&
-				rec.players[k].type == g->setup.type[k] && rec.players[k].race == g->setup.race[k] &&
+				rec.players[k].type == g->players.controller[k] && rec.players[k].race == g->setup.race[k] &&
 				rec.players[k].force == g->setup.force[k],
-			"player record %d: the started game's", k);
+			"player record %d: the started game's, its type the live one", k);
 	kp_t_ok(T, strcmp(rec.players[ALPHA].name, "Alpha") == 0 && strcmp(rec.players[BETA].name, "Beta") == 0,
 		"the players' names");
 	kp_t_ok(T, rec.local_slot == ALPHA && rec.local_player == ALPHA, "the local slot %d and player %u", rec.local_slot,

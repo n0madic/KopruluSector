@@ -199,7 +199,6 @@ static void expand(KpGame *g, const uint8_t *raw, int64_t *tail, int64_t *at)
 			if (!owner_names(g, i, p)) continue;
 			memcpy(record(g, *at), raw, KP_TRIGGER_RECORD);
 			t->next[*at] = -1;
-			t->place[*at] = tail[p] < 0 ? 0 : t->place[tail[p]] + 1;
 			if (tail[p] < 0) t->head[p] = *at;
 			else t->next[tail[p]] = *at;
 			tail[p] = *at;
@@ -311,11 +310,66 @@ static void carried(KpGame *g, const KpCarry *c)
 	memcpy(t->count_pstat, c->count_pstat, sizeof t->count_pstat);
 }
 
+int kp_trigger_copies_new(KpTriggers *t, int64_t count, KpTriggerCopies *old)
+{
+	size_t n = (size_t)(count ? count : 1);
+	KpTriggerCopies c;
+	c.records = (uint8_t *)calloc(n, KP_TRIGGER_RECORD);
+	c.next = (int64_t *)calloc(n, sizeof *c.next);
+	c.place = (int64_t *)calloc(n, sizeof *c.place);
+	c.count = count;
+	if (!c.records || !c.next || !c.place) {
+		kp_trigger_copies_free(&c);
+		return -1;
+	}
+	old->records = t->records;
+	old->next = t->next;
+	old->place = t->place;
+	old->count = t->count;
+	t->records = c.records;
+	t->next = c.next;
+	t->place = c.place;
+	t->count = c.count;
+	return 0;
+}
+
+void kp_trigger_copies_free(KpTriggerCopies *c)
+{
+	free(c->records);
+	free(c->next);
+	free(c->place);
+	memset(c, 0, sizeof *c);
+}
+
+void kp_trigger_copies_back(KpTriggers *t, KpTriggerCopies *old)
+{
+	free(t->records);
+	free(t->next);
+	free(t->place);
+	t->records = old->records;
+	t->next = old->next;
+	t->place = old->place;
+	t->count = old->count;
+	memset(old, 0, sizeof *old);
+}
+
+void kp_trigger_places(KpTriggers *t)
+{
+	int64_t copy, place;
+	int p;
+	if (t->count > 0) memset(t->place, 0, (size_t)t->count * sizeof *t->place);
+	for (p = 0; p < KP_TRIGGER_PLAYERS; p++) {
+		place = 0;
+		for (copy = t->head[p]; copy >= 0; copy = t->next[copy]) t->place[copy] = place++;
+	}
+}
+
 /* The records' copies for the player lists (LoadTriggerSection 0x468de0 over the TRIG, the victory files' loader
  * 0x447f70): the lists emptied, then each record's copies appended in order. */
 static void fill_lists(KpGame *g, const uint8_t *data, uint32_t records)
 {
 	KpTriggers *t = &g->trig;
+	KpTriggerCopies old;
 	int64_t p, at = 0, tail[KP_TRIGGER_PLAYERS], count = 0;
 	uint32_t k;
 	for (p = 0; p < 8; p++) {
@@ -323,15 +377,10 @@ static void fill_lists(KpGame *g, const uint8_t *data, uint32_t records)
 		tail[p] = -1;
 	}
 	for (k = 0; k < records; k++) count += copies_of(g, data + (size_t)k * KP_TRIGGER_RECORD);
-	free(t->records);
-	free(t->next);
-	free(t->place);
-	t->records = (uint8_t *)malloc((size_t)(count ? count : 1) * KP_TRIGGER_RECORD);
-	t->next = (int64_t *)malloc((size_t)(count ? count : 1) * sizeof *t->next);
-	t->place = (int64_t *)malloc((size_t)(count ? count : 1) * sizeof *t->place);
-	if (!t->records || !t->next || !t->place) kp_game_fail(g, "triggers: out of memory");
-	t->count = count;
+	if (kp_trigger_copies_new(t, count, &old) != 0) kp_game_fail(g, "triggers: out of memory");
+	kp_trigger_copies_free(&old);
 	for (k = 0; k < records; k++) expand(g, data + (size_t)k * KP_TRIGGER_RECORD, tail, &at);
+	kp_trigger_places(t);
 }
 
 void kp_triggers_replace(KpGame *g, const uint8_t *records, size_t size)

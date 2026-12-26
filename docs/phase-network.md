@@ -305,7 +305,7 @@ Storm's network layer and `standard.snp`'s UDP provider, ported from the atlas's
   - a loaded save's chat target and recipients start at 0, as the original's process does after its start;
   - `SNetGetNumPlayers` is approximated by the count of active players;
   - the in-game save list shows the files' names, not the header's `+0x99` names;
-  - the resume of a network game in the product: done ([2026-12-26](#a-network-save-resumes-2026-12-26)); one with a player whom nobody plays any more is still refused (there);
+  - the resume of a network game in the product: done ([2026-12-26](#a-network-save-resumes-2026-12-26)), [without one of its players](#a-network-save-resumes-without-one-of-its-players-2026-12-26) too;
   - the frFR texts of the new dialogs have not been read by a native speaker;
   - `--seats` stays on the turn hub (`kp_hub.h`), so its seats have no leave, drop or chat. The plan moved the hub onto the network's turn manager; that is not done (`TODO:` in `kp_hub.h`: the seats as network games on the in-process LAN).
 
@@ -620,13 +620,49 @@ What checks it:
   lobby. A player without the file reads "Save Game File Not Found." and goes back to the game list; the host's slot is
   open again.
 
-Open (`TODO:` in `kp_netgame.h`):
+## A network save resumes without one of its players (2026-12-26)
 
-- **A saved player whom nobody plays:** a human who does not come back, or who had left before the save (then the file
-  has a record that no player can claim, and the save never resumes). The original starts the game without them.
-  Koprulu's start makes no copies of the triggers for the missing player, and the load refuses the game at every seat
-  ("6 trigger copies, the mission has 4", a Melee of three resumed by two). A team one of whose players is back plays
-  on.
-- With it go two parts of the state that differ only then: `kp_netgame_save_record` writes the start's slot types, the
-  original the live ones (10, 11 and 4 of the players who left or lost); and after the load only the setup's records are
-  the lobby's, not `KpPlayers`' controllers, races and forces.
+A human who did not come back, or who had left before the save, kept a network save from ever loading: Koprulu's start
+makes one copy of a trigger per player it belongs to and playing, so a Melee of three resumed by two made 4 copies where
+the save had 6, and the load refused the game at every seat. The original starts the game without them. Now Koprulu does:
+
+- **The trigger lists are the file's.** `LoadTriggersFromSave` `0x4bd5e0` builds the lists from what the save holds,
+  whatever the start made, and so does the load of `TRIG` (`kp_save.c`): as many copies as the save says, bounded by the
+  bytes that follow the count, with their links and heads checked like every other index (`kp_load_check`; a head
+  without any copy too). The started game's own copies are kept until the whole save has passed and come back when it is
+  refused. A copy's place in its list is derived from the lists (`kp_trigger_places`). The save's bytes and
+  `KP_SAVE_VERSION` 8 stay.
+- **One table of players after the load.** The original has the lobby's records in `0x6726c8` alone, where the game
+  reads them too. Koprulu has the setup's records and the live `KpPlayers`, and only the first were the lobby's.
+  `kp_start_records` (`kp_start.c`) now puts both, after the load and before the first turn. A saved player whom no slot
+  of the lobby names has an empty record: no controller, no row in the score screen and no say in the triggers' "all
+  players"; its units stand on the map and its trigger list is there, but never runs. Campaign and single-player loads
+  do not come here.
+- **The save's types are the live ones** (`kp_netgame_save_record`), as in the original's one table: 10 and 11 of the
+  players who left or lost, by which `RebuildLobbySlotsFromSave` `0x479840` and `RebuildSlotsFromSaveSummary` `0x479ce0`
+  give them no slot. With the start's types a computer that had lost would play again, and a player who had left kept a
+  slot nobody could claim. `KP_NETSAVE_NETG_VERSION` is 2, and a network save with version 1 is another build's
+  (no migrations).
+
+What follows from the original's rules: a player who misses one resume has no slot in the saves made after it (the older
+file still has them); a Team Melee team without its leader plays by its next player (`0x4790b0`'s step 7), one without
+any player keeps the lobby from starting ("You must have an opponent", `0x451a00`); Top vs Bottom starts with one side
+alone and is won at once. A Use Map Settings map may lose by the missing player's units: terran01's defeat trigger counts
+the Raynors of all players, and those of a player nobody plays are not among them.
+
+What checks it:
+
+- **Whole programs** (`test_flow`): `a_save_resumes_without_one_of_its_players` (Melee of three resumed by two, that game
+  saved and resumed again, then one leaves and the other has won, with the third player's units still standing),
+  `a_save_resumes_without_a_player_who_left`, `a_team_save_resumes_without_a_leader`,
+  `a_save_of_two_forces_resumes_without_one` and `a_use_map_settings_save_resumes_without_a_player`. The shared hash is
+  equal at every tick both programs were seen at.
+- **The load:** `test_save.loads_take_the_saves_trigger_copies` (more copies than the started game, fewer and none) and
+  `loads_refuse_trigger_lists_that_do_not_hold` (a count past the save's bytes, links and heads past the copies, a list
+  that does not end: refused, the game as it was); the fuzzer's save target puts the started game's count back after
+  each save it loaded.
+- **The records:** `test_multiplayer.a_resumed_games_players_are_its_lobbys`,
+  `test_netgame.network_save_keeps_the_lobby_part`.
+
+Each fails without its part of the change, but `a_team_save_resumes_without_a_leader`: that team played on before, and
+the test keeps it so. None of this is compared with a run of the original: its behaviour is read from the atlas.

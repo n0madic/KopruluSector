@@ -94,6 +94,9 @@ typedef struct {
 	size_t elem; /* RAW: the visit's element size */
 	KpSnapshotField *fields;
 	size_t nfields, fcap;
+	/* BYTES, a load's second walk: the game's own trigger copies, once the save's took their place */
+	KpTriggerCopies copies;
+	int replaced;
 } Codec;
 
 static void fail(Codec *c, const char *msg)
@@ -1283,18 +1286,32 @@ static void walk(Codec *c, KpGame *g)
 	I64S(g->ai.anchors);
 	section(c, "TRIG");
 	{
-		/* The copies' records with their lists (the start of the same mission made as many). */
+		/* The copies' records with their lists. A load takes the save's, as many as it has (LoadTriggersFromSave
+		 * 0x4bd5e0): the start of a resumed network game makes none for a player whom nobody plays any more. The game
+		 * a snapshot is restored into has the snapshot's count (snap_fields). */
 		KpTriggers *tr = &g->trig;
 		uint32_t count = (uint32_t)tr->count;
 		checked_u32(c, &count);
-		if (c->reading && !c->failed && count != (uint32_t)tr->count) {
-			c->failed = 1;
-			snprintf(c->error, sizeof c->error, "save: %u trigger copies, the mission has %lld", count,
-				(long long)tr->count);
-			return;
+		if (c->failed) return;
+		if (c->reading && c->mode == MODE_BYTES) {
+			if (count > (c->size - c->at) / (KP_TRIGGER_RECORD + sizeof(int64_t))) { /* no product wraps (wasm) */
+				fail(c, "save: truncated");
+				return;
+			}
+			if (!c->dry) {
+				if (kp_trigger_copies_new(tr, count, &c->copies) != 0) {
+					fail(c, "save: no memory for the triggers");
+					return;
+				}
+				c->replaced = 1;
+			}
 		}
-		u8s(c, tr->records, (size_t)tr->count * KP_TRIGGER_RECORD);
-		i64s(c, tr->next, (size_t)tr->count);
+		if (c->dry) { /* passed over: the game's own arrays may hold fewer copies */
+			(void)take(c, (size_t)count * (KP_TRIGGER_RECORD + sizeof(int64_t)));
+		} else {
+			u8s(c, tr->records, (size_t)count * KP_TRIGGER_RECORD);
+			i64s(c, tr->next, (size_t)count);
+		}
 		I64S(tr->head);
 		I64(tr->second);
 		I64(tr->pass);
@@ -1378,9 +1395,9 @@ static void walk(Codec *c, KpGame *g)
 }
 
 /* What a restored game derives (kp_load, kp_restore): the remembered-terrain set is rebuilt at its next refresh; the
- * game's pending events are dropped; the countdown's text follows the countdown; the network selection's mirror is the
- * selection the row of the seat's own record holds now (0x508d54; the commands go by it); the interface takes the game
- * anew.
+ * game's pending events are dropped; the countdown's text follows the countdown, the trigger copies' places their
+ * lists; the network selection's mirror is the selection the row of the seat's own record holds now (0x508d54; the
+ * commands go by it); the interface takes the game anew.
  * The scratch that is empty between steps starts empty: a step that failed (kp_game_fail) inside a turn, a town's
  * migration, a placement or a nested query left it set in the game a load or a restore writes into. */
 static void restored(KpGame *g)
@@ -1394,6 +1411,7 @@ static void restored(KpGame *g)
 	g->events.first = g->events.count = g->events.texts_waiting = 0;
 	/* the countdown's text (not saved) as the restored countdown shows it, not the game's before */
 	g->trig.countdown_text = g->trig.countdown != 0 ? g->trig.countdown : -1;
+	kp_trigger_places(&g->trig);
 	memset(g->net_mirror, 0, sizeof g->net_mirror);
 	if (g->local_record >= 0 && g->local_record < KP_SELECTION_PLAYERS)
 		memcpy(g->net_mirror, g->selections[g->local_record], sizeof g->net_mirror);
@@ -1593,7 +1611,11 @@ int kp_load(KpGame *g, const uint8_t *bytes, size_t size, const char *mission, c
 		c.sections = 0;
 		walk(&c, g);
 		if (!c.failed && kp_load_check(g, c.error, sizeof c.error) != 0) c.failed = 1;
-		if (c.failed) game_put_back(g, copy, copy_size);
+		if (c.failed) {
+			if (c.replaced) kp_trigger_copies_back(&g->trig, &c.copies); /* the copy has as many as they */
+			game_put_back(g, copy, copy_size);
+		}
+		kp_trigger_copies_free(&c.copies);
 	}
 	free(copy);
 	if (c.failed) {
@@ -2018,11 +2040,11 @@ static void exclusions(Ranges *rs, KpGame *g)
 	EXCLUDE(g->ai_game_bins, STATIC);
 	EXCLUDE(g->ai_program, HOST);
 	EXCLUDE(g->ai_scratch, DERIVED);
-	/* the trigger copies the start makes (their records and links are saved, TRIG), the briefing's lead, the mission's
-	 * texts; the countdown's text follows the countdown (restored()) */
+	/* the trigger copies' arrays (their count, records and links are saved, TRIG), the briefing's lead, the mission's
+	 * texts; the copies' places follow their lists, the countdown's text the countdown (restored()) */
 	EXCLUDE(g->trig.records, STATIC);
 	EXCLUDE(g->trig.next, STATIC);
-	EXCLUDE(g->trig.place, STATIC);
+	EXCLUDE(g->trig.place, DERIVED);
 	EXCLUDE(g->trig.count, STATIC);
 	EXCLUDE(g->trig.lead_objectives, STATIC);
 	EXCLUDE(g->trig.countdown_text, DERIVED);

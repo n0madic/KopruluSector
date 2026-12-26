@@ -57,6 +57,7 @@ typedef struct {
 	KpSession *s;
 	uint8_t *snap;
 	size_t snap_size;
+	int64_t copies; /* its trigger copies at the snapshot */
 } FuzzGame;
 
 static const KpData *data;
@@ -169,6 +170,7 @@ static int game_start(FuzzGame *fg, const char *key, int record, int steps, int 
 		game_free(fg);
 		return failed(why, size, "%s: commands recorded before the snapshot", key);
 	}
+	fg->copies = fg->s->g->trig.count;
 	fg->snap_size = kp_snapshot_size(fg->s->g);
 	if (!(fg->snap = (uint8_t *)malloc(fg->snap_size)) || kp_snapshot(fg->s->g, fg->snap, fg->snap_size, &err) != 0) {
 		game_free(fg);
@@ -184,6 +186,13 @@ static int game_reset(FuzzGame *fg, char *why, size_t size)
 	KpSession *s = fg->s;
 	KpEvent e;
 	KpError err;
+	KpTriggerCopies loaded;
+	/* a load took the save's trigger copies: the snapshot's own arrays are as many as the start made */
+	if (s->g->trig.count != fg->copies) {
+		if (kp_trigger_copies_new(&s->g->trig, fg->copies, &loaded) != 0)
+			return failed(why, size, "the triggers' reset: out of memory");
+		kp_trigger_copies_free(&loaded);
+	}
 	if (kp_restore(s->g, fg->snap, fg->snap_size, &err) != 0) return failed(why, size, "the snapshot's restore: %s", err.msg);
 	if (s->rec && kp_record_restore(s->rec, NULL, 0, -1) != 0) return failed(why, size, "the record's reset: out of memory");
 	s->failed = 0;

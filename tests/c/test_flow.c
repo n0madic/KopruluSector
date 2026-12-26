@@ -26,6 +26,7 @@
 #endif
 
 #include "kp_flow.h"
+#include "kp_game_internal.h"
 #include "kp_gametype.h"
 #include "kp_ids.h"
 #include "kp_mpq.h"
@@ -5998,11 +5999,16 @@ static void a_network_save_is_known_by_its_date(KpT *T)
 #define SHARED_MIN 20      /* the ticks two programs were both seen at */
 #define START_SEED 977302084u
 #define SAVED_MAP "!resume.scm"
-#define SAVED_FILE "maps/save/resume.mlt"
+#define SAVE_NAME "resume"
+#define CHK_HUMAN 6
+#define AGAIN " again" /* typed after it: the save of the resumed game */
+#define SAVED_FILE "maps/save/" SAVE_NAME ".mlt"
+#define NEXT_DAY (24u * 60 * 60)
 
-/* One of a network game's programs: its flow and user's folder, and what its game was seen as. */
+/* One of a network game's programs: its flow and user's folder, its player's name, and what its game was seen as. */
 typedef struct {
 	Host *H;
+	const char *name;
 	uint64_t shared[SHARED_TICKS];    /* the shared hash at tick k * SHARED_EVERY, 0 not taken */
 	int seen;                         /* the game was seen: its units' places then */
 	int64_t x[KP_UNITS + 1], y[KP_UNITS + 1];
@@ -6051,15 +6057,16 @@ static uint32_t start_seed(void *ud)
 	return START_SEED;
 }
 
-/* n programs at their main menus, each the host k of one map of 127.0.0.1's ports (--lan-map BASE:n:k), with an ID of
- * NAMES logged in, order[k]'s, and no viewers' port (--watch-port off). */
-static void open_programs(KpT *T, Program *p, int n, const char *const *names, const int *order)
+/* n programs at their main menus, each the host k of one map of 127.0.0.1's ports (--lan-map BASE:n:k), with the ID
+ * names[k] logged in, and no viewers' port (--watch-port off). */
+static void open_programs(KpT *T, Program *p, int n, const char *const *names)
 {
 	int attempt, k, chosen = 0;
 	memset(p, 0, sizeof *p * PROGRAMS);
 	for (k = 0; k < n; k++) {
 		char maps[400];
-		p[k].H = logged_in_host(T, names[order[k]]);
+		p[k].name = names[k];
+		p[k].H = logged_in_host(T, names[k]);
 		p[k].H->flags.watch_port = -1;
 		snprintf(maps, sizeof maps, "%smaps", p[k].H->pref);
 		kp_t_ok(T, kp_t_mkdir(maps) == 0, "%s", maps);
@@ -6077,12 +6084,12 @@ static void open_programs(KpT *T, Program *p, int n, const char *const *names, c
 
 /* The programs' scripts run side by side to their ends, a frame of each program at a time. The programs join the game
  * of the first one in their order: a joiner's script waits until the one before it is in the host's room. */
-static void run_programs(KpT *T, Program *p, int n, const char *const *name, const char *const *text)
+static void run_programs(KpT *T, Program *p, int n, const char *const *text)
 {
 	const KpScriptRef humans = script_ref(T, KP_SCRIPT_NAME_VALUE, "lobby.humans", 0);
 	ScriptRun *R[PROGRAMS];
 	int pass, k, going = 1, failed = 0, started = 2; /* the first joiner finds the game by itself */
-	for (k = 0; k < n; k++) R[k] = open_script(p[k].H, name[k], text[k]);
+	for (k = 0; k < n; k++) R[k] = open_script(p[k].H, p[k].name, text[k]);
 	for (pass = 0; pass < SCRIPT_FRAMES && going && !failed; pass++) {
 		int64_t in_room = 0;
 		char why[256];
@@ -6102,13 +6109,13 @@ static void run_programs(KpT *T, Program *p, int n, const char *const *name, con
 		if (!failed || R[k]->run.failures) script_passed(R[k]); /* of a failed run the script that failed */
 	for (k = 1; k < n; k++) {
 		int t, both = 0;
-		for (t = 0; t < SHARED_TICKS; t++) {
+		for (t = 1; t < SHARED_TICKS; t++) { /* a briefing leaves its seat's player's objectives until the first pass */
 			if (!p[0].shared[t] || !p[k].shared[t]) continue;
 			both++;
-			kp_t_ok(T, p[0].shared[t] == p[k].shared[t], "%s and %s at tick %d: the shared state differs", name[0], name[k],
+			kp_t_ok(T, p[0].shared[t] == p[k].shared[t], "%s and %s at tick %d: the shared state differs", p[0].name, p[k].name,
 				t * SHARED_EVERY);
 		}
-		kp_t_ok(T, both >= SHARED_MIN, "%s and %s seen at %d ticks", name[0], name[k], both);
+		kp_t_ok(T, both >= SHARED_MIN, "%s and %s seen at %d ticks", p[0].name, p[k].name, both);
 	}
 }
 
@@ -6124,25 +6131,30 @@ static void run_programs(KpT *T, Program *p, int n, const char *const *name, con
 	"click control glulogin.ok\n" \
 	"wait screen gluJoin\n"
 /* A joiner: the game the network lists, then its room. */
-#define JOINS TO_THE_GAMES \
+#define JOINS JOINS_ROOM "wait game within 120000\n"
+#define JOINS_ROOM TO_THE_GAMES \
 	"wait list.count >= 1 within 60000\n" \
-	"until dialog gluChat within 60000 every 2 click control gluJoin.13\n" \
-	"wait game within 120000\n"
+	"until dialog gluChat within 60000 every 2 click control gluJoin.13\n"
+/* The ready room of a Use Map Settings game: its briefing, then its Start. */
+#define BRIEFED \
+	"wait room within 120000\n" \
+	"until briefing within 60000 every 1 key Escape\n" \
+	"until game within 60000 every 1 text \"s\"\n"
 /* The host: a game of the maps' folder's only map, which Create Game preselects; type: the Type list's pick; %d its
  * players. */
-#define HOSTS(type) TO_THE_GAMES \
+#define HOSTS(type) CREATES(type) HOSTS_ROOM
+#define CREATES(type) TO_THE_GAMES \
 	"click control gluJoin.15\n" \
 	"wait screen gluCreat\n" \
 	type \
-	"click control gluCreat.12\n" \
-	HOSTS_ROOM
-#define HOSTS_ROOM \
+	"click control gluCreat.12\n"
+#define HOSTS_ROOM HOST_STARTS "wait game within 60000\n"
+#define HOST_STARTS \
 	"wait screen gluChat within 10000\n" \
 	"wait lobby.humans >= %d within 60000\n" \
 	"wait lobby.distributed == 1 within 60000\n" \
 	"wait seconds 1\n" \
-	"click control gluChat.7\n" \
-	"wait game within 60000\n"
+	"click control gluChat.7\n"
 /* The Type list's pick, its row's middle that far below the open list's (13 rows of 16). */
 #define PICKS(below) \
 	"press control gluCreat.17\n" \
@@ -6153,21 +6165,25 @@ static void run_programs(KpT *T, Program *p, int n, const char *const *name, con
 #define PICKS_TEAM_MELEE PICKS("56")
 /* what each leaves in the game's header (the map's templates' type byte) */
 #define TYPE_MELEE 0x02
+#define TYPE_UMS 0x0a
 #define TYPE_TEAM_MELEE 0x0b
-/* The host saves the game by its menu; the other programs write the save with it. */
-#define SAVES \
+/* The host saves the game by its menu; the other programs write the save with it. The dialog has the list's first save
+ * in its name's field, which the typed text goes after. */
+#define SAVES SAVES_AS(SAVE_NAME)
+#define SAVES_AS(typed) \
 	"wait tick >= 20 within 60000\n" \
 	"key F10\n" \
 	"wait dialog gamemenu\n" \
 	"click control gamemenu.save\n" \
 	"wait dialog savegame\n" \
-	"text \"resume\"\n" \
+	"text \"" typed "\"\n" \
 	"activate ok\n" \
 	"wait nodialog\n"
 #define SAVED "wait tick >= 120 within 60000\n"
 /* The saved game's host: in Create Game the second of the maps' folder's entries ([replays], [save]), there the second
  * again (the folder above, the save); then its room. */
-#define RESUMES TO_THE_GAMES \
+#define RESUMES CREATES_SAVED HOSTS_ROOM
+#define CREATES_SAVED TO_THE_GAMES \
 	"click control gluJoin.15\n" \
 	"wait screen gluCreat\n" \
 	"expect list.count == 2\n" \
@@ -6176,8 +6192,7 @@ static void run_programs(KpT *T, Program *p, int n, const char *const *name, con
 	"wait seconds 1\n" \
 	"expect list.count == 2\n" \
 	"until list.selected == 1 within 10000 every 0.4 key Down\n" \
-	"click control gluCreat.12\n" \
-	HOSTS_ROOM
+	"click control gluCreat.12\n"
 /* Every program goes on with the resumed game and orders its own workers. */
 #define PLAYS_ON \
 	"mark resumed\n" \
@@ -6185,6 +6200,117 @@ static void run_programs(KpT *T, Program *p, int n, const char *const *name, con
 	"expect selected > 0\n" \
 	"rclick center 120 60\n" \
 	"wait tick >= @resumed.tick + 100 within 60000\n"
+/* A program quits the game by its menu. */
+#define LEAVES \
+	"menu quit-mission\n" \
+	"wait dialog quit2mnu\n" \
+	"wait seconds 0.3\n" \
+	"activate ok\n" \
+	"wait score within 60000\n"
+
+/* The programs' players by their places in the saved game. */
+static const char *const PLAYERS[PROGRAMS] = { "Fenix", "Tassadar", "Zeratul" };
+
+/* A chunk of a scenario: its data, n bytes. */
+static uint8_t *chunk(KpT *T, uint8_t *chk, size_t size, const char *tag, size_t *n)
+{
+	size_t at;
+	for (at = 0; at + 8 <= size && memcmp(chk + at, tag, 4) != 0; at += 8 + kp_le_u32(chk + at + 4)) {}
+	kp_t_ok(T, at + 8 <= size && kp_le_u32(chk + at + 4) <= size - at - 8, "the scenario's %s", tag);
+	*n = kp_le_u32(chk + at + 4);
+	return chk + at + 8;
+}
+
+/* The scenario as a Use Map Settings map of the programs: a human's slot for each, and of its triggers those alone that
+ * set the mission's objectives, players 2's and 3's (by another one they lose without the third player's unit). */
+static void open_slots(KpT *T, uint8_t *chk, size_t size)
+{
+	size_t n, k, kept = 0;
+	uint8_t *d = chunk(T, chk, size, "OWNR", &n);
+	kp_t_eq(T, (int64_t)n, KP_PLAYERS, "OWNR's bytes");
+	memset(d, CHK_HUMAN, PROGRAMS);
+	d = chunk(T, chk, size, "TRIG", &n);
+	for (k = 0; k + KP_TRIGGER_RECORD <= n; k += KP_TRIGGER_RECORD) {
+		uint8_t *owners = d + k + KP_TRIG_OWNERS_AT;
+		const int keep = d[k + KP_TRIG_ACTIONS_AT + KP_ACTION_TYPE] == KP_ACT_SET_MISSION_OBJECTIVES;
+		memset(owners, 0, KP_TRIGGER_RECORD - KP_TRIG_OWNERS_AT);
+		owners[1] = owners[2] = (uint8_t)keep;
+		kept += (size_t)keep;
+	}
+	kp_t_ok(T, kept > 0, "a trigger of the mission's objectives");
+}
+
+/* A game of terran01's scenario (three players' start locations apart from each other) by n programs: hosts (its %d
+ * the players), the others' scripts. With ums the host's last game type is Use Map Settings, which Create Game chooses
+ * again. */
+static void programs_play(KpT *T, Program *p, int n, int ums, const char *hosts, const char *const *others)
+{
+	const char *texts[PROGRAMS] = { NULL };
+	char host[2048], path[512];
+	uint8_t *chk;
+	size_t size = 0;
+	KpError err;
+	int k;
+	open_programs(T, p, n, PLAYERS);
+	snprintf(path, sizeof path, "%s\\staredit\\scenario.chk", mission_entry(p[0].H, TERRAN01)->directory);
+	kp_t_ok(T, (chk = kp_files_need(&p[0].H->data->files, path, &size, &err)) != NULL, "%s", err.msg);
+	if (ums) {
+		KpUiCreate *c = &p[0].H->f.view.ui->menus.create;
+		snprintf(c->net_type, sizeof c->net_type, "%s", TYPE_UMS_TEXT);
+		open_slots(T, chk, size);
+	}
+	for (k = 0; k < n; k++) {
+		write_custom_map(p[k].H, SAVED_MAP, chk, size);
+		p[k].H->date += (uint32_t)k; /* no two computers' clocks agree */
+		texts[k] = k ? others[k - 1] : host;
+	}
+	free(chk);
+	snprintf(host, sizeof host, hosts, n);
+	run_programs(T, p, n, texts);
+}
+
+/* The game the programs `from` saved as `save` resumed by m of its players in programs started again, the k-th
+ * from[who[k]]'s, each with its own save, the only one it has; the first is the host (its script's %d the players). */
+static void programs_resume(KpT *T, const Program *from, const char *save, Program *again, int m, const int *who,
+	const char *hosts, const char *const *others)
+{
+	const char *names[PROGRAMS] = { NULL }, *texts[PROGRAMS] = { NULL };
+	char host[2048], path[512];
+	uint8_t *bytes;
+	size_t size = 0;
+	int k;
+	for (k = 0; k < m; k++) names[k] = from[who[k]].name;
+	open_programs(T, again, m, names);
+	for (k = 0; k < m; k++) {
+		snprintf(path, sizeof path, "%smaps/save/%s.mlt", from[who[k]].H->pref, save);
+		kp_t_ok(T, (bytes = kp_read_file(path, &size)) != NULL, "%s", path);
+		snprintf(path, sizeof path, "%smaps/save", again[k].H->pref);
+		kp_t_ok(T, kp_t_mkdir(path) == 0, "%s", path);
+		snprintf(path, sizeof path, "%s" SAVED_FILE, again[k].H->pref);
+		write_bytes(T, path, bytes, size);
+		free(bytes);
+		again[k].H->date = from[0].H->date + NEXT_DAY + (uint32_t)k; /* the next save has its own ID */
+		texts[k] = k ? others[k - 1] : host;
+	}
+	snprintf(host, sizeof host, hosts, m);
+	run_programs(T, again, m, texts);
+}
+
+/* The k-th resumed program's game: the save loaded, its player the record of its Storm ID and name, in a game that goes
+ * on with its orders. */
+static void resumed_plays_on(KpT *T, const Program *p, int k)
+{
+	const KpGame *g = program_game(p);
+	const int storm = p->H->f.net.play->game.local_storm;
+	kp_t_ok(T, g != NULL, "%s: the game goes on (%s)", p->name, p->H->last_log);
+	if (!g) return;
+	kp_t_eq(T, p->H->f.game.session->loads, 1, "%s: the save loaded", p->name);
+	kp_t_eq(T, storm, k, "%s: the Storm ID of its place in the lobby", p->name);
+	kp_t_eq(T, g->local_record, kp_setup_storm_slot(&g->setup, storm), "%s: its Storm ID's record", p->name);
+	kp_t_eq_str(T, g->setup.name[g->local_record], p->name, "the record of %s's name", p->name);
+	kp_t_ok(T, units_moved(p) > 0, "%s: its orders moved its units", p->name);
+	kp_t_eq(T, p->H->f.net.left, 0, "%s: in the network's game", p->name);
+}
 
 /* A network game of n programs and a type saved by its menu and resumed by the same players in programs started again,
  * another of them its host, so that every player's Storm ID is another one than in the save: each program plays the
@@ -6192,63 +6318,45 @@ static void run_programs(KpT *T, Program *p, int n, const char *const *name, con
  * game goes on with everyone's orders. */
 static void programs_resume_their_save(KpT *T, int n, const char *hosts, int type)
 {
-	static const char *const NAMES[PROGRAMS] = { "Fenix", "Tassadar", "Zeratul" };
-	static const int FIRST[PROGRAMS] = { 0, 1, 2 };
+	static const char *const SAVE_TEXT[PROGRAMS - 1] = { JOINS SAVED, JOINS SAVED };
+	static const char *const RESUME_TEXT[PROGRAMS - 1] = { JOINS PLAYS_ON, JOINS PLAYS_ON };
 	Program first[PROGRAMS], again[PROGRAMS];
-	int order[PROGRAMS], k;
-	const char *names[PROGRAMS], *texts[PROGRAMS];
-	char host[2048], path[512];
-	uint8_t *chk, *bytes;
-	size_t size = 0;
-	KpError err;
-	/* a game of terran01's scenario: three players' start locations apart from each other */
-	open_programs(T, first, n, NAMES, FIRST);
-	snprintf(path, sizeof path, "%s\\staredit\\scenario.chk", mission_entry(first[0].H, TERRAN01)->directory);
-	kp_t_ok(T, (chk = kp_files_need(&first[0].H->data->files, path, &size, &err)) != NULL, "%s", err.msg);
+	int order[PROGRAMS] = { 0 }, k;
+	programs_play(T, first, n, 0, hosts, SAVE_TEXT);
 	for (k = 0; k < n; k++) {
-		write_custom_map(first[k].H, SAVED_MAP, chk, size);
-		first[k].H->date += (uint32_t)k; /* no two computers' clocks agree */
-		names[k] = NAMES[k];
-		texts[k] = JOINS SAVED;
+		const KpNetGameHeader header = net_save_header(first[k].H, SAVE_NAME);
+		kp_t_eq(T, header.save_id, first[0].H->date, "%s's save: the saving player's date", first[k].name);
+		kp_t_eq(T, header.type, type, "%s's save: the game's type", first[k].name);
+		order[k] = (k + n - 1) % n; /* the last player the host */
 	}
-	free(chk);
-	snprintf(host, sizeof host, hosts, n);
-	texts[0] = host;
-	run_programs(T, first, n, names, texts);
-	/* the players again, the last one the host */
-	for (k = 0; k < n; k++) order[k] = (k + n - 1) % n;
-	open_programs(T, again, n, NAMES, order);
-	snprintf(host, sizeof host, RESUMES PLAYS_ON, n);
+	programs_resume(T, first, SAVE_NAME, again, n, order, RESUMES PLAYS_ON, RESUME_TEXT);
 	for (k = 0; k < n; k++) {
-		const Host *saved = first[order[k]].H;
-		const KpNetGameHeader header = net_save_header(saved, "resume");
-		kp_t_eq(T, header.save_id, first[0].H->date, "%s's save: the saving player's date", NAMES[order[k]]);
-		kp_t_eq(T, header.type, type, "%s's save: the game's type", NAMES[order[k]]);
-		snprintf(path, sizeof path, "%s" SAVED_FILE, saved->pref);
-		kp_t_ok(T, (bytes = kp_read_file(path, &size)) != NULL, "%s", path);
-		snprintf(path, sizeof path, "%smaps/save", again[k].H->pref);
-		kp_t_ok(T, kp_t_mkdir(path) == 0, "%s", path);
-		snprintf(path, sizeof path, "%s" SAVED_FILE, again[k].H->pref);
-		write_bytes(T, path, bytes, size);
-		free(bytes);
-		names[k] = NAMES[order[k]];
-		texts[k] = k ? JOINS PLAYS_ON : host;
+		resumed_plays_on(T, &again[k], k);
+		kp_t_eq(T, again[k].player, first[order[k]].player, "%s: the player it was", again[k].name);
 	}
-	run_programs(T, again, n, names, texts);
-	for (k = 0; k < n; k++) {
-		const Program *p = &again[k];
-		const KpGame *g = program_game(p);
-		const int storm = p->H->f.net.play->game.local_storm;
-		kp_t_ok(T, g != NULL, "%s: the game goes on (%s)", names[k], p->H->last_log);
-		if (!g) continue;
-		kp_t_eq(T, p->H->f.game.session->loads, 1, "%s: the save loaded", names[k]);
-		kp_t_eq(T, storm, k, "%s: another Storm ID than the save's %d", names[k], order[k]);
-		kp_t_eq(T, g->local_record, kp_setup_storm_slot(&g->setup, storm), "%s: its Storm ID's record", names[k]);
-		kp_t_eq_str(T, g->setup.name[g->local_record], names[k], "the record of %s's name", names[k]);
-		kp_t_eq(T, p->player, first[order[k]].player, "%s: the player it was", names[k]);
-		kp_t_ok(T, units_moved(p) > 0, "%s: its orders moved its units", names[k]);
-		kp_t_eq(T, p->H->f.net.left, 0, "%s: in the network's game", names[k]);
-	}
+}
+
+static int units_of(const KpGame *g, int64_t p)
+{
+	int64_t n;
+	int units = 0;
+	for (n = g->player_units[p]; n != 0; n = g->u.player_next[n]) units++;
+	return units;
+}
+
+/* A resumed program's game has the player no more: no record, no controller, no row of the score screen; its units
+ * stand on the map (a player who left had none: they went to player 11). */
+static void nobody_plays(KpT *T, const Program *p, int64_t player, int units, int rows)
+{
+	const KpGame *g = program_game(p);
+	KpUiScoreData score;
+	kp_t_ok(T, g != NULL, "%s: its game (%s)", p->name, p->H->last_log);
+	if (!g) return;
+	kp_t_eq(T, g->setup.type[player], KP_CTRL_NONE, "%s: player %lld's record", p->name, (long long)player);
+	kp_t_eq(T, g->players.controller[player], KP_CTRL_NONE, "%s: player %lld plays no more", p->name, (long long)player);
+	kp_t_eq(T, units_of(g, player) > 0, units, "%s: player %lld's units stand", p->name, (long long)player);
+	kp_ui_score_data(p->H->f.view.ui, program_game(p), KP_CAMPAIGN_RESULT_VICTORY, "", 0, &score);
+	kp_t_eq(T, score.count, rows, "%s: the score screen's rows", p->name);
 }
 #endif
 
@@ -6278,6 +6386,132 @@ static void a_saved_team_game_resumes(KpT *T)
 	kp_t_skip(T, "three programs' sockets on 127.0.0.1 (POSIX sockets only)");
 #else
 	programs_resume_their_save(T, 3, HOSTS(PICKS_TEAM_MELEE) SAVES SAVED, TYPE_TEAM_MELEE);
+#endif
+}
+
+/* A player of the saved game who does not come back plays no more (RestoreMultiplayerSaveSlots 0x4790b0: no lobby slot
+ * has the record): the save's three trigger lists load into the start of two, the third's units stand and nobody waits
+ * for them. The resumed game's own save resumes as well, and there the player whose only opponent leaves has won. */
+static void a_save_resumes_without_one_of_its_players(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "three programs' sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	static const char *const SAVE_TEXT[2] = { JOINS SAVED, JOINS SAVED };
+	static const char *const AGAIN_TEXT[1] = { JOINS PLAYS_ON };
+	static const char *const LAST_TEXT[1] = { JOINS PLAYS_ON LEAVES };
+	static const int WHO[2] = { 1, 0 };
+	Program first[PROGRAMS], again[PROGRAMS], last[PROGRAMS];
+	int64_t gone;
+	int k;
+	programs_play(T, first, 3, 0, HOSTS(PICKS_MELEE) SAVES SAVED, SAVE_TEXT);
+	gone = first[2].player;
+	programs_resume(T, first, SAVE_NAME, again, 2, WHO, RESUMES PLAYS_ON SAVES_AS(AGAIN) "wait seconds 2\n", AGAIN_TEXT);
+	for (k = 0; k < 2; k++) {
+		resumed_plays_on(T, &again[k], k);
+		nobody_plays(T, &again[k], gone, 1, 2);
+		kp_t_eq(T, net_save_header(again[k].H, SAVE_NAME AGAIN).save_id, again[0].H->date,
+			"%s's save of the resumed game", again[k].name);
+	}
+	programs_resume(T, again, SAVE_NAME AGAIN, last, 2, WHO, RESUMES PLAYS_ON "wait dialog wmission within 120000\n", LAST_TEXT);
+	nobody_plays(T, &last[0], gone, 1, 2);
+	kp_t_eq(T, program_game(&last[0])->results[last[0].player], KP_CAMPAIGN_RESULT_VICTORY, "%s: the only one left has won", last[0].name);
+#endif
+}
+
+/* A player who had left the game before its save has no slot in the lobby that resumes it (0x479840 takes no record of
+ * type 10): the two others resume it. */
+static void a_save_resumes_without_a_player_who_left(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "three programs' sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	/* the leaver plays 100 ticks (run_programs compares the shared state), the save comes after it has gone */
+	static const char *const SAVE_TEXT[2] = { JOINS "wait tick >= 260 within 60000\n",
+		JOINS "wait tick >= 100 within 60000\n" LEAVES };
+	static const char *const AGAIN_TEXT[1] = { JOINS PLAYS_ON };
+	static const int WHO[2] = { 1, 0 };
+	Program first[PROGRAMS], again[PROGRAMS];
+	int64_t gone;
+	int k;
+	programs_play(T, first, 3, 0, HOSTS(PICKS_MELEE) "wait tick >= 140 within 60000\n" SAVES "wait tick >= 260 within 60000\n",
+		SAVE_TEXT);
+	gone = first[2].player;
+	kp_t_eq(T, program_game(&first[0])->players.controller[gone], KP_CTRL_DEFEATED_HUMAN, "%s has left", first[2].name);
+	programs_resume(T, first, SAVE_NAME, again, 2, WHO, RESUMES PLAYS_ON, AGAIN_TEXT);
+	for (k = 0; k < 2; k++) {
+		resumed_plays_on(T, &again[k], k);
+		nobody_plays(T, &again[k], gone, 0, 2);
+	}
+#endif
+}
+
+/* A Team Melee team whose leader does not come back: its other player takes the leader's slot (0x4790b0's step 7). */
+static void a_team_save_resumes_without_a_leader(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "three programs' sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	static const char *const SAVE_TEXT[2] = { JOINS SAVED, JOINS SAVED };
+	static const char *const AGAIN_TEXT[1] = { JOINS PLAYS_ON };
+	static const int WHO[2] = { 2, 1 }; /* the first player's teammate and the other team */
+	Program first[PROGRAMS], again[PROGRAMS];
+	int k;
+	programs_play(T, first, 3, 0, HOSTS(PICKS_TEAM_MELEE) SAVES SAVED, SAVE_TEXT);
+	kp_t_ok(T, first[2].player == first[0].player && program_game(&first[2])->local_record != first[2].player,
+		"%s plays %s's slot", first[2].name, first[0].name);
+	programs_resume(T, first, SAVE_NAME, again, 2, WHO, RESUMES PLAYS_ON, AGAIN_TEXT);
+	for (k = 0; k < 2; k++) {
+		resumed_plays_on(T, &again[k], k);
+		kp_t_eq(T, again[k].player, first[WHO[k]].player, "%s: the player it was", again[k].name);
+	}
+	kp_t_eq(T, program_game(&again[0])->local_record, again[0].player, "%s: the leader now", again[0].name);
+#endif
+}
+
+/* Use Map Settings: the lobby's slots are the map's (RebuildSlotsFromSaveSummary 0x479ce0), the triggers its own, the
+ * third player's list among them, and the saved game goes on without the ready room it started from. */
+static void a_use_map_settings_save_resumes_without_a_player(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "three programs' sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	static const char *const SAVE_TEXT[2] = { JOINS_ROOM BRIEFED SAVED, JOINS_ROOM BRIEFED SAVED };
+	static const char *const AGAIN_TEXT[1] = { JOINS "mark resumed\n" "wait tick >= @resumed.tick + 100 within 60000\n" };
+	static const int WHO[2] = { 0, 2 };
+	Program first[PROGRAMS], again[PROGRAMS];
+	const KpGame *g;
+	int64_t gone;
+	int k;
+	programs_play(T, first, 3, 1, CREATES("") HOST_STARTS BRIEFED SAVES SAVED, SAVE_TEXT);
+	kp_t_eq(T, net_save_header(first[0].H, SAVE_NAME).type, TYPE_UMS, "Use Map Settings");
+	gone = first[1].player;
+	kp_t_ok(T, program_game(&first[0])->trig.head[gone] >= 0, "the player's triggers");
+	programs_resume(T, first, SAVE_NAME, again, 2, WHO, RESUMES PLAYS_ON, AGAIN_TEXT);
+	resumed_plays_on(T, &again[0], 0);
+	for (k = 0; k < 2; k++) {
+		nobody_plays(T, &again[k], gone, 1, 3); /* the computer's row too */
+		if (!(g = program_game(&again[k]))) continue;
+		kp_t_eq(T, again[k].player, first[WHO[k]].player, "%s: the player it was", again[k].name);
+		kp_t_ok(T, g->trig.head[gone] >= 0, "%s: the player's triggers are the save's", again[k].name);
+	}
+#endif
+}
+
+/* A Top vs Bottom game without one of its sides: a saved game's lobby starts with the other alone (0x451a00 counts a
+ * resumed one as two participants), which has won at once. */
+static void a_save_of_two_forces_resumes_without_one(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "two programs' sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	static const char *const SAVE_TEXT[1] = { JOINS SAVED };
+	static const int WHO[1] = { 0 };
+	Program first[PROGRAMS], again[PROGRAMS];
+	programs_play(T, first, 2, 0, HOSTS(PICKS_TOP_VS_BOTTOM) SAVES SAVED, SAVE_TEXT);
+	programs_resume(T, first, SAVE_NAME, again, 1, WHO, RESUMES "wait dialog wmission within 60000\n", NULL);
+	nobody_plays(T, &again[0], first[1].player, 1, 1);
+	kp_t_eq(T, program_game(&again[0])->results[again[0].player], KP_CAMPAIGN_RESULT_VICTORY, "%s has won", again[0].name);
 #endif
 }
 
@@ -6372,6 +6606,11 @@ static const KpTest TESTS[] = {
 	{ "a_saved_network_game_resumes", a_saved_network_game_resumes, 0 },
 	{ "a_saved_game_of_two_forces_resumes", a_saved_game_of_two_forces_resumes, 0 },
 	{ "a_saved_team_game_resumes", a_saved_team_game_resumes, 0 },
+	{ "a_save_resumes_without_one_of_its_players", a_save_resumes_without_one_of_its_players, 0 },
+	{ "a_save_resumes_without_a_player_who_left", a_save_resumes_without_a_player_who_left, 0 },
+	{ "a_team_save_resumes_without_a_leader", a_team_save_resumes_without_a_leader, 0 },
+	{ "a_use_map_settings_save_resumes_without_a_player", a_use_map_settings_save_resumes_without_a_player, 0 },
+	{ "a_save_of_two_forces_resumes_without_one", a_save_of_two_forces_resumes_without_one, 0 },
 };
 
 KP_SUITE_SPLIT(kp_suite_flow, "test_flow", TESTS);

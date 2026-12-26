@@ -74,24 +74,39 @@ static void campaign_setup(KpGameSetup *s, const KpMission *m)
 	for (p = 0; p < 8; p++) s->color[p] = p;
 }
 
-/* The players from the started records (g->setup): slots 8..11 have none. The seat's record is the human of the
- * local Storm ID (RebuildStormSlotMaps 0x4793b0) in a lobby's game (SetupTeamGameSlots 0x4b2db0) and in a saved network
- * game's, whose records are started ones (RestoreMultiplayerSaveSlots 0x4790b0), else the first human (a campaign
- * mission's, a replay's); the local player is the game player it plays as. */
-static int64_t players(KpGame *g, const KpMission *m, int lobby, int64_t local_storm)
+/* The live players' controllers, races and forces from the records of g->setup (the original has one table, 0x6726c8):
+ * slots 8..11 have no player. */
+static void live_records(KpGame *g)
 {
 	const KpGameSetup *s = &g->setup;
 	KpPlayers *pl = &g->players;
-	int64_t local_player = lobby || s->multiplayer ? kp_setup_storm_slot(s, local_storm) : -1;
 	int p;
 	for (p = 0; p < KP_PLAYERS; p++) {
-		int64_t controller = p < 8 ? s->type[p] : 0;
-		if (!lobby && controller == KP_CTRL_HUMAN && local_player < 0) local_player = p;
-		pl->controller[p] = controller;
+		pl->controller[p] = p < 8 ? s->type[p] : 0;
 		pl->race[p] = s->race[p];
 		pl->force[p] = s->force[p]; /* an empty slot keeps its record's (a lobby's open slot its force) */
 	}
-	for (p = 0; p < 4; p++) pl->force_name[p] = m->force_name[p];
+}
+
+void kp_start_records(KpGame *g, const KpGameSetup *s)
+{
+	g->setup = *s;
+	live_records(g);
+}
+
+/* The players from the started records (g->setup). The seat's record is the human of the local Storm ID
+ * (RebuildStormSlotMaps 0x4793b0) in a lobby's game (SetupTeamGameSlots 0x4b2db0) and in a saved network game's, whose
+ * records are started ones (RestoreMultiplayerSaveSlots 0x4790b0), else the first human (a campaign mission's, a
+ * replay's); the local player is the game player it plays as. */
+static int64_t players(KpGame *g, const KpMission *m, int lobby, int64_t local_storm)
+{
+	const KpGameSetup *s = &g->setup;
+	int64_t local_player = lobby || s->multiplayer ? kp_setup_storm_slot(s, local_storm) : -1;
+	int p;
+	live_records(g);
+	for (p = 0; p < 8 && !lobby && local_player < 0; p++)
+		if (s->type[p] == KP_CTRL_HUMAN) local_player = p;
+	for (p = 0; p < 4; p++) g->players.force_name[p] = m->force_name[p];
 	return local_player < 0 ? 0 : local_player;
 }
 

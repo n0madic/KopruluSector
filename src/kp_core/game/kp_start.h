@@ -158,6 +158,11 @@ struct KpGame;
 /* The start of a game: the game at its first object step, owning its images world (kp_game_free releases it), or
  * NULL with the error in err. */
 struct KpGame *kp_start(const KpStartInput *in, KpError *err);
+/* The player records of a resumed network game (kp_netgame_restore_slots 0x4790b0's), over the state its load brought
+ * back: the setup and the live controllers, races and forces, which the original's save does not restore (0x499c50
+ * reads its table for the lobby only). A saved player whom nobody plays any more has an empty record: no player, its
+ * units and its trigger list still there. */
+void kp_start_records(struct KpGame *g, const KpGameSetup *s);
 /* The globals a game leaves for the next one (KpCarry), at its end. */
 void kp_carry_take(const struct KpGame *g, KpCarry *c);
 

@@ -2702,7 +2702,7 @@ void kp_netgame_save_record(KpNetGame *ng, const KpGame *g, uint32_t save_id, Kp
 	memset(out, 0, sizeof *out);
 	/* WriteSaveTagAndHeader 0x49a8e0's steps 2 and 3 on the live header */
 	for (k = 0; k < KP_NETGAME_PLAYERS; k++) players += ng->players[k].state == 1; /* SNetGetNumPlayers' total */
-	for (k = 0; k < 8; k++) computers += s->type[k] == KP_CTRL_COMPUTER;
+	for (k = 0; k < 8; k++) computers += g->players.controller[k] == KP_CTRL_COMPUTER;
 	ng->header.id = 0;
 	ng->header.save_id = save_id;
 	ng->header.players = ng->header.max_players = (uint8_t)players;
@@ -2713,7 +2713,7 @@ void kp_netgame_save_record(KpNetGame *ng, const KpGame *g, uint32_t save_id, Kp
 		KpNetSlot *p = &out->players[k];
 		p->slot = k;
 		p->storm = (int32_t)s->storm[k];
-		p->type = (uint8_t)s->type[k];
+		p->type = (uint8_t)g->players.controller[k]; /* as it stands: 10 and 11 a player who left or lost */
 		p->race = (uint8_t)s->race[k];
 		p->force = (uint8_t)s->force[k];
 		copy(p->name, sizeof p->name, s->name[k]);

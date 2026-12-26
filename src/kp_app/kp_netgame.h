@@ -452,7 +452,8 @@ int kp_netgame_resumes(const KpNetGame *ng);
 /* What a network game's save keeps for the lobby that resumes it (SaveGame 0x498d20 in multiplayer, its items 3..6):
  * WriteSaveTagAndHeader 0x49a8e0 updates the live header (its ID 0, the save's ID, the players and their maximum
  * UpdatePlayerCount 0x477220 gives, the computers of slots 0..7 at +0x33) and keeps it with the game RNG's state
- * (GetRngState 0x4781d0); the player table 0x6726c8 (the started game's records), the slot summary RecordSlotSummary
+ * (GetRngState 0x4781d0); the player table 0x6726c8 (the started game's records with the types as they stand: a player
+ * who left or lost, 10 or 11, gets no slot in the lobby that resumes the save), the slot summary RecordSlotSummary
  * 0x47e290 made at the start (the lobby's local slot, its slot types, the races after the random ones), the forces
  * and their names, the map's tileset and size, and the seat's own record 0x508d54. */
 void kp_netgame_save_record(KpNetGame *ng, const KpGame *g, uint32_t save_id, KpNetGameSave *out);
@@ -463,10 +464,8 @@ void kp_netgame_save_record(KpNetGame *ng, const KpGame *g, uint32_t save_id, Kp
  * maps, the local slot and the players the seats command (steps 5, 8..10) follow from the records
  * (kp_setup_storm_slot, kp_setup_record_player). With them the races in the lobby's order (RecordSlotSummary
  * 0x47e290), which the game's next save keeps beside this lobby's slots. Runs on the save's MAPC setup before the start
- * and on the loaded game's after its load, which brings back the saved records.
- * TODO: a saved player whom nobody plays (one who does not come back, or had left before the save): the start makes
- * fewer trigger copies than the save has, and the load refuses the game; the original plays it without them
- * (docs/phase-network.md, "A network save resumes"). */
+ * and on the loaded game's after its load, which brings back the saved records (kp_start_records then takes them). A
+ * saved player whom nobody plays has an empty record: the game goes on without them. */
 void kp_netgame_restore_slots(const KpNetGame *ng, KpGameSetup *s);
 /* GetCurrentMapPath 0x46b0b0: the map the game plays, the host's own or the copy a joiner found or received
  * (SetCurrentMapPath 0x46b8d0 from the transfer), "" none yet. */

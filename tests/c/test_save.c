@@ -6,6 +6,7 @@
  * the same bytes. The initial state of every mission survives a save and a load unchanged. Needs the converter's
  * generated data; skipped without it. */
 #include "kp_test.h"
+#include "kp_game_internal.h"
 #include "kp_ids.h"
 
 #define DIR "tests/golden/oracle/"
@@ -558,6 +559,108 @@ static void loads_reject_other_saves(KpT *T)
 		"other files are refused: %s", err.msg);
 }
 
+/* The trigger record k of a player's list: owned by p, else empty (it never runs). */
+static void owned_trigger(uint8_t *records, int k, int p)
+{
+	uint8_t *r = records + (size_t)k * KP_TRIGGER_RECORD;
+	memset(r, 0, KP_TRIGGER_RECORD);
+	r[KP_TRIG_OWNERS_AT + p] = 1;
+	r[KP_TRIGGER_RECORD - 1] = (uint8_t)(k + 1);
+}
+
+/* A load takes the save's trigger copies, however many the started game made (LoadTriggersFromSave 0x4bd5e0: a resumed
+ * network game's start makes none for a player who did not come back): more, fewer and none. */
+static void loads_take_the_saves_trigger_copies(KpT *T)
+{
+	static const int COPIES[] = { 3, 1, 0, 3 };
+	const char *path = "scenarios/marine_group";
+	uint8_t records[3 * KP_TRIGGER_RECORD];
+	KpGame *into;
+	int64_t p;
+	size_t k;
+	if (!kp_t_ready(T, "test_save", FILES)) return;
+	into = kp_t_game(T, path, 1, 0, NULL)->g;
+	p = into->local_player;
+	for (k = 0; k < 3; k++) owned_trigger(records, (int)k, (int)p);
+	for (k = 0; k < sizeof COPIES / sizeof COPIES[0]; k++) {
+		KpGame *g = kp_t_game(T, path, 1, 0, NULL)->g;
+		KpBuf *want = kp_t_buf(T), *got = kp_t_buf(T);
+		uint8_t *bytes;
+		size_t size;
+		int64_t copy, place = 0;
+		kp_triggers_replace(g, records, (size_t)COPIES[k] * KP_TRIGGER_RECORD);
+		kp_t_eq(T, g->trig.count, COPIES[k], "the saved game's copies");
+		bytes = save(T, g, "a", DATA, &size);
+		load(T, into, bytes, size, "a", DATA);
+		kp_t_eq(T, into->trig.count, COPIES[k], "the loaded game's copies");
+		kp_t_ok(T, kp_state_lines(g, 0, want) == 0 && kp_state_lines(into, 0, got) == 0, "out of memory");
+		kp_t_ok(T, want->size == got->size && memcmp(want->data, got->data, want->size) == 0, "%d copies: the state",
+			COPIES[k]);
+		for (copy = into->trig.head[p]; copy >= 0; copy = into->trig.next[copy], place++) {
+			kp_t_eq(T, into->trig.records[(size_t)copy * KP_TRIGGER_RECORD + KP_TRIGGER_RECORD - 1], place + 1,
+				"copy %lld's record", (long long)copy);
+			kp_t_eq(T, into->trig.place[copy], place, "copy %lld's place in its list", (long long)copy);
+		}
+		kp_t_eq(T, place, COPIES[k], "the player's list");
+	}
+}
+
+/* A save's trigger copies past its bytes, a link or a head out of them and a list that does not end are refused, the
+ * game's own copies kept: the count is the save's word. */
+static void loads_refuse_trigger_lists_that_do_not_hold(KpT *T)
+{
+	enum { NEXT_PAST, HEAD_PAST, HEAD_OF_NONE, LOOP, BAD_COUNT };
+	static const char *const EXPECT[BAD_COUNT] = { "trigger next", "trigger list", "trigger list", "trigger list" };
+	const char *path = "scenarios/marine_group";
+	uint8_t records[2 * KP_TRIGGER_RECORD], *bytes;
+	KpSaveSection sections[KP_SAVE_SECTIONS_MAX];
+	KpGame *g, *into;
+	KpBuf *before, *after;
+	KpError err;
+	size_t size, at = 0, room, k;
+	int64_t p;
+	int bad, n;
+	if (!kp_t_ready(T, "test_save", FILES)) return;
+	g = kp_t_game(T, path, 1, 0, NULL)->g;
+	into = kp_t_game(T, path, 1, 0, NULL)->g;
+	p = g->local_player;
+	owned_trigger(records, 0, (int)p);
+	owned_trigger(records, 1, (int)p);
+	kp_triggers_replace(into, records, KP_TRIGGER_RECORD); /* another count than any save's here */
+	before = kp_t_buf(T);
+	after = kp_t_buf(T);
+	kp_t_ok(T, kp_state_lines(into, 0, before) == 0, "out of memory");
+	for (bad = 0; bad < BAD_COUNT; bad++) {
+		kp_triggers_replace(g, records, bad == HEAD_OF_NONE ? 0 : sizeof records);
+		switch (bad) {
+		case NEXT_PAST: g->trig.next[1] = 2; break;
+		case HEAD_PAST: g->trig.head[p] = 2; break;
+		case HEAD_OF_NONE: g->trig.head[p] = 0; break;
+		case LOOP: g->trig.next[1] = 0; break;
+		}
+		bytes = save(T, g, "a", DATA, &size);
+		kp_t_ok(T, refused(into, bytes, size, "a", DATA, &err) && strstr(err.msg, EXPECT[bad]), "case %d refused: %s", bad,
+			err.msg);
+	}
+	/* the count alone: one more than the bytes after it could hold, and the largest (its bytes past a 32-bit size) */
+	kp_triggers_replace(g, records, sizeof records);
+	bytes = save(T, g, "a", DATA, &size);
+	n = kp_save_sections(g, bytes, size, sections, KP_SAVE_SECTIONS_MAX);
+	for (k = 0; (int)k < n; k++)
+		if (sections[k].tag == kp_le_u32((const uint8_t *)"TRIG")) at = sections[k].start;
+	kp_t_ok(T, at != 0 && kp_le_u32(bytes + at) == 2, "the TRIG section's count");
+	room = (size - at - 4) / (KP_TRIGGER_RECORD + sizeof(int64_t));
+	for (k = 0; k < 2; k++) {
+		kp_le_put32(bytes + at, k == 0 ? (uint32_t)room + 1 : UINT32_MAX);
+		kp_t_ok(T, refused(into, bytes, size, "a", DATA, &err) && strstr(err.msg, "truncated"), "a count of %u refused: %s",
+			(unsigned)kp_le_u32(bytes + at), err.msg);
+	}
+	kp_t_ok(T, kp_state_lines(into, 0, after) == 0, "out of memory");
+	kp_t_ok(T, before->size == after->size && memcmp(before->data, after->data, before->size) == 0,
+		"the refused saves changed nothing");
+	kp_t_eq(T, into->trig.count, 1, "the game's own copies");
+}
+
 /* A save's scalars must be ones a started game holds (a sealed save of someone's making may hold any): a held scalar
  * absent, a presence other than 0 or 1 and a value past the original's 32 bits are refused, the game left as it was;
  * damaged as well, the save is told as damaged (its hashes come first). */
@@ -618,10 +721,12 @@ static void loads_refuse_scalars_a_game_cannot_hold(KpT *T)
  * was, its serials too (the interface takes no load). */
 static void loads_refuse_indices_out_of_their_arrays(KpT *T)
 {
-	enum { CONNECTED, UNIT_LOOP, RING, HEAP, IMAGE_NEXT, ORDER_LOOP, RECEDE, RESEARCH, BOUND_PAST, BOUND_HALF, ENTRIES, BAD_COUNT };
+	enum { CONNECTED, UNIT_LOOP, RING, HEAP, IMAGE_NEXT, ORDER_LOOP, RECEDE, RESEARCH, BOUND_PAST, BOUND_HALF, ENTRIES,
+		STAMP_NEGATIVE, STAMP_PAST, SPRITE_WIDTH, SPRITE_HEIGHT, BAD_COUNT };
 	static const char *const EXPECT[BAD_COUNT] = { "unit connected", "unit list", "bullet ring", "AI heap count",
 		"image next", "order free list", "receding creep bucket", "a research's tech", "unit bounds", "unit bounds",
-		"the spatial index's entries" };
+		"the spatial index's entries", "the spatial index's stamp", "the spatial index's stamp",
+		"sprite width", "sprite height" };
 	const char *path = "scenarios/marine_group";
 	KpOracleGame *game, *into;
 	KpBuf *before, *after;
@@ -661,6 +766,10 @@ static void loads_refuse_indices_out_of_their_arrays(KpT *T)
 			sp->x_unit[count] = sp->x_unit[count + 1] = sp->y_unit[count] = sp->y_unit[count + 1] = (int16_t)n;
 			sp->count = count + 2;
 			break;
+		case STAMP_NEGATIVE: was = sp->stamp; sp->stamp = -1; break;
+		case STAMP_PAST: was = sp->stamp; sp->stamp = (int64_t)UINT32_MAX + 1; break;
+		case SPRITE_WIDTH: was = g->w->spr.width[1]; g->w->spr.width[1] = UINT8_MAX + 1; break;
+		case SPRITE_HEIGHT: was = g->w->spr.height[1]; g->w->spr.height[1] = -1; break;
 		}
 		bytes = save(T, g, "a", DATA, &size);
 		switch (bad) {
@@ -679,6 +788,10 @@ static void loads_refuse_indices_out_of_their_arrays(KpT *T)
 			sp->x_unit[count] = entries[0], sp->x_unit[count + 1] = entries[1];
 			sp->y_unit[count] = entries[2], sp->y_unit[count + 1] = entries[3];
 			break;
+		case STAMP_NEGATIVE:
+		case STAMP_PAST: sp->stamp = was; break;
+		case SPRITE_WIDTH: g->w->spr.width[1] = (int32_t)was; break;
+		case SPRITE_HEIGHT: g->w->spr.height[1] = (int32_t)was; break;
 		}
 		kp_t_ok(T, refused(into->g, bytes, size, "a", DATA, &err) && strstr(err.msg, EXPECT[bad]), "%s refused: %s",
 			EXPECT[bad], err.msg);
@@ -1399,6 +1512,8 @@ static const KpTest TESTS[] = {
 	{ "saved_ai_runs_continue_as_the_original", saved_ai_runs_continue_as_the_original, 0 },
 	{ "initial_states_survive_a_save", initial_states_survive_a_save, 0 },
 	{ "loads_reject_other_saves", loads_reject_other_saves, 0 },
+	{ "loads_take_the_saves_trigger_copies", loads_take_the_saves_trigger_copies, 0 },
+	{ "loads_refuse_trigger_lists_that_do_not_hold", loads_refuse_trigger_lists_that_do_not_hold, 0 },
 	{ "loads_refuse_scalars_a_game_cannot_hold", loads_refuse_scalars_a_game_cannot_hold, 0 },
 	{ "loads_refuse_indices_out_of_their_arrays", loads_refuse_indices_out_of_their_arrays, 0 },
 	{ "loads_leave_union_words_to_their_readers", loads_leave_union_words_to_their_readers, 0 },

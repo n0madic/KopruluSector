@@ -53,11 +53,12 @@ int kp_netsave_read(const uint8_t *data, size_t size, int expansion, KpNetGameSa
  * NETG, schema KP_NETSAVE_NETG_VERSION, KP_NETSAVE_NETG_SIZE bytes, little-endian: u32 version, u8 expansion, the name
  * (KP_NETSAVE_NAME bytes, NUL padded), the game header (KP_NETGAME_HEADER bytes, kp_netgame_header_write), u32 the RNG
  * state, the 12 player records of 0x6726c8 (36 bytes each: i32 slot, i32 Storm ID, u8 type, race, force, the name of
- * KP_NETGAME_NAME bytes), u8 the local slot, the 12 types, races and forces, the 4 force names (KP_NETGAME_FORCE_NAME
- * bytes each), u16 tileset, width, height, u32 the local player.
+ * KP_NETGAME_NAME bytes; the types as they stood at the save, since version 2: version 1 had the start's, by which a
+ * computer that had lost would play again), u8 the local slot, the 12 types, races and forces, the 4 force names
+ * (KP_NETGAME_FORCE_NAME bytes each), u16 tileset, width, height, u32 the local player.
  */
 #define KP_NETSAVE_NETG "NETG"
-#define KP_NETSAVE_NETG_VERSION 1
+#define KP_NETSAVE_NETG_VERSION 2
 #define KP_NETSAVE_NETG_SIZE 777
 /* NETG of a save: out holds KP_NETSAVE_NETG_SIZE bytes; name is the save's (cut to KP_NETSAVE_NAME - 1 bytes). */
 void kp_netsave_netg_write(const KpNetGameSave *s, int expansion, const char *name, uint8_t *out);

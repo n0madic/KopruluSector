@@ -244,13 +244,16 @@ static void computers(Check *c, KpGame *g)
  * kp_spatial_move tell from an entry by the entry's unit) or its own entries, two distinct ones on each axis with the
  * record there; and every entry is some record's bound (count is twice the records in the index). The index's shifts
  * and bubbles read the entries before count only and write through their units' bounds: a bound past count, a record
- * half out of the index or an entry no bound names would make them read an unchecked entry and write past an array. */
+ * half out of the index or an entry no bound names would make them read an unchecked entry and write past an array.
+ * The rectangle query's stamp is one its marks can hold (KpSpatial.seen): past them no unit counts as seen, and each is
+ * found twice. */
 static void spatial(Check *c, KpGame *g)
 {
 	const KpSpatial *sp = &g->spatial;
 	const KpUnits *u = &g->u;
 	int64_t n, count = sp->count, indexed = 0;
 	if (!in(c, "the spatial index's count", 0, count, 0, KP_SPATIAL_CAPACITY)) return;
+	in(c, "the spatial index's stamp", 0, sp->stamp, 0, (int64_t)UINT32_MAX);
 	EACH(c, "spatial x unit", sp->x_unit, 1, 0, count - 1, 1, KP_UNITS);
 	EACH(c, "spatial y unit", sp->y_unit, 1, 0, count - 1, 1, KP_UNITS);
 	for (n = 1; n <= KP_UNITS && !c->failed; n++) {
@@ -279,10 +282,9 @@ static void places(Check *c, KpGame *g)
 	each(c, "receding creep prev", t->recede_prev, 0, KP_RECEDE_NODES, 0, KP_RECEDE_NODES);
 	each(c, "receding creep bucket", t->recede_bucket, 0, KP_RECEDE_NODES, 0, KP_RECEDE_BUCKETS);
 	EACH(c, "receding creep tile", t->recede_node, 1, 0, KP_TILES - 1, 0, KP_RECEDE_NODES);
-	if (tr->count > 0) {
-		each(c, "trigger next", tr->next, 0, tr->count - 1, KP_NONE, tr->count - 1);
-		for (k = 0; k < KP_TRIGGER_PLAYERS && !c->failed; k++) walk(c, "trigger list", tr->head[k], tr->next, KP_NONE, 0, tr->count - 1);
-	}
+	each(c, "trigger next", tr->next, 0, tr->count - 1, KP_NONE, tr->count - 1);
+	for (k = 0; k < KP_TRIGGER_PLAYERS && !c->failed; k++) /* no copies: every list is empty */
+		walk(c, "trigger list", tr->head[k], tr->next, KP_NONE, 0, tr->count - 1);
 	in(c, "the current trigger", 0, tr->current, KP_NONE, tr->count - 1);
 	for (k = 0; k < g->pathing.rg.count && !c->failed; k++) in(c, "region search node", k, g->pathing.rg.node[k], KP_NONE, KP_REGION_ARENA);
 	in(c, "the swept columns' mark", 0, v->xs_hw, KP_NONE, KP_LOCAL_MAX_COLUMNS + 1);
@@ -301,6 +303,9 @@ static void world(Check *c, const KpImages *w)
 	each32(c, "image next", w->img.next, 0, KP_IMAGES - 1, KP_NONE, KP_IMAGES - 1);
 	each32(c, "sprite prev", w->spr.prev, 0, KP_SPRITES - 1, KP_NONE, KP_SPRITES - 1);
 	each32(c, "sprite next", w->spr.next, 0, KP_SPRITES - 1, KP_NONE, KP_SPRITES - 1);
+	/* the size a sprite's creation gives it is a byte's: its tiles are walked at each update (kp_thingy_visibility_explored) */
+	each32(c, "sprite width", w->spr.width, 0, KP_SPRITES - 1, 0, UINT8_MAX);
+	each32(c, "sprite height", w->spr.height, 0, KP_SPRITES - 1, 0, UINT8_MAX);
 	each32(c, "lone prev", w->thg.prev, 0, KP_LONE - 1, KP_NONE, KP_LONE - 1);
 	each32(c, "lone next", w->thg.next, 0, KP_LONE - 1, KP_NONE, KP_LONE - 1);
 	each32(c, "lone sprite", w->thg.sprite, 0, KP_LONE - 1, KP_NONE, KP_SPRITES - 1);

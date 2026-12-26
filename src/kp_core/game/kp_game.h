@@ -429,10 +429,11 @@ typedef struct {
 	int64_t second, pass, result, leaderboard;
 	/* The copies of the player lists (0x50e0d8): each copy's 2400-byte record as the original's node keeps it (the
 	 * raw TRIG record, its execution flags and continuation byte changing in place) and the next copy of its
-	 * player's list (-1 ends); allocated at the start (kp_triggers_init), the game owns them. */
+	 * player's list (-1 ends); allocated at the start (kp_triggers_init) or by a load, which takes the save's copies
+	 * (kp_trigger_copies_new); the game owns them. */
 	uint8_t *records;
 	int64_t *next;
-	int64_t *place; /* each copy's place in its player's list (the trigger trace's trigger number) */
+	int64_t *place; /* each copy's place in its player's list (the trigger trace's trigger number; 0 in none) */
 	int64_t count;
 	int64_t head[KP_TRIGGER_PLAYERS];
 	int64_t player, current;   /* 0x6ca754, the copy of 0x6ca790 (-1 none) */
@@ -471,6 +472,12 @@ typedef struct {
 	uint8_t *briefing;
 	int64_t briefing_count;
 } KpTriggers;
+
+/* The arrays of a trigger state's copies (KpTriggers' records, next, place and count), aside from it. */
+typedef struct {
+	uint8_t *records;
+	int64_t *next, *place, count;
+} KpTriggerCopies;
 
 /* A command of the turn. */
 typedef struct {
@@ -1671,6 +1678,14 @@ void kp_triggers_init(KpGame *g, const KpMission *m, const KpCarry *carry);
  * game type's victory triggers (SetupVictoryConditions 0x448530). */
 void kp_triggers_replace(KpGame *g, const uint8_t *records, size_t size);
 void kp_triggers_free(KpGame *g);
+/* The copies' arrays of a trigger state replaced by zeroed ones for count copies, the lists' heads left to the caller:
+ * 0 with the arrays there were in old, or -1 out of memory with t as it was. kp_trigger_copies_back frees t's and gives
+ * it old's again. */
+int kp_trigger_copies_new(KpTriggers *t, int64_t count, KpTriggerCopies *old);
+void kp_trigger_copies_back(KpTriggers *t, KpTriggerCopies *old);
+void kp_trigger_copies_free(KpTriggerCopies *c);
+/* Each copy's place in its player's list, from the lists. */
+void kp_trigger_places(KpTriggers *t);
 void kp_trigger_step(KpGame *g);
 void kp_paused_tick(KpGame *g, const KpCommand *commands, int count);
 void kp_paused_frame(KpGame *g); /* kp_paused_tick after its turn */
