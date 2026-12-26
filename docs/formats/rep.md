@@ -137,12 +137,13 @@ The native save is version 7 (3 since ADR 0023's `VIEW`, 4 since [ADR 0024](../a
 A save of a custom map's game (phase M, [ADR 0024](../adr/0024-game-setup-and-custom-maps.md)) has a `MAPC` section: the map is outside the catalog, so the save carries it. A campaign game's save has none.
 
 ```
-u32 version (1), u8 the CHK's load (1 melee, 2 Use Map Settings), u32 the scenario's size, the scenario,
+u32 version (2), u8 the CHK's load (1 melee, 2 Use Map Settings), u32 the scenario's size, the scenario,
 the setup: template[32], i64 multiplayer, i64 slots, i64 started, 12 × (i64 Storm ID, i64 type, i64 race, i64 force),
-12 × name[32], 8 × i64 user-select, 8 × i64 colour
+12 × name[32], 8 × i64 user-select, 8 × i64 colour, 8 × i64 race in the lobby's order (`0x5264a0`),
+5 × i64 the leader's slot of force 0 to 4 (`0x5264ab`; 255 none)
 ```
 
-A load reads the map from it, starts that game from the setup, then loads the state (`kp_save_map`). A damaged `MAPC` (wrong version, load or size) refuses the load as unreadable. The native save's mission name is the entry's key `maps/<name>`.
+A load reads the map from it, starts that game from the setup, then loads the state (`kp_save_map`). A `MAPC` of another version is another build's save (gluAll 67; version 2 since 2026-12-26: version 1 had neither the races nor the leaders, so a team game's save did not load); a damaged one (its load, its size, a leader that is no slot) is unreadable (gluAll 66). The native save's mission name is the entry's key `maps/<name>`.
 
 ## Refusals
 

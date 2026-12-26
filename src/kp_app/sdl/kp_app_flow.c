@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 double kp_app_wall(void) { return (double)SDL_GetTicksNS() / 1e9; }
 
@@ -23,6 +24,13 @@ void kp_app_clock_frame(KpApp *a)
 static double clock_ms(void) { return (double)SDL_GetTicksNS() / 1e6; }
 
 static double host_now(void *ctx) { return kp_app_now((const KpApp *)ctx); }
+
+/* A script's fixed clock is its date too: the same in every run. */
+static uint32_t host_date(void *ctx)
+{
+	const KpApp *a = (const KpApp *)ctx;
+	return a->clock_fixed ? (uint32_t)kp_app_now(a) : (uint32_t)time(NULL);
+}
 
 static void host_log(void *ctx, const char *line)
 {
@@ -333,6 +341,7 @@ static void flow_setup(KpApp *a)
 	h->ctx = a;
 	h->now = host_now;
 	h->clock_ms = clock_ms;
+	h->date = host_date;
 	h->log = host_log;
 	h->read = host_read;
 	h->save_profile = host_save_profile;

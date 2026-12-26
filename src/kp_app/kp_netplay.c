@@ -171,12 +171,13 @@ static int room(uint8_t **buf, size_t *have, size_t size)
 	return 1;
 }
 
-/* A turn or a message this seat sends: its own copy, read back, holds as many bytes */
-static int sent(KpNetPlay *p, uint32_t size)
+/* A turn or a message this seat sent: its own copy, read back, takes as many bytes. Only noted: the game reads the last
+ * copies while it sends (a turn's commands run after this seat's next turn is out), so their room grows in the next
+ * receive call, where their life ends, and before Storm hands anything out: out of memory loses nothing. */
+static int sent(KpNetPlay *p, int r, uint32_t size)
 {
-	if (size > p->local_max) p->local_max = size;
-	return room(&p->turns, &p->turns_room, (size_t)KP_NETGAME_PLAYERS * KP_SNP_DATAGRAM + p->local_max) &&
-		room(&p->message, &p->message_room, (size_t)KP_SNP_DATAGRAM + p->local_max);
+	if (r && size > p->local_max) p->local_max = size;
+	return done(p, r);
 }
 
 static int no_memory(KpNetPlay *p)
@@ -237,11 +238,8 @@ static int l_enum(void *ud, int (*fn)(void *fn_ud, const KpSnetGame *g), void *f
 
 static int l_send_turn(void *ud, const void *data, uint32_t size)
 {
-	KpNetPlay *p = cp(ud);
-	KpSnet *s;
-	if (!sent(p, size)) return no_memory(p);
-	s = enter(p);
-	return done(p, kp_snet_send_turn(s, data, size));
+	KpSnet *s = enter(cp(ud));
+	return sent(cp(ud), kp_snet_send_turn(s, data, size), size);
 }
 
 /* The turns copied before the lock is released: the pump thread may free Storm's (a record a control command
@@ -249,9 +247,13 @@ static int l_send_turn(void *ud, const void *data, uint32_t size)
 static int l_receive_turns(void *ud, int first, int count, const uint8_t **data, uint32_t *sizes, uint32_t *status)
 {
 	KpNetPlay *p = cp(ud);
-	KpSnet *s = enter(p);
+	KpSnet *s;
 	size_t at = 0, total = 0;
-	int r = kp_snet_receive_turns(s, first, count, data, sizes, status), k;
+	int r, k;
+	if (p->pump && !room(&p->turns, &p->turns_room, (size_t)KP_NETGAME_PLAYERS * KP_SNP_DATAGRAM + p->local_max))
+		return no_memory(p);
+	s = enter(p);
+	r = kp_snet_receive_turns(s, first, count, data, sizes, status);
 	if (r && p->pump) {
 		for (k = 0; k < count; k++) total += data[k] ? sizes[k] : 0;
 		if (!room(&p->turns, &p->turns_room, total)) {
@@ -276,18 +278,18 @@ static int l_in_transit(void *ud, uint32_t *turns)
 
 static int l_send_message(void *ud, int target, const void *data, uint32_t size)
 {
-	KpNetPlay *p = cp(ud);
-	KpSnet *s;
-	if (!sent(p, size)) return no_memory(p);
-	s = enter(p);
-	return done(p, kp_snet_send_message(s, target, data, size));
+	KpSnet *s = enter(cp(ud));
+	return sent(cp(ud), kp_snet_send_message(s, target, data, size), size);
 }
 
 static int l_receive_message(void *ud, int *sender, const uint8_t **data, uint32_t *size)
 {
 	KpNetPlay *p = cp(ud);
-	KpSnet *s = enter(p);
-	int r = kp_snet_receive_message(s, sender, data, size);
+	KpSnet *s;
+	int r;
+	if (p->pump && !room(&p->message, &p->message_room, (size_t)KP_SNP_DATAGRAM + p->local_max)) return no_memory(p);
+	s = enter(p);
+	r = kp_snet_receive_message(s, sender, data, size);
 	if (r && p->pump && data && size) {
 		if (!room(&p->message, &p->message_room, *size)) {
 			done(p, 0);
@@ -494,12 +496,6 @@ static int p_select(void *host, uint32_t id)
 	p->signalled = 0;
 	p->wake = KP_SNET_INFINITE;
 	if (!(p->snet = kp_snet_new(&p->snp, &sh, program, PROGRAM_VERSION))) {
-		say(p, "network: out of memory");
-		stop(p);
-		kp_ui_menus_net_error(ui, NETTBL_PROVIDER);
-		return 0;
-	}
-	if (!sent(p, 0)) { /* the copies' first room */
 		say(p, "network: out of memory");
 		stop(p);
 		kp_ui_menus_net_error(ui, NETTBL_PROVIDER);

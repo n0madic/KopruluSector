@@ -75,13 +75,14 @@ static void campaign_setup(KpGameSetup *s, const KpMission *m)
 }
 
 /* The players from the started records (g->setup): slots 8..11 have none. The seat's record is the human of the
- * local Storm ID in a lobby's game (RebuildStormSlotMaps 0x4793b0, SetupTeamGameSlots 0x4b2db0), else the first
- * human; the local player is the game player it plays as. */
+ * local Storm ID (RebuildStormSlotMaps 0x4793b0) in a lobby's game (SetupTeamGameSlots 0x4b2db0) and in a saved network
+ * game's, whose records are started ones (RestoreMultiplayerSaveSlots 0x4790b0), else the first human (a campaign
+ * mission's, a replay's); the local player is the game player it plays as. */
 static int64_t players(KpGame *g, const KpMission *m, int lobby, int64_t local_storm)
 {
 	const KpGameSetup *s = &g->setup;
 	KpPlayers *pl = &g->players;
-	int64_t local_player = lobby ? kp_setup_storm_slot(s, local_storm) : -1;
+	int64_t local_player = lobby || s->multiplayer ? kp_setup_storm_slot(s, local_storm) : -1;
 	int p;
 	for (p = 0; p < KP_PLAYERS; p++) {
 		int64_t controller = p < 8 ? s->type[p] : 0;

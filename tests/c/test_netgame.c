@@ -1164,9 +1164,11 @@ static void network_save_keeps_the_lobby_part(KpT *T)
 /* RestoreMultiplayerSaveSlots 0x4790b0 (kp_netgame_restore_slots): the resumed lobby's humans (new Storm IDs, names)
  * back in the records 0x672608 names, a lobby computer as a computer, open slots empty, every other record cleared and
  * only the humans' Storm IDs kept; the lower lobby slot wins a record two name. In a team game a force whose saved
- * leader slot lost its human (and has no computer) gets the force's human of the lowest Storm ID there. */
+ * leader slot lost its human (and has no computer) gets the force's human of the lowest Storm ID there. The races in the
+ * lobby's order are the resumed lobby's (RecordSlotSummary 0x47e290): the game's next save has its slots too. */
 static void restored_slots_follow_the_original(KpT *T)
 {
+	static const int LOBBY_RACES[8] = { RACE_ZERG, RACE_TERRAN, RACE_PROTOSS, RACE_ZERG, RACE_ZERG, 0, 0, 0 };
 	KpNetGame *ng = (KpNetGame *)calloc(1, sizeof *ng);
 	KpGameSetup s;
 	int k;
@@ -1179,6 +1181,7 @@ static void restored_slots_follow_the_original(KpT *T)
 		s.type[k] = KP_CTRL_HUMAN;
 		snprintf(s.name[k], sizeof s.name[k], "Saved %d", k);
 	}
+	for (k = 0; k < 8; k++) s.race_summary[k] = RACE_PROTOSS;
 	memset(ng->saved_slots, NO_SAVED, sizeof ng->saved_slots);
 	ng->slots[0] = (KpNetSlot){ 0, 1, KP_CTRL_HUMAN, RACE_ZERG, 0, "Beta" };
 	ng->saved_slots[0] = 2;
@@ -1200,6 +1203,7 @@ static void restored_slots_follow_the_original(KpT *T)
 		if (k == 0 || k == 2 || k == 4) continue;
 		kp_t_ok(T, s.type[k] == KP_CTRL_NONE && s.storm[k] == -1 && s.name[k][0] == 0, "record %d empty", k);
 	}
+	for (k = 0; k < 8; k++) kp_t_eq(T, s.race_summary[k], LOBBY_RACES[k], "lobby slot %d's race", k);
 	kp_t_eq(T, kp_setup_storm_slot(&s, 1), 2, "Beta's Storm ID plays record 2");
 	kp_t_eq(T, kp_setup_storm_slot(&s, 3), -1, "Gamma lost the record to Beta");
 	/* a team game: force 1's saved leader slot 1 lost its human, its human of the lowest Storm ID takes it */

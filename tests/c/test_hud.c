@@ -4735,12 +4735,20 @@ typedef struct {
 	int map_ready;          /* the lobby's map is loaded and every peer has it (the preview's timer goes on) */
 	const KpUiPreview *world; /* lobby_preview's answer (NULL: the map does not load) */
 	int previews, preview_releases;
+	int refuse_enter;         /* lobby_enter answers 0 (InitJoinedLobby 0x474c60), */
+	uint16_t refuse_report;   /* after reporting this network.tbl string (0: none) */
 	int games_gone;           /* fake_listed_games' first games that left */
 	uint32_t joined_id;       /* the game the last join named */
 } FakeNet;
 
 static FakeNet *fake(void *host) { return (FakeNet *)host; }
-static int fake_enter(void *host) { return ++fake(host)->entered > 0; }
+static int fake_enter(void *host)
+{
+	FakeNet *n = fake(host);
+	n->entered++;
+	if (n->refuse_enter && n->refuse_report) kp_ui_menus_net_report(n->ui, n->refuse_report, NULL, 0, 0);
+	return !n->refuse_enter;
+}
 static void fake_release(void *host) { fake(host)->released++; }
 static void fake_abort(void *host) { fake(host)->aborted++; }
 static int fake_ready_room(void *host) { return fake(host)->room; }
@@ -5178,6 +5186,41 @@ static void glue_chat_room_follows_the_network(KpT *T)
 	glue_frame(G);
 	kp_t_eq(T, n->slot_types[1], 6, "the computer's slot is open in the network's record");
 	kp_t_eq(T, n->slot_types[0], 2, "the human's kept");
+}
+
+/* A lobby that cannot be entered (InitJoinedLobby 0x474c60: a saved game this player has no file of, a map that cannot
+ * be handed out) closes its room for the provider's game list. What the network reported stands over the room until
+ * its Ok, as the original's report is a box of its own before the room closes (ReportNetError 0x474a00); without a
+ * report the room closes at once. */
+static void glue_chat_room_tells_why_it_closes(KpT *T)
+{
+	enum { CHAT = 3, JOIN = 10, FRAMES = 1000, READ = 200, NO_SAVE = 0x5f };
+	Glue *G;
+	KpUi *ui;
+	FakeNet *n;
+	int k;
+	if (!kp_t_ready(T, "test_hud.glue_chat_room_tells_why_it_closes", GLUE_FILES)) return;
+	G = glue_bare(T);
+	ui = G->ui;
+	n = fake_net(T, ui);
+	n->refuse_enter = 1;
+	n->refuse_report = NO_SAVE;
+	kp_glue_menus(G->glue, CHAT);
+	wait_for(G, "rez\\glupok.bin", FRAMES);
+	kp_t_eq_str(T, ui->menus.popup_text, (const char *)kp_ui_tbl(ui, KP_UI_NETWORK, NO_SAVE), "the report's text");
+	G->has_last = 0;
+	for (k = 0; k < READ; k++) glue_frame(G);
+	kp_t_ok(T, !G->has_last && ui->menus.chat.dialog >= 0 && !ui->menus.chat.destroyed, "the room stays under it");
+	kp_t_eq(T, n->polls, 0, "the lobby is not polled");
+	glue_vk(ui, 0x0d);
+	until_event(G, FRAMES);
+	kp_t_ok(T, G->has_last && G->last.kind == KP_GLUE_PROFILE, "the screens go on (%d)", G->last.kind);
+	kp_t_eq(T, ui->menus.state, JOIN, "the UDP provider's join screen next");
+	kp_t_eq(T, n->released, 1, "the room released the lobby");
+	n->refuse_report = 0;
+	kp_glue_menus(G->glue, CHAT);
+	until_event(G, FRAMES);
+	kp_t_ok(T, G->has_last && ui->menus.state == JOIN && n->entered == 2, "no report: the room closes by itself");
 }
 
 /* The chat room takes the lobby's messages as they arrive, not one a frame (the map transfer's pace followed the
@@ -6824,6 +6867,7 @@ static const KpTest TESTS[] = {
 	{ "glue_new_id_popup_blocks_the_login", glue_new_id_popup_blocks_the_login, 0 },
 	{ "glue_room_cancel_by_back_leaves_no_game_input", glue_room_cancel_by_back_leaves_no_game_input, 0 },
 	{ "glue_chat_room_follows_the_network", glue_chat_room_follows_the_network, 0 },
+	{ "glue_chat_room_tells_why_it_closes", glue_chat_room_tells_why_it_closes, 0 },
 	{ "glue_join_waits_for_the_network", glue_join_waits_for_the_network, 0 },
 	{ "glue_join_rows_keep_their_games", glue_join_rows_keep_their_games, 0 },
 	{ "glue_foreign_formats_show_as_texts", glue_foreign_formats_show_as_texts, 0 },

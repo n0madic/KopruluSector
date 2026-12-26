@@ -55,6 +55,7 @@
 #define PAUSES 3
 #define SPEED_FASTEST 6
 #define SCREEN_HALF_W 320
+#define START_SEEDS 8
 #define SCREEN_HALF_H 200
 
 static const char *const FILES[] = { KP_T_DATA, NULL };
@@ -850,6 +851,39 @@ static void team_slots_place_the_leaders(KpT *T)
 	kp_t_eq(T, kp_setup_team_game(&s), 0, "no team game without the multiplayer byte");
 }
 
+/* ResetMapSetupTypesForJoin 0x47a000: outside Use Map Settings a network game's lobby opens the map's computer,
+ * rescuable and neutral slots, so a slot of the map no player started in is empty, in a team game and without teams (a
+ * record left rescuable would also take its team's slots from the players who resume a save, RebuildSlotsFromSaveSummary
+ * 0x479ce0). */
+static void a_network_game_has_no_rescuable_of_the_map(KpT *T)
+{
+	KpGameSetup s;
+	uint32_t seed;
+	int teams, p;
+	if (!kp_t_ready(T, "test_multiplayer", FILES)) return;
+	kp_t_team_setup(&s, KP_RACE_ZERG, KP_RACE_TERRAN);
+	s.type[2] = s.type[4] = KP_CTRL_OPEN; /* the map's rescuable and computer slots as the lobby has them */
+	s.template_record[KP_TEMPLATE_FIXED_POSITIONS] = 0; /* the players' places drawn, the map's records left in the rest */
+	for (teams = 0; teams <= 4; teams += 4) {
+		s.template_record[KP_TEMPLATE_TEAMS] = (uint8_t)teams;
+		for (seed = 1; seed <= START_SEEDS; seed++) {
+			KpOracleOpts o;
+			const KpGame *g;
+			int humans = 0;
+			kp_oracle_opts(&o);
+			o.host.setup = &s;
+			o.host.local_storm = 1;
+			g = kp_t_game(T, MAP, seed, 0, &o)->g;
+			for (p = 0; p < 8; p++) {
+				humans += g->setup.type[p] == KP_CTRL_HUMAN;
+				kp_t_ok(T, g->setup.type[p] == KP_CTRL_HUMAN || g->setup.type[p] == KP_CTRL_NONE,
+					"%d teams, seed %u, record %d: type %lld", teams, (unsigned)seed, p, (long long)g->setup.type[p]);
+			}
+			kp_t_eq(T, humans, 2, "%d teams, seed %u: the lobby's humans", teams, (unsigned)seed);
+		}
+	}
+}
+
 /* CreateTeamStartingUnits 0x47eb00: each team's leader gets the town hall of its block's first lobby race (Zerg: the
  * Overlord too) and four workers of the block's races in turn at its start location; the members own nothing.
  * InitUnitCountsAndSupplyMax 0x414400: a leader's supply cap of a race is 400 times its block's lobby races of it, at
@@ -1051,6 +1085,33 @@ static void a_team_members_loaded_selection_is_its_own(KpT *T)
 	}
 }
 
+/* A saved network game's start (its records started, as the save's: kp_flow.c's resumed_game): the seat's record is its
+ * Storm ID's among them, as RestoreMultiplayerSaveSlots 0x4790b0 puts the lobby's players back, whatever IDs they
+ * have in the new lobby; the player is its force's leader in a team game, the record itself without teams. A
+ * replay's records are started too, but no network game's (kp_rep_setup): the first human's. */
+static void a_resumed_seat_is_its_storm_ids_record(KpT *T)
+{
+	KpGameSetup s;
+	int teams, seat;
+	if (!kp_t_ready(T, "test_multiplayer", FILES)) return;
+	kp_t_team_setup(&s, KP_RACE_ZERG, KP_RACE_TERRAN);
+	s = kp_t_team_game(T, &s, 0)->g->setup;
+	kp_t_ok(T, s.started && s.storm[0] == 1 && s.storm[1] == 0, "the started records: a member's, its leader's");
+	s.storm[0] = 0; /* joined in the other order */
+	s.storm[1] = 1;
+	for (teams = 1; teams >= 0; teams--) {
+		if (!teams) s.template_record[KP_TEMPLATE_TEAMS] = 0;
+		for (seat = 0; seat < 2; seat++) {
+			const KpGame *g = kp_t_team_game(T, &s, seat)->g;
+			kp_t_eq(T, g->local_record, seat, "Storm ID %d's record", seat);
+			kp_t_eq(T, g->local_player, teams ? 1 : seat, "Storm ID %d plays as %s", seat, teams ? "its leader" : "itself");
+		}
+	}
+	kp_t_eq(T, kp_t_team_game(T, &s, 5)->g->local_record, 0, "no human of the Storm ID: the first one's");
+	s.multiplayer = 0;
+	kp_t_eq(T, kp_t_team_game(T, &s, 1)->g->local_record, 0, "a replay's records: the first human's");
+}
+
 static const KpTest TESTS[] = {
 	{ "alliance_command_sets_the_issuers_stances", alliance_command_sets_the_issuers_stances, 0 },
 	{ "replay_circles_are_one_colour", replay_circles_are_one_colour, 0 },
@@ -1071,11 +1132,13 @@ static const KpTest TESTS[] = {
 	{ "saves_and_loads_in_a_network_game", saves_and_loads_in_a_network_game, 0 },
 	{ "latency_command_shows_its_line", latency_command_shows_its_line, 0 },
 	{ "team_slots_place_the_leaders", team_slots_place_the_leaders, 0 },
+	{ "a_network_game_has_no_rescuable_of_the_map", a_network_game_has_no_rescuable_of_the_map, 0 },
 	{ "team_units_and_supply_are_the_leaders", team_units_and_supply_are_the_leaders, 0 },
 	{ "team_triggers_run_the_leaders", team_triggers_run_the_leaders, 0 },
 	{ "team_commands_play_as_the_leader", team_commands_play_as_the_leader, 0 },
 	{ "a_team_members_advisor_is_of_its_own_race", a_team_members_advisor_is_of_its_own_race, 0 },
 	{ "a_team_members_loaded_selection_is_its_own", a_team_members_loaded_selection_is_its_own, 0 },
+	{ "a_resumed_seat_is_its_storm_ids_record", a_resumed_seat_is_its_storm_ids_record, 0 },
 };
 
 KP_SUITE(kp_suite_multiplayer, "test_multiplayer", TESTS);

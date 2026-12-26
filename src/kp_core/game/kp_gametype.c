@@ -128,6 +128,19 @@ static int available(int64_t type) /* 0x4795e0: 6, 5, 3, 4 or 7 */
 		|| type == KP_CTRL_RESCUE_ACTIVE || type == KP_CTRL_NEUTRAL;
 }
 
+/* The setup records as the lobby of a network game left them outside Use Map Settings (ResetMapSetupTypesForJoin
+ * 0x47a000, whose types RestoreSetupSlotTypes 0x4719e0 gives a team game back): the map's computer, rescuable and
+ * neutral slots open, no forces. ApplyTeamSetupToMapSlots 0x478a30's forces and races are left out: only a record no
+ * player takes would have them. */
+static void lobby_records(Record map[KP_SETUP_SLOTS])
+{
+	int p;
+	for (p = 0; p < KP_SETUP_SLOTS; p++) {
+		if (available(map[p].type)) map[p].type = KP_CTRL_OPEN;
+		map[p].force = 0;
+	}
+}
+
 void kp_setup_custom_races(KpGameSetup *s, int64_t local, int64_t local_race, const int64_t races[KP_CUSTOM_RACES])
 {
 	int p, k;
@@ -357,7 +370,6 @@ static void team_slots(KpGameSetup *s, const Record map[KP_SETUP_SLOTS], KpRngGa
 	Record leaders[FORCES], members[8];
 	int64_t chosen[FORCES];
 	int nl = 0, nm = 0, f, p, i;
-	/* RestoreSetupSlotTypes 0x4719e0 changes the map's records only: map_records holds them as the lobby began */
 	for (f = FORCES; f >= 1; f--) {
 		uint32_t lowest = 0xffffffffu;
 		chosen[f - 1] = KP_NO_LEADER;
@@ -426,6 +438,7 @@ void kp_gametype_slots(KpGame *g, const KpMission *m, KpRngGame *rng)
 		else if (s->type[p] == KP_CTRL_OPEN || s->type[p] == KP_CTRL_CLOSED) s->type[p] = KP_CTRL_NONE;
 	}
 	map_records(m, map);
+	if (s->multiplayer && !kp_setup_ums(s)) lobby_records(map);
 	if (kp_setup_team_game(s)) {
 		if (kp_setup_team_size(s) < 0) kp_game_fail(g, "start: %d teams (error 0x5d)", tbyte(s, KP_TEMPLATE_TEAMS));
 		team_slots(s, map, rng);

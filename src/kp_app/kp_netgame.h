@@ -461,8 +461,12 @@ void kp_netgame_save_record(KpNetGame *ng, const KpGame *g, uint32_t save_id, Kp
  * it from 0x48), the Storm IDs of all but the humans -1, then in a team game each force whose saved leader slot lost
  * its human and has no computer gets its human with the lowest Storm ID there (GetForceLeaderSlot 0x4b2930). The Storm
  * maps, the local slot and the players the seats command (steps 5, 8..10) follow from the records
- * (kp_setup_storm_slot, kp_setup_record_player). Runs on the save's MAPC setup before the start and on the loaded
- * game's after its load, which brings back the saved records. */
+ * (kp_setup_storm_slot, kp_setup_record_player). With them the races in the lobby's order (RecordSlotSummary
+ * 0x47e290), which the game's next save keeps beside this lobby's slots. Runs on the save's MAPC setup before the start
+ * and on the loaded game's after its load, which brings back the saved records.
+ * TODO: a saved player whom nobody plays (one who does not come back, or had left before the save): the start makes
+ * fewer trigger copies than the save has, and the load refuses the game; the original plays it without them
+ * (docs/phase-network.md, "A network save resumes"). */
 void kp_netgame_restore_slots(const KpNetGame *ng, KpGameSetup *s);
 /* GetCurrentMapPath 0x46b0b0: the map the game plays, the host's own or the copy a joiner found or received
  * (SetCurrentMapPath 0x46b8d0 from the transfer), "" none yet. */

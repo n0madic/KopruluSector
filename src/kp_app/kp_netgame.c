@@ -2794,6 +2794,8 @@ void kp_netgame_restore_slots(const KpNetGame *ng, KpGameSetup *s)
 	int k;
 	int64_t f;
 	if (!s->multiplayer) return;
+	/* RecordSlotSummary 0x47e290, which StartGame 0x443f40 runs just before: the saved lobby had another order */
+	for (k = 0; k < 8; k++) s->race_summary[k] = ng->slots[k].race;
 	/* steps 1 and 2: the lobby's slots as the game's types, then every record emptied */
 	memcpy(old, ng->slots, sizeof old);
 	for (k = 7; k >= 0; k--) {

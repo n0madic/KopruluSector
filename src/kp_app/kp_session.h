@@ -274,9 +274,9 @@ int kp_save_map(const uint8_t *save, size_t size, const KpSaveIdentity *id, KpSa
  * KP_SAVE_OTHER_BUILD (saves do not migrate, ADR 0021); a container, stream or native save that does not read is
  * KP_SAVE_DAMAGED. */
 enum { KP_SAVE_LOADABLE, KP_SAVE_DAMAGED, KP_SAVE_OTHER_BUILD };
-/* Whether a save loads in this build, without a game: its container, data set and native save's head and version;
- * KP_SAVE_LOADABLE or the refusal with err's message. One that passes can still be refused by kp_save_load (its state
- * does not fit the mission's game): that is KP_SAVE_DAMAGED. */
+/* Whether a save loads in this build, without a game: its container, data set, native save's head and version and its
+ * custom map's (MAPC); KP_SAVE_LOADABLE or the refusal with err's message. One that passes can still be refused by
+ * kp_save_map or kp_save_load (its setup or state does not fit the mission's game): that is KP_SAVE_DAMAGED. */
 int kp_save_check(const uint8_t *save, size_t size, const KpSaveIdentity *id, KpError *err);
 /* Restores a save into the session's game (Manager:load: the queued commands, the tick, the player's speed, loads
  * counted); the campaign and presentation it carried. -1 with err and the game unchanged. */

@@ -255,11 +255,11 @@ Storm's network layer and `standard.snp`'s UDP provider, ported from the atlas's
 
   Two processes on one machine, `koprulu --lan-map 42000:2:0` (and `:1`) `--headless` with scripts, play it (2026-11-18, the scripts not committed: the product's network scripts are N5's and N6's). One process hosts and the other joins through the screens. Each seat's worker is sent at tick 40, and at tick 400 both seats' `sim.shared` (new: the shared hash, `kp_shared_hash`) are equal.
 - **Network saves** (N3's open item; `kp_netsave.h`, `kp_flow.c`):
-  - **Where the saves go.** Every seat writes its own save to the original's place and name, `<user>maps/save/<name>.mlt` (`.mlx` with Brood War; `BuildSaveFilePath` `0x499f70`). Its ID is the save command's DWORD (the sender's clock). Every seat writes it at the end of the step that ran the command, as `ExecSaveGame` `0x472f50` saves within the turn: the session stops its steps there until the host has written it, so no seat's save is a frame later than another's. A save that comes after the game has ended is refused, never written as the profile's.
+  - **Where the saves go.** Every seat writes its own save to the original's place and name, `<user>maps/save/<name>.mlt` (`.mlx` with Brood War; `BuildSaveFilePath` `0x499f70`). Its ID is the save command's DWORD, the sender's `time(NULL)` (`KpFlowHost.date`). Every seat writes it at the end of the step that ran the command, as `ExecSaveGame` `0x472f50` saves within the turn: the session stops its steps there until the host has written it, so no seat's save is a frame later than another's. A save that comes after the game has ended is refused, never written as the profile's.
   - **The format.** The file is Koprulu's save (the KPF container of kind SAVE with the custom map's MAPC) with one more section, NETG: what the lobby needs, as `ReadSaveHeaderAndGameBlock` `0x499c50` gives it from the original's file. That is the game header (`WriteSaveTagAndHeader` `0x49a8e0`'s), the RNG state, the player table, the slot summary, the forces and the local record. `kp_netsave.h` has its layout (schema 1, 777 bytes, little-endian).
   - **The name is untrusted.** It is another seat's input, so it must name a file in `maps/save` and nothing else: `.` and `..` are refused, and the rest by the original's `IsInvalidFileName` `0x408300` (`ExecSaveGame`'s and `SaveGame` `0x498d20`'s check, `kp_transfer_name_valid`): control bytes, network.tbl's reserved characters and the DOS devices' names.
   - **Listing and finding.** Create Game in multiplayer lists the saves. The lobby finds each seat's own copy by its ID. The in-game save dialog lists them newest first.
-  - **Resuming.** The lobby's open save is closed once the game has started (`CloseSaveFile` `0x498a50` from `RunGameSession` `0x467ba0`). The game's start rebuilds the map's setup from MAPC, runs `RestoreMultiplayerSaveSlots` `0x4790b0` (the lobby's slots back in the saved records; in a team game, a force's leader that lost its human handed to the force's lowest Storm ID, `GetForceLeaderSlot` `0x4b2930`) and loads the saved state before the first turn. The slots are restored again on the loaded game.
+  - **Resuming.** The lobby's open save is closed once the game has started (`CloseSaveFile` `0x498a50` from `RunGameSession` `0x467ba0`). The game's start rebuilds the map's setup from MAPC, runs `RestoreMultiplayerSaveSlots` `0x4790b0` (the lobby's slots back in the saved records; in a team game, a force's leader that lost its human handed to the force's lowest Storm ID, `GetForceLeaderSlot` `0x4b2930`) and loads the saved state before the first turn. The slots are restored again on the loaded game. Each seat plays the record that has its Storm ID. The product's own saves resume so since [2026-12-26](#a-network-save-resumes-2026-12-26).
   - **The original's saves.** The product lists the original's `.mlt` as unreadable (gluAll 66), and the original reads Koprulu's so too; the original's are read only for the oracle (`KpAppFlags.original_saves`).
 - **The glue's composition** (found by the product's chat room, which showed black): the glue drew only the open list's last dialog as the screen. The chat room's map preview (`minimappreview.bin`) is that last dialog. Now every visible dialog that is not nested is composed at its own place, bottom to top, as `PaintDialogLayer` `0x4c4d90` and `BlitDialogToScreen` `0x4c5630` do (`kp_ui_glue_screen` names the screen). The oracle's `menus_captures` composes the same layers, and the script's `ui` dump names a dialog's role (`screen`, `layer`, `popup`). `RunModalDialog` `0x4c35c0`'s flag `0x80000000` (`KP_UI_CONSUMED`) now marks a modal popup, so the pointer's moves stop at it.
 - **Against the original:**
@@ -292,7 +292,7 @@ Storm's network layer and `standard.snp`'s UDP provider, ported from the atlas's
   - a Storm ID whose record is emptied after the start: the other seat runs none of its commands and plays on.
 - **Unit tests:**
   - `test_netgame`: `koprulu_save_reads_back` (NETG and the container, every malformed form refused), `network_save_keeps_the_lobby_part`, `restored_slots_follow_the_original`, `game_results_follow_the_original`;
-  - `test_flow.koprulu_network_saves_list_and_resume`;
+  - `test_flow.koprulu_network_saves_list_and_resume`, and the resumed games of whole programs ([2026-12-26](#a-network-save-resumes-2026-12-26));
   - `test_hud`: `message_dialog_chooses_the_chat_target`, `alliance_dialog_queues_stances_and_vision`;
   - `test_kp_ui`: `network_menu_follows_the_lowest_storm_id`, `network_chat_goes_to_its_recipients`, `timeout_dialog_counts_down_and_drops`, `network_options_queue_the_latency`, `network_score_lists_the_storm_players`;
   - `tools/tests/test_net_live.py`: the mixed game's comparison.
@@ -305,10 +305,7 @@ Storm's network layer and `standard.snp`'s UDP provider, ported from the atlas's
   - a loaded save's chat target and recipients start at 0, as the original's process does after its start;
   - `SNetGetNumPlayers` is approximated by the count of active players;
   - the in-game save list shows the files' names, not the header's `+0x99` names;
-  - the resume of a network game does not work in the product (played between seats for the first time on 2026-12-26; the unit tests find a save by an ID set by hand, none starts the resumed game):
-    - the save's ID is always 0, as the product never sets `KpUiMenus.time_seed`, the save command's DWORD: the lobby takes the save for a new game, finds no map for it and closes;
-    - every seat comes back as the first human's record: `players()` (`kp_start.c`) looks for the seat's Storm ID only in a setup that has not started, and a save's has. A Melee of two then stops eight frames after the load, at the joiner's Time Out dialog;
-    - a team game's load is refused ("4 trigger copies, the mission has 8"): the setup in the save's MAPC (`put_setup`, `kp_session.c`) keeps neither the teams' leaders nor the races' summary;
+  - the resume of a network game in the product: done ([2026-12-26](#a-network-save-resumes-2026-12-26)); one with a player whom nobody plays any more is still refused (there);
   - the frFR texts of the new dialogs have not been read by a native speaker;
   - `--seats` stays on the turn hub (`kp_hub.h`), so its seats have no leave, drop or chat. The plan moved the hub onto the network's turn manager; that is not done (`TODO:` in `kp_hub.h`: the seats as network games on the in-process LAN).
 
@@ -525,7 +522,8 @@ resends. The user approved the design inline on 2026-11-27.
   outside it), so the state machines and their recorded traces stay as they are.
 - **Copies.** A turn's or a message's bytes are Storm's until the next call, and the thread may free them meanwhile (a
   record a control command deletes): `kp_netplay` copies them before it releases the lock, into room sized by the
-  largest datagram and the largest turn or message this seat sent.
+  largest datagram and the largest turn or message this seat sent. Only a receive call moves the room (since
+  2026-12-26): the game reads the copies while it sends, and until then a send longer than any before could move them.
 - **The wake** (`kp_net_sock_wake`): a send signals Storm's pump event (`SNetSendTurn`, `SNetSendMessage`, a join's
   end). The sockets have a third socket on 127.0.0.1 that every wait also watches; a datagram to it ends the wait. If it
   cannot be opened the thread waits at most 10 ms.
@@ -560,3 +558,75 @@ resends. The user approved the design inline on 2026-11-27.
   `storm_answers_without_frames` nor `a_failing_socket_stops_the_reads`, `l_send_turn` without it by the turns' test
   alone).
 
+## A network save resumes (2026-12-26)
+
+Whole programs played a network save for the first time on 2026-12-26, and no save the product had written came back:
+the host's Ok in Create Game led to the game list again, with no word about why. The unit tests found a save by an ID
+set by hand and restored its slots; none started the resumed game. Four causes, the word, and two more slips:
+
+- **The save's ID was always 0.** `SendSaveGameCommand` `0x4740e0` puts `time(NULL)` into the save command, and every
+  seat's file has it as its ID. Koprulu's interface takes it from `KpUiMenus.time_seed`, which nothing in the product
+  set. A lobby takes a save with ID 0 for a new game's map, cannot hand it out and closes. The host now gives the date
+  each frame (`KpFlowHost.date`: `time(NULL)`, or a script's fixed clock, [script.md](formats/script.md)), which is also
+  what the original seeds the menus' generator with.
+- **Every seat came back as the first human.** `players()` (`kp_start.c`) looked for the seat's Storm ID only in a
+  lobby's setup. A save's setup has started, so it took the first human's record, as a replay's playback does, and the
+  game stood at the Time Out dialog eight frames after the load. A network game's setup (`KpGameSetup.multiplayer`) is
+  now searched for the Storm ID too, as `RebuildStormSlotMaps` `0x4793b0` does at the end of
+  `RestoreMultiplayerSaveSlots` `0x4790b0`. A replay's setup has the byte 0, so its playback stays as it was.
+- **A team game's save did not know its leaders.** The setup in the save's MAPC held neither the forces' leaders
+  (`0x5264ac`) nor the lobby's races (`0x5264a0`), so the game started again gave slot 0 to all four forces, and the
+  load refused its trigger copies. MAPC's version 2 has both ([rep.md](formats/rep.md#saves)). A save with a version 1
+  map is another build's, as every save of an earlier version is (no migrations).
+- **A rescuable slot of the map stayed in the network game** (found by the new tests: it depends on the start's seed).
+  Outside Use Map Settings the network lobby opens the map's computer, rescuable and neutral slots and takes their
+  forces away (`ResetMapSetupTypesForJoin` `0x47a000`), and those are the types that `RestoreSetupSlotTypes` `0x4719e0`
+  gives a team game's records back. The start took the map's own records, so a rescuable slot that no player got stayed
+  a rescuable player, unlike in the original. When its force was a team's, the resumed lobby gave it that team's open
+  slots (`RebuildSlotsFromSaveSummary` `0x479ce0`), and the team's player was refused: "The game creator closed all
+  available slots!". `kp_gametype_slots` now opens the records as the lobby does.
+- **Why the room closes is told.** The original reports a lobby it cannot enter in a modal box (`ReportNetError`
+  `0x474a00`: "Save Game File Not Found.", the map that cannot be handed out), and closes the room after it
+  (`LobbyJoinCheck` `0x450ea0`). Koprulu's box does not hold its caller, so the room closed under it and took it along.
+  The room now closes when the box has ended (`kp_ui_lobby.c`).
+- **A longer turn freed the turns being read** (found by the new tests under AddressSanitizer; any network game had it).
+  The copies of the received turns got room for this seat's largest turn when it was sent, and the lobby and the game
+  run the received commands after this seat's next turn is out, so a turn longer than any before could move the copies
+  away under their reader. Storm's own stay until the next receive, so the room now grows there (`kp_netplay.c`).
+- **A resumed game's own save** had the races in the first lobby's order beside the resumed lobby's slots, so its lobby
+  gave the players each other's races when they had come back in another order (the lobby and the score screen show
+  them; the units are the saved ones). `kp_netgame_restore_slots` now takes the resumed lobby's races, as
+  `RecordSlotSummary` `0x47e290` does at every start.
+
+What checks it:
+
+- **Whole programs** (`test_flow`; each a flow of its own with its folder, over the system's sockets on 127.0.0.1,
+  driven by the script's steps through the screens): `a_saved_network_game_resumes` (Melee of two),
+  `a_saved_game_of_two_forces_resumes` (Top vs Bottom of two) and `a_saved_team_game_resumes` (Team Melee of three, the
+  third one the first one's teammate). The game is hosted, joined, saved by the menu and written by every program. Then
+  the programs start again and another player hosts, so that every Storm ID is another one than in the save. Every
+  program plays its own record, the shared hash is equal at every tick seen, and everyone's orders move their units.
+  The three also pass under ThreadSanitizer, three programs' pump threads in one process (by hand; `tools/ci.sh` runs
+  them under the other sanitizers).
+- **One cause each:** `test_flow.a_network_save_is_known_by_its_date`,
+  `test_multiplayer.a_resumed_seat_is_its_storm_ids_record`, `test_session.a_team_games_save_keeps_its_leaders`,
+  `test_multiplayer.a_network_game_has_no_rescuable_of_the_map`, `test_hud.glue_chat_room_tells_why_it_closes`,
+  `test_netgame.restored_slots_follow_the_original` (the resumed lobby's races),
+  `test_flow.received_turns_stay_while_the_seat_sends`. Each fails without its fix.
+- **By hand on macOS**, the product built from the change, two and three processes with scripts over 127.0.0.1 (the host
+  found by its address): Melee of two and of three, Top vs Bottom of two and Team Melee of three saved, then resumed by
+  the same host and by another player; every program plays its own record, `sim.shared` is equal at the ticks logged and
+  the game goes on. A resumed Melee and a resumed Team Melee saved again resume too, with the players' races in the
+  lobby. A player without the file reads "Save Game File Not Found." and goes back to the game list; the host's slot is
+  open again.
+
+Open (`TODO:` in `kp_netgame.h`):
+
+- **A saved player whom nobody plays:** a human who does not come back, or who had left before the save (then the file
+  has a record that no player can claim, and the save never resumes). The original starts the game without them.
+  Koprulu's start makes no copies of the triggers for the missing player, and the load refuses the game at every seat
+  ("6 trigger copies, the mission has 4", a Melee of three resumed by two). A team one of whose players is back plays
+  on.
+- With it go two parts of the state that differ only then: `kp_netgame_save_record` writes the start's slot types, the
+  original the live ones (10, 11 and 4 of the players who left or lost); and after the load only the setup's records are
+  the lobby's, not `KpPlayers`' controllers, races and forces.

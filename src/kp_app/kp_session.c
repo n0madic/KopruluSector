@@ -37,7 +37,8 @@
 const int32_t KP_CLOCK_SPEED_MS[KP_CLOCK_SPEEDS] = { 167, 111, 83, 67, 56, 48, 42 };
 
 #define REPL_VERSION 1
-#define MAPC_VERSION 1
+#define MAPC_VERSION 2 /* 1: a setup without the lobby's races and the forces' leaders */
+#define MAPC_HEAD 9    /* u32 the version, u8 the load, u32 the scenario's size */
 #define CORE_HEADER 12 /* "KPSV", u32 version, u32 the mission name's length */
 #define CORE_PREFIX 4  /* CORE: u32 the native save's size, then the save as one zlib stream */
 #define CORE_LEVEL 1   /* zlib's level of CORE (ADR 0021: 8 MB in about 10 ms to 1/47) */
@@ -889,9 +890,13 @@ static void put64(Buf *b, int64_t v)
 
 static int64_t get64(const uint8_t *d) { return (int64_t)((uint64_t)kp_le_u32(d) | (uint64_t)kp_le_u32(d + 4) << 32); }
 
+#define SETUP_LEADERS (sizeof ((KpGameSetup *)0)->leader / sizeof ((KpGameSetup *)0)->leader[0])
+
 /* A setup's bytes (MAPC): the template, the multiplayer byte, slots and started (i64), per slot its Storm ID, type,
- * race and force (i64), the names, then the 8 user-select flags and colours (i64). */
-#define SETUP_BYTES (KP_TEMPLATE_SIZE + 8 * 3 + KP_SETUP_SLOTS * 4 * 8 + KP_SETUP_SLOTS * KP_SETUP_NAME + 8 * 2 * 8)
+ * race and force (i64), the names, then the 8 user-select flags, colours and races in the lobby's order and the forces'
+ * leaders (i64). A started team game's records do not tell its leaders: the game started again needs them. */
+#define SETUP_BYTES (KP_TEMPLATE_SIZE + 8 * 3 + KP_SETUP_SLOTS * 4 * 8 + KP_SETUP_SLOTS * KP_SETUP_NAME + 8 * 3 * 8 \
+	+ SETUP_LEADERS * 8)
 
 static void put_setup(Buf *b, const KpGameSetup *s)
 {
@@ -909,9 +914,12 @@ static void put_setup(Buf *b, const KpGameSetup *s)
 	put(b, s->name, sizeof s->name);
 	for (k = 0; k < 8; k++) put64(b, s->user_select[k]);
 	for (k = 0; k < 8; k++) put64(b, s->color[k]);
+	for (k = 0; k < 8; k++) put64(b, s->race_summary[k]);
+	for (k = 0; k < (int)SETUP_LEADERS; k++) put64(b, s->leader[k]);
 }
 
-static void get_setup(const uint8_t *d, KpGameSetup *s)
+/* -1: a force's leader is no slot (the game's lists are read by it). */
+static int get_setup(const uint8_t *d, KpGameSetup *s)
 {
 	int k;
 	memset(s, 0, sizeof *s);
@@ -930,8 +938,14 @@ static void get_setup(const uint8_t *d, KpGameSetup *s)
 	memcpy(s->name, d, sizeof s->name);
 	for (k = 0; k < KP_SETUP_SLOTS; k++) s->name[k][KP_SETUP_NAME - 1] = 0;
 	d += sizeof s->name;
-	for (k = 0; k < 8; k++) s->user_select[k] = get64(d + 8 * k);
-	for (k = 0; k < 8; k++) s->color[k] = get64(d + 64 + 8 * k);
+	for (k = 0; k < 8; k++, d += 8) s->user_select[k] = get64(d);
+	for (k = 0; k < 8; k++, d += 8) s->color[k] = get64(d);
+	for (k = 0; k < 8; k++, d += 8) s->race_summary[k] = get64(d);
+	for (k = 0; k < (int)SETUP_LEADERS; k++, d += 8) {
+		s->leader[k] = get64(d);
+		if ((s->leader[k] < 0 || s->leader[k] >= 8) && s->leader[k] != KP_NO_LEADER) return -1;
+	}
+	return 0;
 }
 
 static int pres_index(const KpSavePresentation *p, const char *name)
@@ -1225,13 +1239,40 @@ static int core_head(const SaveParts *p, char *mission, size_t mission_size, int
 	return rc;
 }
 
+/* The custom map of a save (its MAPC): 1 with the section and the scenario's size, 0 none, -1 refused (another version
+ * as another build's). */
+static int map_section(const SaveParts *p, const KpKpfSection **map, uint32_t *chk_size, int *refusal, KpError *err)
+{
+	const KpKpfSection *s = *map = kp_kpf_find(&p->c, "MAPC");
+	uint32_t version;
+	*chk_size = 0;
+	*refusal = KP_SAVE_LOADABLE;
+	if (s == NULL) return 0;
+	*refusal = KP_SAVE_DAMAGED;
+	if (s->size >= 4 && (version = kp_le_u32(s->data)) != MAPC_VERSION) {
+		snprintf(err->msg, sizeof err->msg, "save: a custom map of another build (version %u, this build reads %d)",
+			(unsigned)version, MAPC_VERSION);
+		*refusal = KP_SAVE_OTHER_BUILD;
+		return -1;
+	}
+	if (s->size < MAPC_HEAD || s->data[4] == KP_CHK_CAMPAIGN || s->data[4] > KP_CHK_UMS
+		|| (*chk_size = kp_le_u32(s->data + 5)) > KP_REP_MAX_CHK
+		|| s->size != MAPC_HEAD + (size_t)*chk_size + SETUP_BYTES) {
+		return err_msg(err, "save: a damaged custom map");
+	}
+	*refusal = KP_SAVE_LOADABLE;
+	return 1;
+}
+
 int kp_save_check(const uint8_t *save, size_t size, const KpSaveIdentity *id, KpError *err)
 {
 	SaveParts p;
+	const KpKpfSection *map;
+	uint32_t chk_size;
 	char mission[KP_SAVE_NAME];
 	int refusal;
 	if (decode(&p, save, size, id, &refusal, err) != 0) return refusal;
-	(void)core_head(&p, mission, sizeof mission, &refusal, err);
+	if (core_head(&p, mission, sizeof mission, &refusal, err) == 0) (void)map_section(&p, &map, &chk_size, &refusal, err);
 	kp_kpf_free(&p.c);
 	return refusal;
 }
@@ -1296,22 +1337,18 @@ int kp_save_map(const uint8_t *save, size_t size, const KpSaveIdentity *id, KpSa
 	SaveParts p;
 	const KpKpfSection *s;
 	uint32_t n;
-	int refusal, rc = 0;
+	int refusal, rc;
 	memset(map, 0, sizeof *map);
 	if (decode(&p, save, size, id, &refusal, err) != 0) return -1;
-	if ((s = kp_kpf_find(&p.c, "MAPC")) != NULL) {
-		rc = -1;
-		if (s->size < 9 || kp_le_u32(s->data) != MAPC_VERSION || s->data[4] == KP_CHK_CAMPAIGN || s->data[4] > KP_CHK_UMS
-			|| (n = kp_le_u32(s->data + 5)) > KP_REP_MAX_CHK || s->size != 9 + (size_t)n + SETUP_BYTES) {
-			err_msg(err, "save: a damaged custom map");
+	if ((rc = map_section(&p, &s, &n, &refusal, err)) == 1) {
+		if (get_setup(s->data + MAPC_HEAD + n, &map->setup) != 0) {
+			rc = err_msg(err, "save: a damaged custom map");
 		} else if (!(map->chk = (uint8_t *)malloc(n ? n : 1))) {
-			err_msg(err, "save: out of memory");
+			rc = err_msg(err, "save: out of memory");
 		} else {
-			if (n) memcpy(map->chk, s->data + 9, n);
+			if (n) memcpy(map->chk, s->data + MAPC_HEAD, n);
 			map->chk_size = n;
 			map->load = (KpChkLoad)s->data[4];
-			get_setup(s->data + 9 + n, &map->setup);
-			rc = 1;
 		}
 	}
 	kp_kpf_free(&p.c);

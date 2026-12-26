@@ -116,6 +116,8 @@ typedef struct {
 	/* the wall clock in seconds; the session's step budget in milliseconds (kp_session_advance; NULL: no budget) */
 	double (*now)(void *ctx);
 	double (*clock_ms)(void);
+	/* the date, time(NULL)'s seconds: the ID of the network saves made now, the seed of the menus' generator */
+	uint32_t (*date)(void *ctx);
 	void (*log)(void *ctx, const char *line);
 	/* a file under the data's root (malloc'd: the languages' packs, the test scenarios), NULL when it cannot be read */
 	uint8_t *(*read)(void *ctx, const char *path, size_t *size);

@@ -38,6 +38,7 @@
 #include "kp_text.h"
 
 #define FRAME_S 0.016            /* a frame of the host's clock */
+#define HOST_DATE 946684800u     /* the host's date: 2000-01-01, as the emulator's runs */
 #define SCREEN_W 1280            /* the drawable (its safe area the whole of it) */
 #define SCREEN_H 960
 #define MENU_FRAMES 2000         /* a glue screen's slide-in */
@@ -84,6 +85,7 @@ typedef struct {
 	int has_tileset;
 	char pref[256];          /* the saves' folder, the test's own (kp_t_temp_dir), and '/' */
 	double now;
+	uint32_t date;           /* the host's date (HOST_DATE unless the test sets one) */
 	/* what the host was asked */
 	int quits, profile_saves, syncs, builds, frees, world_frames, ticks, restarts, stops, palettes_set, interfaces;
 	int music_track, music_playing; /* the music as the host's mixer has it: the last track asked for, still on */
@@ -126,6 +128,7 @@ typedef struct {
 /* --- the host --- */
 
 static double host_now(void *ctx) { return ((Host *)ctx)->now; }
+static uint32_t host_date(void *ctx) { return ((Host *)ctx)->date; }
 
 static void host_log(void *ctx, const char *line)
 {
@@ -382,6 +385,7 @@ static Host *new_host(KpT *T)
 	kp_t_defer(T, free, H);
 	H->T = T;
 	H->now = 1;
+	H->date = HOST_DATE;
 	f = &H->f;
 	H->data = kp_t_data(T);
 	/* the saves in a directory of the test's own: two runs of the suite at once share no file */
@@ -393,6 +397,7 @@ static Host *new_host(KpT *T)
 	h->ctx = H;
 	h->now = host_now;
 	h->clock_ms = NULL;
+	h->date = host_date;
 	h->log = host_log;
 	h->read = host_read;
 	h->save_profile = host_save_profile;
@@ -3097,6 +3102,50 @@ static void a_blocking_join_takes_the_hosts_answer(KpT *T)
 #endif
 }
 
+/* What the receive calls gave the game stays while it sends (the lobby and the game run a turn's commands after this
+ * seat's next turn is out): a turn and a message longer than any before, sent before the received ones are read, move
+ * neither. A host alone in its game, so nothing of theirs goes on the wire. */
+#define LONG_SEND 60000 /* past the room of eight datagrams, so a room that grew would have moved */
+
+static void received_turns_stay_while_the_seat_sends(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "a flow's sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	static const uint8_t TURN[] = { 0x05, 0x11, 0x22, 0x33 }, MESSAGE[] = { 0x4c, 0x44, 0x55 };
+	Host *H = logged_in_host(T, "Fenix");
+	KpNetPlay *p = H->f.net.play;
+	const uint8_t *turns[KP_NETGAME_PLAYERS], *message = NULL;
+	uint32_t sizes[KP_NETGAME_PLAYERS], status[KP_NETGAME_PLAYERS], size = 0;
+	uint8_t tmpl[KP_TEMPLATE_SIZE], *lots = (uint8_t *)calloc(1, LONG_SEND);
+	const KpNetCalls *n;
+	int attempt, id = -1, sender = -1, chosen = 0;
+	kp_t_defer(T, free, lots);
+	kp_t_ok(T, lots != NULL && p != NULL, "the flow's network");
+	n = &p->game.net;
+	for (attempt = 0; attempt < FREE_PORT_TRIES && !chosen; attempt++)
+		chosen = choose_udp_on_map(H, free_port_base(attempt), 1, 0);
+	kp_t_ok(T, chosen, "the provider on a map's free ports (%s)", H->last_log);
+	kp_t_ok(T, p->pump != NULL, "Storm pumped on its thread");
+	memset(tmpl, 0, sizeof tmpl);
+	kp_t_ok(T, n->create_game(n->ud, JOIN_GAME, "", "", 0, 0, 0, tmpl, sizeof tmpl, 2, "Fenix", "", &id), "the host's game");
+	kp_t_ok(T, n->send_turn(n->ud, TURN, sizeof TURN) && n->send_message(n->ud, -1, MESSAGE, sizeof MESSAGE),
+		"a turn and a message sent");
+	kp_t_ok(T, n->receive_turns(n->ud, 0, KP_NETGAME_PLAYERS, turns, sizes, status), "the turn received");
+	kp_t_ok(T, n->receive_message(n->ud, &sender, &message, &size), "the message received");
+	kp_t_ok(T, n->send_turn(n->ud, lots, LONG_SEND) && n->send_message(n->ud, -1, lots, LONG_SEND),
+		"a longer turn and a longer message sent");
+	kp_t_ok(T, sizes[id] == sizeof TURN && memcmp(turns[id], TURN, sizeof TURN) == 0, "the received turn still there");
+	kp_t_ok(T, size == sizeof MESSAGE && memcmp(message, MESSAGE, sizeof MESSAGE) == 0, "the received message still there");
+	/* and the longer ones come back whole: their copies' room is there */
+	kp_t_ok(T, n->receive_turns(n->ud, 0, KP_NETGAME_PLAYERS, turns, sizes, status), "the longer turn received");
+	kp_t_ok(T, n->receive_message(n->ud, &sender, &message, &size), "the longer message received");
+	kp_t_ok(T, sizes[id] == LONG_SEND && memcmp(turns[id], lots, LONG_SEND) == 0, "the longer turn whole");
+	kp_t_ok(T, size == LONG_SEND && memcmp(message, lots, LONG_SEND) == 0, "the longer message whole");
+	(void)n->leave_game(n->ud, 0);
+#endif
+}
+
 /* Two flows in one game trade turns while each one's pump thread reads its sockets and pumps Storm: the main thread's
  * turn calls (kp_netplay's l_send_turn, l_receive_turns, l_in_transit) and the threads' passes meet under each Storm's
  * lock, two threads in one process (tools/ci.sh's full mode runs this under ThreadSanitizer). Each side keeps
@@ -5326,10 +5375,14 @@ static void script_names_hold_over_the_flow(KpT *T)
 #define SCRIPT_OBSERVED 131072   /* the ui lines kept */
 #define STATE_LINES_MIN 100      /* a game's state has many more */
 #define KEY_RETURN 0x0d
+#define KEY_UP 0x26
+#define KEY_DOWN 0x28
 
 typedef struct {
 	Host *H;
 	KpScript s;
+	KpScriptHost h;
+	KpScriptRun run;
 	int parsed;
 	char ui[SCRIPT_OBSERVED];    /* every ui observation's lines, each after "== NAME" */
 	size_t ui_used;
@@ -5361,7 +5414,8 @@ static void count_state(void *ud, const char *line, size_t length)
 	((ScriptRun *)ud)->state_lines++;
 }
 
-/* The keys the test's scripts press (the product's host has SDL's whole keyboard): a letter, Escape, Return, F10. */
+/* The keys the test's scripts press (the product's host has SDL's whole keyboard): a letter, Escape, Return, Up, Down,
+ * F10. */
 static int run_name(void *ud, KpScriptKind kind, const char *word, KpScriptName *out)
 {
 	(void)ud;
@@ -5371,6 +5425,8 @@ static int run_name(void *ud, KpScriptKind kind, const char *word, KpScriptName 
 	if (word[0] >= 'A' && word[0] <= 'Z' && !word[1]) out->id = word[0];
 	else if (strcmp(word, "Escape") == 0) out->id = KEY_ESCAPE;
 	else if (strcmp(word, "Return") == 0) out->id = KEY_RETURN;
+	else if (strcmp(word, "Up") == 0) out->id = KEY_UP;
+	else if (strcmp(word, "Down") == 0) out->id = KEY_DOWN;
 	else if (strcmp(word, "F10") == 0) out->id = KP_HUD_VK_F10;
 	else return -1;
 	return 0;
@@ -5414,9 +5470,9 @@ static int run_exec(void *ud, KpScriptRun *run, const KpScriptStep *st, char *wh
 {
 	ScriptRun *R = (ScriptRun *)ud;
 	Host *H = R->H;
-	int32_t x, y;
+	int32_t x, y, box[4];
 	char text[2] = { 0, 0 };
-	int r;
+	int r, right = st->op == KP_SCRIPT_RCLICK;
 	switch (st->op) {
 	case KP_SCRIPT_KEY:
 		kp_hud_key(H->f.view.ui, 1, (uint16_t)st->id, 0);
@@ -5427,11 +5483,24 @@ static int run_exec(void *ud, KpScriptRun *run, const KpScriptStep *st, char *wh
 		kp_hud_key(H->f.view.ui, 0, (uint16_t)st->id, 0);
 		return 0;
 	case KP_SCRIPT_TEXT: kp_hud_text(H->f.view.ui, st->text); return 0;
+	case KP_SCRIPT_MOVE: /* the mouse's steps as the product's (kp_app_script.c's mouse_step, select_step) */
 	case KP_SCRIPT_CLICK:
+	case KP_SCRIPT_RCLICK:
+	case KP_SCRIPT_PRESS:
+	case KP_SCRIPT_RELEASE:
 		if (kp_script_flow_point(&H->f, run, &st->p, &x, &y, why, size) != 0) return -1;
 		run_mouse(H, KP_UI_MOUSE_MOVE, x, y);
-		run_mouse(H, KP_UI_LEFT_DOWN, x, y);
-		run_mouse(H, KP_UI_LEFT_UP, x, y);
+		if (st->op != KP_SCRIPT_MOVE && st->op != KP_SCRIPT_RELEASE) {
+			run_mouse(H, right ? KP_UI_RIGHT_DOWN : KP_UI_LEFT_DOWN, x, y);
+		}
+		if (st->op != KP_SCRIPT_MOVE && st->op != KP_SCRIPT_PRESS) run_mouse(H, right ? KP_UI_RIGHT_UP : KP_UI_LEFT_UP, x, y);
+		return 0;
+	case KP_SCRIPT_SELECT:
+		if (kp_script_flow_select(&H->f, st, box, why, size) != 0) return -1;
+		run_mouse(H, KP_UI_MOUSE_MOVE, box[0], box[1]);
+		run_mouse(H, KP_UI_LEFT_DOWN, box[0], box[1]);
+		run_mouse(H, KP_UI_MOUSE_MOVE, box[2], box[3]);
+		run_mouse(H, KP_UI_LEFT_UP, box[2], box[3]);
 		return 0;
 	case KP_SCRIPT_UI:
 		if (R->ui_used + KP_SCRIPT_STRING + 8 < sizeof R->ui) {
@@ -5454,32 +5523,47 @@ static void run_log(void *ud, const char *line)
 	if (strstr(line, " FAILED")) snprintf(R->failed, sizeof R->failed, "%s", line);
 }
 
-/* The script `text` parsed and run a frame at a time over the host's flow, on the host's clock, to its end. */
-static ScriptRun *run_script(Host *H, const char *name, const char *text)
+/* The script `text` parsed over the host's flow, at its first step. */
+static ScriptRun *open_script(Host *H, const char *name, const char *text)
 {
 	KpT *T = H->T;
 	ScriptRun *R = (ScriptRun *)calloc(1, sizeof *R);
-	KpScriptHost h;
-	KpScriptRun run;
 	KpError e;
-	int k;
 	kp_t_ok(T, R != NULL, "out of memory");
 	kp_t_defer(T, free_script_run, R);
 	R->H = H;
-	memset(&h, 0, sizeof h);
-	h.ud = R;
-	h.name = run_name;
-	h.value = run_value;
-	h.cond = run_cond;
-	h.exec = run_exec;
-	h.log = run_log;
-	kp_t_ok(T, kp_script_parse(&R->s, name, text, strlen(text), &h, &e) == 0, "the script: %s", e.msg);
+	R->h.ud = R;
+	R->h.name = run_name;
+	R->h.value = run_value;
+	R->h.cond = run_cond;
+	R->h.exec = run_exec;
+	R->h.log = run_log;
+	kp_t_ok(T, kp_script_parse(&R->s, name, text, strlen(text), &R->h, &e) == 0, "the script: %s", e.msg);
 	R->parsed = 1;
-	kp_script_start(&run, &R->s);
-	for (k = 0; k < SCRIPT_FRAMES && kp_script_frame(&run, &h, (int64_t)(H->now * 1000)); k++) frame(H);
-	kp_t_ok(T, run.done, "the script ended in %d frames (at its step %d)", SCRIPT_FRAMES, run.step);
-	kp_t_eq(T, run.failures, 0, "%s", R->failed);
-	kp_t_eq(T, run.steps, R->s.count, "every step ran: %s", R->last_log);
+	kp_script_start(&R->run, &R->s);
+	return R;
+}
+
+/* The script's steps before the host's next frame, on the host's clock; 0 when it has ended. */
+static int script_steps(ScriptRun *R) { return kp_script_frame(&R->run, &R->h, (int64_t)(R->H->now * 1000)); }
+
+/* The script ended within its frames, every step run and none failed. */
+static void script_passed(const ScriptRun *R)
+{
+	KpT *T = R->H->T;
+	kp_t_eq(T, R->run.failures, 0, "%s: %s", R->s.name, R->failed);
+	kp_t_ok(T, R->run.done, "%s ended in %d frames (at its step %d; %s)", R->s.name, SCRIPT_FRAMES, R->run.step,
+		R->H->last_log);
+	kp_t_eq(T, R->run.steps, R->s.count, "%s: every step ran: %s", R->s.name, R->last_log);
+}
+
+/* The script `text` parsed and run a frame at a time over the host's flow, on the host's clock, to its end. */
+static ScriptRun *run_script(Host *H, const char *name, const char *text)
+{
+	ScriptRun *R = open_script(H, name, text);
+	int k;
+	for (k = 0; k < SCRIPT_FRAMES && script_steps(R); k++) frame(H);
+	script_passed(R);
 	return R;
 }
 
@@ -5850,6 +5934,353 @@ static void script_acts_over_a_game(KpT *T)
 	kp_t_eq(T, kp_script_flow_act(&H->f, &run, &s, why, sizeof why), 0, "cancel-targeting: %s", why);
 }
 
+/* --- a network game saved by its programs and resumed by them --- */
+
+/* The header of the network save `name` the flow wrote, as its lobby reads it (NETG): save_id is the DWORD of its save
+ * command. */
+static KpNetGameHeader net_save_header(const Host *H, const char *name)
+{
+	KpT *T = H->T;
+	KpNetGameSave rec;
+	char path[512];
+	uint8_t *bytes;
+	size_t size = 0;
+	int rc;
+	snprintf(path, sizeof path, "%smaps/save/%s.mlt", H->pref, name);
+	kp_t_ok(T, (bytes = kp_read_file(path, &size)) != NULL, "%s (%s)", path, H->last_log);
+	rc = kp_netsave_koprulu_read(bytes, size, path, 0, &rec, NULL);
+	free(bytes);
+	kp_t_eq(T, rc, KP_NETSAVE_VALID, "%s reads", path);
+	return rec.header;
+}
+
+/* A save made by a network game's menu has the host's date as its ID (SendSaveGameCommand 0x4740e0: time(NULL) in the
+ * save command), by which its lobby finds it on every player's disk: not 0, an ordinary game's, and the game's next save
+ * has another one. */
+static void a_network_save_is_known_by_its_date(KpT *T)
+{
+	static const char SAVES_AS[] =
+		"key F10\n"
+		"wait dialog gamemenu\n"
+		"click control gamemenu.save\n"
+		"wait dialog savegame\n"
+		"text \"%s\"\n"
+		"activate ok\n"
+		"wait nodialog\n"
+		"wait seconds 1\n";
+	static const char *const TYPED[2] = { "first", " again" }; /* the dialog keeps the last save's name */
+	static const char *const NAMES[2] = { "first", "first again" };
+	LoopStorm *l = (LoopStorm *)calloc(1, sizeof *l);
+	Host *H;
+	int k;
+	kp_t_ok(T, l != NULL, "out of memory");
+	kp_t_defer(T, loop_free, l);
+	H = logged_in_host(T, "Fenix");
+	if (!H->f.net.play) kp_t_skip(T, "no network play (the web)");
+	kp_ui_end_dialog(H->f.view.ui, H->f.view.ui->menus.screen); /* the main menu: a typed name has its hotkeys */
+	loop_network_game(H, l);
+	loop_room_start(H);
+	for (k = 0; k < 2; k++) {
+		char script[512];
+		snprintf(script, sizeof script, SAVES_AS, TYPED[k]);
+		H->date += 3 * 60; /* past the two minutes between a network game's saves (IsSaveCooldownOver 0x49add0) */
+		H->f.view.ui->save.sent = 0;
+		run_script(H, NAMES[k], script);
+		kp_t_eq(T, net_save_header(H, NAMES[k]).save_id, H->date, "%s's ID", NAMES[k]);
+	}
+}
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#define PROGRAMS 3
+#define PROGRAM_PAUSE_MS 1 /* the sockets' time after a pass of the programs' frames (Storm runs on the real clock) */
+#define SHARED_EVERY 4     /* the shared hash is taken at these ticks of a game, */
+#define SHARED_TICKS 200   /* this many of them at most */
+#define SHARED_MIN 20      /* the ticks two programs were both seen at */
+#define START_SEED 977302084u
+#define SAVED_MAP "!resume.scm"
+#define SAVED_FILE "maps/save/resume.mlt"
+
+/* One of a network game's programs: its flow and user's folder, and what its game was seen as. */
+typedef struct {
+	Host *H;
+	uint64_t shared[SHARED_TICKS];    /* the shared hash at tick k * SHARED_EVERY, 0 not taken */
+	int seen;                         /* the game was seen: its units' places then */
+	int64_t x[KP_UNITS + 1], y[KP_UNITS + 1];
+	int64_t player;                   /* the player it plays */
+	uint32_t tick;                    /* the last tick seen */
+} Program;
+
+static KpGame *program_game(const Program *p)
+{
+	return p->H->f.game.playing && p->H->f.view.hud_on && p->H->f.game.session ? p->H->f.game.session->g : NULL;
+}
+
+/* A program's game after a frame of its flow. */
+static void watch_program(Program *p)
+{
+	KpGame *g = program_game(p);
+	uint32_t k;
+	int n;
+	if (!g) return;
+	p->tick = (uint32_t)kp_scalar(g, KP_FRAME);
+	p->player = g->local_player;
+	for (n = 1; n <= KP_UNITS && !p->seen; n++) {
+		p->x[n] = g->u.x[n];
+		p->y[n] = g->u.y[n];
+	}
+	p->seen = 1;
+	k = p->tick / SHARED_EVERY;
+	if (p->tick % SHARED_EVERY != 0 || k >= SHARED_TICKS || p->shared[k]) return;
+	kp_t_eq(p->H->T, kp_shared_hash(g, NULL, NULL, &p->shared[k]), 0, "the shared hash");
+}
+
+/* The units of the program's player that are not where the game was first seen with them. */
+static int units_moved(const Program *p)
+{
+	const KpGame *g = program_game(p);
+	int n, moved = 0;
+	for (n = 1; g && n <= KP_UNITS; n++)
+		moved += g->u.owner[n] == p->player && (g->u.x[n] != p->x[n] || g->u.y[n] != p->y[n]);
+	return moved;
+}
+
+/* The seed the host gives the start (time(NULL)): one whose places leave the map's rescuable slot to no player. */
+static uint32_t start_seed(void *ud)
+{
+	(void)ud;
+	return START_SEED;
+}
+
+/* n programs at their main menus, each the host k of one map of 127.0.0.1's ports (--lan-map BASE:n:k), with an ID of
+ * NAMES logged in, order[k]'s, and no viewers' port (--watch-port off). */
+static void open_programs(KpT *T, Program *p, int n, const char *const *names, const int *order)
+{
+	int attempt, k, chosen = 0;
+	memset(p, 0, sizeof *p * PROGRAMS);
+	for (k = 0; k < n; k++) {
+		char maps[400];
+		p[k].H = logged_in_host(T, names[order[k]]);
+		p[k].H->flags.watch_port = -1;
+		snprintf(maps, sizeof maps, "%smaps", p[k].H->pref);
+		kp_t_ok(T, kp_t_mkdir(maps) == 0, "%s", maps);
+	}
+	for (attempt = 0; attempt < FREE_PORT_TRIES && chosen < n; attempt++) {
+		uint32_t base = free_port_base(attempt);
+		for (chosen = 0; chosen < n && choose_udp_on_map(p[chosen].H, base, n, chosen); chosen++) {}
+	}
+	kp_t_eq(T, chosen, n, "the programs' providers on one map's free ports (%s)", p[0].H->last_log);
+	for (k = 0; k < n; k++) {
+		p[k].H->f.view.ui->menus.net_error = 0; /* a taken port's report, which the connection screen would show */
+		p[k].H->f.net.play->nu.hooks.time = start_seed;
+	}
+}
+
+/* The programs' scripts run side by side to their ends, a frame of each program at a time. The programs join the game
+ * of the first one in their order: a joiner's script waits until the one before it is in the host's room. */
+static void run_programs(KpT *T, Program *p, int n, const char *const *name, const char *const *text)
+{
+	const KpScriptRef humans = script_ref(T, KP_SCRIPT_NAME_VALUE, "lobby.humans", 0);
+	ScriptRun *R[PROGRAMS];
+	int pass, k, going = 1, failed = 0, started = 2; /* the first joiner finds the game by itself */
+	for (k = 0; k < n; k++) R[k] = open_script(p[k].H, name[k], text[k]);
+	for (pass = 0; pass < SCRIPT_FRAMES && going && !failed; pass++) {
+		int64_t in_room = 0;
+		char why[256];
+		if (started < n && kp_script_flow_value(&p[0].H->f, NULL, &humans, &in_room, why, sizeof why) == 0
+			&& in_room >= started) {
+			started++;
+		}
+		for (k = going = 0; k < n; k++) {
+			if (k >= started || script_steps(R[k])) going = 1;
+			frame(p[k].H);
+			watch_program(&p[k]);
+			failed |= R[k]->run.failures != 0;
+		}
+		kp_net_sock_sleep(PROGRAM_PAUSE_MS);
+	}
+	for (k = 0; k < n; k++)
+		if (!failed || R[k]->run.failures) script_passed(R[k]); /* of a failed run the script that failed */
+	for (k = 1; k < n; k++) {
+		int t, both = 0;
+		for (t = 0; t < SHARED_TICKS; t++) {
+			if (!p[0].shared[t] || !p[k].shared[t]) continue;
+			both++;
+			kp_t_ok(T, p[0].shared[t] == p[k].shared[t], "%s and %s at tick %d: the shared state differs", name[0], name[k],
+				t * SHARED_EVERY);
+		}
+		kp_t_ok(T, both >= SHARED_MIN, "%s and %s seen at %d ticks", name[0], name[k], both);
+	}
+}
+
+/* The menus from the main menu to the game list, as a player goes through them. */
+#define TO_THE_GAMES \
+	"wait screen gluMain\n" \
+	"click control gluMain.4\n" \
+	"wait dialog gluGameMode and still\n" \
+	"click control glugamemode.original\n" \
+	"wait screen gluConn\n" \
+	"click control gluConn.9\n" \
+	"wait screen gluLogin\n" \
+	"click control glulogin.ok\n" \
+	"wait screen gluJoin\n"
+/* A joiner: the game the network lists, then its room. */
+#define JOINS TO_THE_GAMES \
+	"wait list.count >= 1 within 60000\n" \
+	"until dialog gluChat within 60000 every 2 click control gluJoin.13\n" \
+	"wait game within 120000\n"
+/* The host: a game of the maps' folder's only map, which Create Game preselects; type: the Type list's pick; %d its
+ * players. */
+#define HOSTS(type) TO_THE_GAMES \
+	"click control gluJoin.15\n" \
+	"wait screen gluCreat\n" \
+	type \
+	"click control gluCreat.12\n" \
+	HOSTS_ROOM
+#define HOSTS_ROOM \
+	"wait screen gluChat within 10000\n" \
+	"wait lobby.humans >= %d within 60000\n" \
+	"wait lobby.distributed == 1 within 60000\n" \
+	"wait seconds 1\n" \
+	"click control gluChat.7\n" \
+	"wait game within 60000\n"
+/* The Type list's pick, its row's middle that far below the open list's (13 rows of 16). */
+#define PICKS(below) \
+	"press control gluCreat.17\n" \
+	"move control gluCreat.17 0 " below "\n" \
+	"release control gluCreat.17 0 " below "\n"
+#define PICKS_TOP_VS_BOTTOM PICKS("-80")
+#define PICKS_MELEE PICKS("-64")
+#define PICKS_TEAM_MELEE PICKS("56")
+/* what each leaves in the game's header (the map's templates' type byte) */
+#define TYPE_MELEE 0x02
+#define TYPE_TEAM_MELEE 0x0b
+/* The host saves the game by its menu; the other programs write the save with it. */
+#define SAVES \
+	"wait tick >= 20 within 60000\n" \
+	"key F10\n" \
+	"wait dialog gamemenu\n" \
+	"click control gamemenu.save\n" \
+	"wait dialog savegame\n" \
+	"text \"resume\"\n" \
+	"activate ok\n" \
+	"wait nodialog\n"
+#define SAVED "wait tick >= 120 within 60000\n"
+/* The saved game's host: in Create Game the second of the maps' folder's entries ([replays], [save]), there the second
+ * again (the folder above, the save); then its room. */
+#define RESUMES TO_THE_GAMES \
+	"click control gluJoin.15\n" \
+	"wait screen gluCreat\n" \
+	"expect list.count == 2\n" \
+	"until list.selected == 1 within 10000 every 0.4 key Down\n" \
+	"click control gluCreat.12\n" \
+	"wait seconds 1\n" \
+	"expect list.count == 2\n" \
+	"until list.selected == 1 within 10000 every 0.4 key Down\n" \
+	"click control gluCreat.12\n" \
+	HOSTS_ROOM
+/* Every program goes on with the resumed game and orders its own workers. */
+#define PLAYS_ON \
+	"mark resumed\n" \
+	"select worker 96\n" \
+	"expect selected > 0\n" \
+	"rclick center 120 60\n" \
+	"wait tick >= @resumed.tick + 100 within 60000\n"
+
+/* A network game of n programs and a type saved by its menu and resumed by the same players in programs started again,
+ * another of them its host, so that every player's Storm ID is another one than in the save: each program plays the
+ * record the save has for its ID (RestoreMultiplayerSaveSlots 0x4790b0), the shared state equal at every tick, and the
+ * game goes on with everyone's orders. */
+static void programs_resume_their_save(KpT *T, int n, const char *hosts, int type)
+{
+	static const char *const NAMES[PROGRAMS] = { "Fenix", "Tassadar", "Zeratul" };
+	static const int FIRST[PROGRAMS] = { 0, 1, 2 };
+	Program first[PROGRAMS], again[PROGRAMS];
+	int order[PROGRAMS], k;
+	const char *names[PROGRAMS], *texts[PROGRAMS];
+	char host[2048], path[512];
+	uint8_t *chk, *bytes;
+	size_t size = 0;
+	KpError err;
+	/* a game of terran01's scenario: three players' start locations apart from each other */
+	open_programs(T, first, n, NAMES, FIRST);
+	snprintf(path, sizeof path, "%s\\staredit\\scenario.chk", mission_entry(first[0].H, TERRAN01)->directory);
+	kp_t_ok(T, (chk = kp_files_need(&first[0].H->data->files, path, &size, &err)) != NULL, "%s", err.msg);
+	for (k = 0; k < n; k++) {
+		write_custom_map(first[k].H, SAVED_MAP, chk, size);
+		first[k].H->date += (uint32_t)k; /* no two computers' clocks agree */
+		names[k] = NAMES[k];
+		texts[k] = JOINS SAVED;
+	}
+	free(chk);
+	snprintf(host, sizeof host, hosts, n);
+	texts[0] = host;
+	run_programs(T, first, n, names, texts);
+	/* the players again, the last one the host */
+	for (k = 0; k < n; k++) order[k] = (k + n - 1) % n;
+	open_programs(T, again, n, NAMES, order);
+	snprintf(host, sizeof host, RESUMES PLAYS_ON, n);
+	for (k = 0; k < n; k++) {
+		const Host *saved = first[order[k]].H;
+		const KpNetGameHeader header = net_save_header(saved, "resume");
+		kp_t_eq(T, header.save_id, first[0].H->date, "%s's save: the saving player's date", NAMES[order[k]]);
+		kp_t_eq(T, header.type, type, "%s's save: the game's type", NAMES[order[k]]);
+		snprintf(path, sizeof path, "%s" SAVED_FILE, saved->pref);
+		kp_t_ok(T, (bytes = kp_read_file(path, &size)) != NULL, "%s", path);
+		snprintf(path, sizeof path, "%smaps/save", again[k].H->pref);
+		kp_t_ok(T, kp_t_mkdir(path) == 0, "%s", path);
+		snprintf(path, sizeof path, "%s" SAVED_FILE, again[k].H->pref);
+		write_bytes(T, path, bytes, size);
+		free(bytes);
+		names[k] = NAMES[order[k]];
+		texts[k] = k ? JOINS PLAYS_ON : host;
+	}
+	run_programs(T, again, n, names, texts);
+	for (k = 0; k < n; k++) {
+		const Program *p = &again[k];
+		const KpGame *g = program_game(p);
+		const int storm = p->H->f.net.play->game.local_storm;
+		kp_t_ok(T, g != NULL, "%s: the game goes on (%s)", names[k], p->H->last_log);
+		if (!g) continue;
+		kp_t_eq(T, p->H->f.game.session->loads, 1, "%s: the save loaded", names[k]);
+		kp_t_eq(T, storm, k, "%s: another Storm ID than the save's %d", names[k], order[k]);
+		kp_t_eq(T, g->local_record, kp_setup_storm_slot(&g->setup, storm), "%s: its Storm ID's record", names[k]);
+		kp_t_eq_str(T, g->setup.name[g->local_record], names[k], "the record of %s's name", names[k]);
+		kp_t_eq(T, p->player, first[order[k]].player, "%s: the player it was", names[k]);
+		kp_t_ok(T, units_moved(p) > 0, "%s: its orders moved its units", names[k]);
+		kp_t_eq(T, p->H->f.net.left, 0, "%s: in the network's game", names[k]);
+	}
+}
+#endif
+
+static void a_saved_network_game_resumes(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "two programs' sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	programs_resume_their_save(T, 2, HOSTS(PICKS_MELEE) SAVES SAVED, TYPE_MELEE);
+#endif
+}
+
+/* Top vs Bottom: two forces of allies without a team's leader, so each player's record is its own. */
+static void a_saved_game_of_two_forces_resumes(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "two programs' sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	programs_resume_their_save(T, 2, HOSTS(PICKS_TOP_VS_BOTTOM) SAVES SAVED, KP_GAME_TYPE_TOP_VS_BOTTOM);
+#endif
+}
+
+/* Team Melee's third player is the first one's teammate: it plays the team's player by its leader's slot. */
+static void a_saved_team_game_resumes(KpT *T)
+{
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+	kp_t_skip(T, "three programs' sockets on 127.0.0.1 (POSIX sockets only)");
+#else
+	programs_resume_their_save(T, 3, HOSTS(PICKS_TEAM_MELEE) SAVES SAVED, TYPE_TEAM_MELEE);
+#endif
+}
+
 static const KpTest TESTS[] = {
 	{ "missions_number_the_catalog_and_place_the_scenarios", missions_number_the_catalog_and_place_the_scenarios, 0 },
 	{ "room_start_plays_the_game_in_the_glues_console", room_start_plays_the_game_in_the_glues_console, 0 },
@@ -5879,6 +6310,7 @@ static const KpTest TESTS[] = {
 	{ "a_failing_socket_stops_the_reads", a_failing_socket_stops_the_reads, 0 },
 	{ "storm_answers_without_frames", storm_answers_without_frames, 0 },
 	{ "a_blocking_join_takes_the_hosts_answer", a_blocking_join_takes_the_hosts_answer, 0 },
+	{ "received_turns_stay_while_the_seat_sends", received_turns_stay_while_the_seat_sends, 0 },
 	{ "two_flows_trade_turns_on_their_pump_threads", two_flows_trade_turns_on_their_pump_threads, 0 },
 	{ "play_custom_screens_are_the_originals", play_custom_screens_are_the_originals, 0 },
 	{ "custom_games_end_in_the_next_scenario_or_the_campaign_menu", custom_games_end_in_the_next_scenario_or_the_campaign_menu, 0 },
@@ -5936,6 +6368,10 @@ static const KpTest TESTS[] = {
 	{ "script_acts_over_a_game", script_acts_over_a_game, 0 },
 	{ "script_reads_the_network_lobby", script_reads_the_network_lobby, 0 },
 	{ "network_scripts_parse", network_scripts_parse, 0 },
+	{ "a_network_save_is_known_by_its_date", a_network_save_is_known_by_its_date, 0 },
+	{ "a_saved_network_game_resumes", a_saved_network_game_resumes, 0 },
+	{ "a_saved_game_of_two_forces_resumes", a_saved_game_of_two_forces_resumes, 0 },
+	{ "a_saved_team_game_resumes", a_saved_team_game_resumes, 0 },
 };
 
 KP_SUITE_SPLIT(kp_suite_flow, "test_flow", TESTS);

@@ -1401,7 +1401,7 @@ typedef struct {
 	int32_t history_progress, history_row; /* 0x66b0ec, 0x66b0e4 */
 	int history_table;
 	char version[128];               /* 0x508620: the main menu's version label (kp_ui_menus.c's version_label) */
-	uint32_t time_seed;              /* time(NULL) for the CRT's reseeds (the host's clock; the oracle's from its log) */
+	uint32_t time_seed;              /* time(NULL), the host's to set: a save command's stamp, the CRT's reseeds */
 	const uint32_t *time_seeds;      /* the oracle's: the value of each reseeding burst in order */
 	int time_seed_count, time_seed_next;
 	struct { int pending, race, expansion; uint16_t mission; } warp; /* 0x66a878, 0x66a880, 0x66a884, 0x66a87c */

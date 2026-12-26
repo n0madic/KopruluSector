@@ -730,10 +730,17 @@ static void options_to_ui(const KpFlow *f, KpUi *ui)
 
 static void sounds(KpFlow *f);
 
+/* The host's date where the original asks time(NULL): the ID of a network save (SendSaveGameCommand 0x4740e0), by which
+ * its lobby is resumed (0 would be an ordinary game's), and the menus' srand. Every frame's own: a game's saves have
+ * different IDs. */
+static void date_to_ui(KpFlow *f, KpUi *ui) { ui->menus.time_seed = f->host.date(f->host.ctx); }
+
 /* A new interface over the data's (ADR 0018). */
 static KpUi *new_interface(KpFlow *f, char *why, size_t why_size)
 {
-	return kp_interface_new_data(&f->data->ui, &f->language.locale, why, why_size);
+	KpUi *ui = kp_interface_new_data(&f->data->ui, &f->language.locale, why, why_size);
+	if (ui) date_to_ui(f, ui);
+	return ui;
 }
 
 /* The logical screen a game gets on this window (a game may narrow where a glue screen keeps 640 x 480). */
@@ -2622,6 +2629,7 @@ static void start_over(KpFlow *f);
 void kp_flow_frame(KpFlow *f)
 {
 	tell_missing_glyphs(f);
+	if (f->view.ui) date_to_ui(f, f->view.ui);
 	if (f->game.waiting) mission_wait(f);
 	if (f->cine_then.kind != THEN_NONE && !f->host.cine_active(f->host.ctx)) cine_continue(f); /* the cinematics ended */
 	f->screen.fixed = kp_flow_glue_active(f); /* a glue screen keeps the original's 640 x 480 */

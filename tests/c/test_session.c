@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "kp_data.h"
+#include "kp_gametype.h"
 #include "kp_ids.h"
 #include "kp_kpf.h"
 #include "kp_oracle.h"
@@ -541,9 +542,9 @@ static void session_a_loaded_save_continues_as_the_saved_game(KpT *T)
 	same_crcs(T, &before, &got, "unchanged");
 }
 
-/* A copy of a save with one byte of its CMDS section changed, the section's CRC-32 made right (a container that
- * parses: what follows checks the queue itself). */
-static uint8_t *queue_byte_changed(KpT *T, const uint8_t *save, size_t size, size_t at, uint8_t value)
+/* A copy of a save with one byte of its section fourcc changed (at from its start, or from its end below 0), the
+ * section's CRC-32 made right (a container that parses: what follows checks the section itself). */
+static uint8_t *section_byte_changed(KpT *T, const uint8_t *save, size_t size, const char *fourcc, long at, uint8_t value)
 {
 	KpKpf c;
 	KpError err;
@@ -556,13 +557,14 @@ static uint8_t *queue_byte_changed(KpT *T, const uint8_t *save, size_t size, siz
 	for (k = 0; k < c.section_count; k++) {
 		const KpKpfSection *sec = &c.sections[k];
 		uint8_t *data = copy + (sec->data - copy);
-		if (strcmp(sec->fourcc, "CMDS") != 0 || at >= sec->size) continue;
-		data[at] = value;
+		long byte = at < 0 ? (long)sec->size + at : at;
+		if (strcmp(sec->fourcc, fourcc) != 0 || byte < 0 || byte >= (long)sec->size) continue;
+		data[byte] = value;
 		kp_le_put32(copy + KP_KPF_HEADER_SIZE + (size_t)KP_KPF_ENTRY_SIZE * (size_t)k + 20, kp_crc32(data, sec->size));
 		changed = 1;
 	}
 	kp_kpf_free(&c);
-	kp_t_ok(T, changed, "the save's queue has a byte %lu", (unsigned long)at);
+	kp_t_ok(T, changed, "the save's %s has a byte %ld", fourcc, at);
 	return copy;
 }
 
@@ -622,17 +624,17 @@ static void session_a_game_save_keeps_the_queued_commands_and_the_campaign(KpT *
 	kp_t_defer(T, free, b);
 	kp_t_ok(T, as == bs && memcmp(a, b, as) == 0, "the same save again");
 	/* CMDS: u32 the count (1), then the command's u8 player and u16 size */
-	kp_t_ok(T, kp_save_load(other, queue_byte_changed(T, bytes, size, 4, 0), size, &id, NULL, NULL, &err) == 0,
+	kp_t_ok(T, kp_save_load(other, section_byte_changed(T, bytes, size, "CMDS", 4, 0), size, &id, NULL, NULL, &err) == 0,
 		"a queued command of player 0 loads: %s", err.msg);
 	crcs(T, other, &before);
 	wrong = id;
 	memset(wrong.source_hash, 'x', sizeof wrong.source_hash);
 	kp_t_ok(T, kp_save_load(other, bytes, size, &wrong, NULL, NULL, &err) != 0, "a save of another data set is refused");
-	kp_t_ok(T, kp_save_load(other, queue_byte_changed(T, bytes, size, 4, KP_TURNS_SLOTS), size, &id, NULL, NULL, &err) != 0
+	kp_t_ok(T, kp_save_load(other, section_byte_changed(T, bytes, size, "CMDS", 4, KP_TURNS_SLOTS), size, &id, NULL, NULL, &err) != 0
 		&& strstr(err.msg, "bad commands") != NULL, "a queued command of player %d is refused: %s", KP_TURNS_SLOTS, err.msg);
 	{
-		uint8_t *empty = queue_byte_changed(T, bytes, size, 5, 0);
-		empty = queue_byte_changed(T, empty, size, 6, 0);
+		uint8_t *empty = section_byte_changed(T, bytes, size, "CMDS", 5, 0);
+		empty = section_byte_changed(T, empty, size, "CMDS", 6, 0);
 		kp_t_ok(T, kp_save_load(other, empty, size, &id, NULL, NULL, &err) != 0 && strstr(err.msg, "bad commands") != NULL,
 			"an empty queued command is refused: %s", err.msg);
 	}
@@ -1852,8 +1854,8 @@ static KpDataMap *custom_map(KpT *T, const uint8_t *chk, size_t size)
 	return map;
 }
 
-/* A session of the custom map's Use Map Settings game, loaded (not started) under its key "maps/<name>". */
-static KpSession *custom_loaded(KpT *T, KpDataMap *map)
+/* A session of the custom map's game read for load, loaded (not started) under its key "maps/<name>". */
+static KpSession *map_loaded(KpT *T, KpDataMap *map, KpChkLoad load)
 {
 	const KpData *d = kp_t_data(T);
 	KpSession *s = (KpSession *)calloc(1, sizeof *s);
@@ -1861,12 +1863,15 @@ static KpSession *custom_loaded(KpT *T, KpDataMap *map)
 	KpError err;
 	if (!s) kp_t_fail(T, "out of memory");
 	kp_t_defer(T, free_session, s);
-	kp_t_ok(T, kp_data_map_mission(map, KP_CHK_UMS, &m, &err) == 0, "%s", err.msg);
-	kp_t_eq(T, m.load, KP_CHK_UMS, "the mission's load");
+	kp_t_ok(T, kp_data_map_mission(map, load, &m, &err) == 0, "%s", err.msg);
+	kp_t_eq(T, m.load, load, "the mission's load");
 	if (kp_session_load_from(s, &d->shared, &d->dat, &m, "maps/marine_group.scx", &map->files) != 0)
 		kp_t_fail(T, "the game does not load: %s", s->error);
 	return s;
 }
+
+/* Its Use Map Settings game */
+static KpSession *custom_loaded(KpT *T, KpDataMap *map) { return map_loaded(T, map, KP_CHK_UMS); }
 
 /* The lobby's setup of the map: its CHK's humans and computers as the lobby's (6 human, 5 computer), named; the
  * slots 8..11 none (Storm ID -1, as every network replay's header has them). */
@@ -2029,6 +2034,77 @@ static void session_a_custom_maps_game(KpT *T)
 }
 
 #define TERRAN01 "missions/terran/terran01"
+#define LEADERS 5            /* KpGameSetup's leader[] and race_summary[], MAPC's last fields (i64 each) */
+#define LOBBY_RACES 8
+
+/* A team game's save holds its whole setup: the forces' leaders (0x5264ab) and the lobby's races (0x5264a0) with the
+ * records, so the game started again from it has the saved one's trigger lists, one a leader, and the save loads. A
+ * save whose MAPC is of another version is another build's to the lists (kp_save_check), one whose leader is no slot
+ * is damaged. */
+static void a_team_games_save_keeps_its_leaders(KpT *T)
+{
+	static const char *const NEED[] = { TERRAN01, NULL };
+	KpSession *s, *again;
+	KpDataMap *map, *from_save;
+	KpSessionStart start;
+	KpSaveIdentity id;
+	KpSaveMap saved;
+	KpStateCrcs expected, got;
+	KpGameSetup setup;
+	KpMission m;
+	KpError err;
+	uint8_t *bytes, *bad;
+	size_t size;
+	int k;
+	if (!kp_t_ready(T, "test_session.a_team_games_save_keeps_its_leaders", NEED)) return;
+	id = identity(T);
+	if (!kp_oracle_mission(".", TERRAN01, &m, &err)) kp_t_fail(T, "%s", err.msg);
+	map = custom_map(T, m.blob, m.chk_size);
+	kp_mission_free(&m);
+	kp_t_team_setup(&setup, KP_RACE_ZERG, KP_RACE_TERRAN);
+	setup.template_record[KP_TEMPLATE_VICTORY] = KP_VICTORY_MELEE; /* the game's own triggers, every player's */
+	s = map_loaded(T, map, KP_CHK_MELEE);
+	kp_session_start_defaults(&start);
+	start.seed = SEED;
+	start.has_setup = 1;
+	start.setup = setup;
+	start.local_storm = 1;
+	if (kp_session_start(s, &start) != 0) kp_t_fail(T, "the game does not start: %s", s->error);
+	kp_t_guard(T, s->g);
+	kp_t_ok(T, s->g->setup.leader[1] == 1 && s->g->setup.leader[2] == 2, "two teams, led by slots 1 and 2");
+	step(T, s, 5);
+	kp_t_ok(T, kp_save_encode(s, &id, NULL, NULL, &bytes, &size, &err) == 0, "%s", err.msg);
+	kp_t_defer(T, free, bytes);
+	step(T, s, 1);
+	crcs(T, s, &expected);
+	kp_t_eq(T, kp_save_check(bytes, size, &id, &err), KP_SAVE_LOADABLE, "the save: %s", err.msg);
+	kp_t_eq(T, kp_save_map(bytes, size, &id, &saved, &err), 1, "its map: %s", err.msg);
+	from_save = custom_map(T, saved.chk, saved.chk_size);
+	free(saved.chk);
+	again = map_loaded(T, from_save, saved.load);
+	kp_session_start_defaults(&start);
+	start.seed = SEED;
+	start.has_setup = 1;
+	start.setup = saved.setup;
+	start.local_storm = 1;
+	if (kp_session_start(again, &start) != 0) kp_t_fail(T, "the game does not start again: %s", again->error);
+	kp_t_guard(T, again->g);
+	kp_t_ok(T, kp_save_load(again, bytes, size, &id, NULL, NULL, &err) == 0, "%s", err.msg);
+	step(T, again, 1);
+	crcs(T, again, &got);
+	same_crcs(T, &expected, &got, "the loaded save's next step");
+	for (k = 0; k < LEADERS; k++) kp_t_eq(T, saved.setup.leader[k], s->g->setup.leader[k], "force %d's leader", k);
+	for (k = 0; k < LOBBY_RACES; k++)
+		kp_t_eq(T, saved.setup.race_summary[k], s->g->setup.race_summary[k], "slot %d's race in the lobby", k);
+	/* refusals */
+	bad = section_byte_changed(T, bytes, size, "MAPC", 0, 0xfe); /* the version */
+	kp_t_eq(T, kp_save_check(bad, size, &id, &err), KP_SAVE_OTHER_BUILD, "another MAPC: %s", err.msg);
+	kp_t_ok(T, kp_save_map(bad, size, &id, &saved, &err) < 0 && strstr(err.msg, "another build") != NULL, "%s", err.msg);
+	bad = section_byte_changed(T, bytes, size, "MAPC", -8 * (LEADERS - 1), LOBBY_RACES); /* force 1's leader */
+	kp_t_ok(T, kp_save_map(bad, size, &id, &saved, &err) < 0 && strstr(err.msg, "damaged") != NULL,
+		"a leader that is no slot: %s", err.msg);
+}
+
 /* The original's own replays of the emulator's campaign chains (phase RP, stage RP0; private): each game is one cheat
  * command at the end, whose block the playback never dispatches. */
 static const struct {
@@ -2572,6 +2648,7 @@ static const KpTest TESTS[] = {
 	{ "session_replay_record_in_a_save", session_replay_record_in_a_save, 0 },
 	{ "session_replay_records_as_the_original", session_replay_records_as_the_original, 0 },
 	{ "session_a_custom_maps_game", session_a_custom_maps_game, 0 },
+	{ "a_team_games_save_keeps_its_leaders", a_team_games_save_keeps_its_leaders, 0 },
 	{ "replay_scenarios_play_back", replay_scenarios_play_back, 6 },
 	{ "replay_plays_play_back", replay_plays_play_back, 12 },
 	{ "replay_runs_play_back", replay_runs_play_back, 8 },

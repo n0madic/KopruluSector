@@ -150,8 +150,8 @@ typedef struct {
 	                           * slots of its CHK's owners) */
 	const struct KpVictoryFiles *victory; /* the victory trigger files (kp_template.h) a game type other than Use Map
 	                                       * Settings loads (SetupVictoryConditions 0x448530); NULL: none in the data */
-	int64_t local_storm; /* the Storm ID of the local human (0x508d58) among a lobby setup's records: a single-player
-	                      * game's 0 */
+	int64_t local_storm; /* the Storm ID of the local human (0x508d58) among the records of a lobby's setup or a saved
+	                      * network game's: a single-player game's 0 */
 } KpStartInput;
 
 struct KpGame;

@@ -96,7 +96,8 @@ typedef struct KpNetPlay {
 	int stopping, pump_failed, wakes;
 	uint32_t error; /* SErrGetLastError of the game's last call (the pump's calls set Storm's own) */
 	/* the copies of the last turns and message the game received (Storm's may go before the next call), and the
-	 * largest turn or message this seat sent (its copies' room) */
+	 * largest turn or message this seat sent (its copies' room). The game reads them while it sends, so only a receive
+	 * call moves them. */
 	uint8_t *turns, *message;
 	size_t turns_room, message_room;
 	uint32_t local_max;

@@ -1393,6 +1393,19 @@ static void close_with(KpUi *ui, int32_t result)
 	if (!c->destroyed) (void)kp_ui_send_user(ui, c->dialog, KP_UI_CLOSE, 0);
 }
 
+/* LobbyJoinCheck 0x450ea0 of a lobby InitJoinedLobby 0x474c60 did not enter: the room closes for the game list. What the
+ * network reported there (ReportNetError 0x474a00: a saved game this player has no file of, a map it cannot hand out) is
+ * a modal box the original's function returns after; ours stands over the room, which closes once it ends. */
+static void entry_refused(KpUi *ui)
+{
+	if (ui->menus.popup < 0) {
+		close_with(ui, R_LEAVE);
+		return;
+	}
+	ch(ui)->leave_result = R_LEAVE;
+	kp_ui_modal_then(ui, room_left, 0);
+}
+
 static int command(KpUi *ui, KpUiControl *d, int32_t id)
 {
 	/* LobbyCommand 0x4509d0 */
@@ -1502,7 +1515,7 @@ static int chat_proc(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 		kp_ui_glue_activate(ui, self, THEME_NONE);
 		(void)base(ui, d, e);
 		/* LobbyJoinCheck 0x450ea0 */
-		if (ui->net->lobby_enter != NULL && !ui->net->lobby_enter(ui->net->host)) close_with(ui, R_LEAVE);
+		if (ui->net->lobby_enter != NULL && !ui->net->lobby_enter(ui->net->host)) entry_refused(ui);
 		else c->polling = 1;
 		return 1;
 	}
