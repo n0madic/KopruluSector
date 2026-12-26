@@ -666,3 +666,24 @@ What checks it:
 
 Each fails without its part of the change, but `a_team_save_resumes_without_a_leader`: that team played on before, and
 the test keeps it so. None of this is compared with a run of the original: its behaviour is read from the atlas.
+
+## A resumed game's replay (2026-12-26)
+
+The replay of a resumed game gave the orders after the load to the wrong players. A save keeps the record since the
+map's start with its header, whose player records have the Storm IDs of the first lobby, and the game went on recording
+under those of the new one. With another host, or anyone back in another order, a playback (Load Replay, a viewer of
+`--watch`) ran one player's orders as another's from the load on. `kp_turns_net_begin` now takes the Storm IDs from the
+record's header ([the format's saves](formats/rep.md#saves)). A replay already written stays as it is.
+
+`test_flow.a_saved_network_game_resumes` and `a_saved_game_of_two_forces_resumes` play each program's replay back from
+the map's start: its shared hash is the live game's at every tick seen after the load, up to the record's last block.
+Both fail without the fix. `test_session.turns_net_record_under_the_headers_storm_ids` has the mapping alone, a damaged
+header among its cases.
+
+Two playbacks stay another game:
+
+- **A game resumed without one of its players:** a playback has that player from the start to its end, because no
+  recorded command takes them out at the load. Their units stand there too, but whatever asks who plays (the victory
+  conditions, a trigger's "all players") counts them.
+- **A team game's,** resumed or not: a replay plays without the team rules, by the original's own test
+  ([the format's header](formats/rep.md#the-header)).

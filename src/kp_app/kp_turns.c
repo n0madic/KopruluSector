@@ -79,12 +79,16 @@ void kp_turns_net(KpTurns *t, KpNetGame *net)
 	t->net = net;
 }
 
-void kp_turns_net_begin(KpTurns *t, int64_t speed)
+void kp_turns_net_begin(KpTurns *t, const uint8_t *header, int64_t speed)
 {
-	int id;
-	for (id = 0; id < KP_NETGAME_PLAYERS; id++) {
-		int r = t->net->storm_index[id];
-		if (r < KP_TURNS_SLOTS) t->storm[r] = id;
+	KpRep rep;
+	int k;
+	memset(&rep, 0, sizeof rep);
+	memcpy(rep.header, header, sizeof rep.header);
+	for (k = 0; k < KP_TURNS_SLOTS; k++) {
+		KpRepPlayer p;
+		kp_rep_player(&rep, k, &p); /* a save's header: any value */
+		if (p.slot < KP_TURNS_SLOTS) t->storm[p.slot] = p.storm >= 0 && p.storm < KP_NETGAME_PLAYERS ? p.storm : -1;
 	}
 	t->frames_per_turn = kp_hub_frames_per_turn((int)speed, (int)t->net->turns_per_second);
 	t->countdown = 0;

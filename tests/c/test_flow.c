@@ -6013,7 +6013,8 @@ typedef struct {
 	int seen;                         /* the game was seen: its units' places then */
 	int64_t x[KP_UNITS + 1], y[KP_UNITS + 1];
 	int64_t player;                   /* the player it plays */
-	uint32_t tick;                    /* the last tick seen */
+	uint32_t first, tick;             /* the first tick seen and the last */
+	int64_t turns_ahead;              /* the turn counter less the tick */
 } Program;
 
 static KpGame *program_game(const Program *p)
@@ -6029,6 +6030,8 @@ static void watch_program(Program *p)
 	int n;
 	if (!g) return;
 	p->tick = (uint32_t)kp_scalar(g, KP_FRAME);
+	if (!p->seen) p->first = p->tick;
+	p->turns_ahead = kp_scalar(g, KP_TURN) - p->tick;
 	p->player = g->local_player;
 	for (n = 1; n <= KP_UNITS && !p->seen; n++) {
 		p->x[n] = g->u.x[n];
@@ -6200,6 +6203,12 @@ static void run_programs(KpT *T, Program *p, int n, const char *const *text)
 	"expect selected > 0\n" \
 	"rclick center 120 60\n" \
 	"wait tick >= @resumed.tick + 100 within 60000\n"
+/* The last order of a program: a playback ends at its record's last block, which it does not run. */
+#define ORDERS_ONCE_MORE \
+	"wait tick >= @resumed.tick + 160 within 60000\n" \
+	"select worker 96\n" \
+	"rclick center -60 60\n" \
+	"wait tick >= @resumed.tick + 190 within 60000\n"
 /* A program quits the game by its menu. */
 #define LEAVES \
 	"menu quit-mission\n" \
@@ -6312,14 +6321,111 @@ static void resumed_plays_on(KpT *T, const Program *p, int k)
 	kp_t_eq(T, p->H->f.net.left, 0, "%s: in the network's game", p->name);
 }
 
+typedef struct {
+	KpSession session;
+	KpRep rep;
+	KpDataMap map;
+	int map_open;
+} Playback;
+
+static void playback_free(void *ud)
+{
+	Playback *b = (Playback *)ud;
+	kp_session_free(&b->session); /* before the map it reads */
+	if (b->map_open) kp_data_map_close(&b->map);
+	kp_rep_free(&b->rep);
+	free(b);
+}
+
+/* The replay a resumed program's game would leave, played back from the map's start: it is the game at every tick the
+ * program was seen at since the load, up to the record's last block (which a playback does not run), so that each
+ * player's commands before and after the load run as that player's. Not at the load's own tick: the save command, which
+ * no record keeps, has had the units check their places (kp_save_game_effects). The hash is taken with what a playback
+ * has otherwise by design: the player records are the first lobby's, and its turn counter counts its frames. */
+static void replay_is_the_game(KpT *T, const Program *p)
+{
+	const KpGame *live = program_game(p);
+	Playback *b = (Playback *)calloc(1, sizeof *b);
+	KpSessionStart st;
+	KpMission m;
+	KpError err;
+	KpRep rep;
+	uint8_t *file, *chk;
+	size_t size, at;
+	int64_t f, last = 0;
+	int same = 0, failed;
+	kp_t_ok(T, live && b, "%s: its game", p->name);
+	kp_t_defer(T, playback_free, b);
+	kp_t_ok(T, kp_session_replay_file(p->H->f.game.session, NULL, &rep, &err) == 0, "%s's replay: %s", p->name, err.msg);
+	failed = kp_rep_write(&rep, &file, &size, &err);
+	kp_rep_free(&rep);
+	kp_t_ok(T, failed == 0, "%s's replay file: %s", p->name, err.msg);
+	failed = kp_rep_read(&b->rep, file, size, NULL, &err);
+	free(file);
+	kp_t_ok(T, failed == 0, "%s's replay reads back: %s", p->name, err.msg);
+	for (at = 0; at + 5 <= b->rep.record_size; at += 5 + (size_t)b->rep.record[at + 4]) last = kp_le_u32(b->rep.record + at);
+	kp_t_ok(T, (chk = (uint8_t *)malloc(b->rep.chk_size)) != NULL, "out of memory");
+	memcpy(chk, b->rep.chk, b->rep.chk_size);
+	kp_t_ok(T, kp_data_map_from_chk(&b->map, &p->H->data->files, chk, b->rep.chk_size, SAVED_MAP, &err) == 0, "%s", err.msg);
+	b->map_open = 1;
+	kp_t_ok(T, kp_data_map_mission(&b->map, KP_CHK_MELEE, &m, &err) == 0, "%s", err.msg);
+	kp_t_ok(T, kp_session_load_from(&b->session, &p->H->data->shared, &p->H->data->dat, &m, "maps/" SAVED_MAP,
+		&b->map.files) == 0, "%s", b->session.error);
+	kp_session_start_defaults(&st);
+	kp_t_eq(T, kp_session_replay_start(&st, &b->rep), 0, "%s's replay plays", p->name);
+	st.replay = &b->rep;
+	st.replay_as_game = 1;
+	kp_t_ok(T, kp_session_start(&b->session, &st) == 0, "%s's playback: %s", p->name, b->session.error);
+	for (f = 1; f <= last; f++) {
+		KpGame *g = b->session.g;
+		const uint64_t *seen = f % SHARED_EVERY == 0 && f / SHARED_EVERY < SHARED_TICKS ? &p->shared[f / SHARED_EVERY] : NULL;
+		KpGameSetup setup;
+		int64_t race[KP_PLAYERS], force[KP_PLAYERS];
+		uint64_t h;
+		if (f > p->first) kp_scalar_set(g, KP_TURN, f - 1 + p->turns_ahead); /* the selections' stamps have it too */
+		kp_t_ok(T, kp_session_step(&b->session, NULL), "%s's playback at tick %lld: %s", p->name, (long long)f, b->session.error);
+		if (f <= p->first || !seen || !*seen) continue;
+		setup = g->setup;
+		memcpy(race, g->players.race, sizeof race);
+		memcpy(force, g->players.force, sizeof force);
+		g->setup = live->setup;
+		memcpy(g->players.race, live->players.race, sizeof race);
+		memcpy(g->players.force, live->players.force, sizeof force);
+		failed = kp_shared_hash(g, NULL, NULL, &h);
+		g->setup = setup;
+		memcpy(g->players.race, race, sizeof race);
+		memcpy(g->players.force, force, sizeof force);
+		kp_t_ok(T, failed == 0 && h == *seen, "%s's replay is another game at tick %lld", p->name, (long long)f);
+		same++;
+	}
+	kp_t_ok(T, same >= SHARED_MIN, "%s's replay: the game at %d ticks", p->name, same);
+}
+
+/* A game that was not resumed records each player's commands under the network's Storm IDs. */
+static void recorded_as_the_network(KpT *T, const Program *p)
+{
+	const KpNetGame *ng = &p->H->f.net.play->game;
+	int id, humans = 0;
+	kp_t_ok(T, program_game(p) != NULL, "%s: its game (%s)", p->name, p->H->last_log);
+	for (id = 0; id < KP_NETGAME_PLAYERS; id++) {
+		const int r = ng->storm_index[id];
+		if (r >= KP_TURNS_SLOTS) continue;
+		kp_t_eq(T, p->H->f.game.session->turns.storm[r], id, "%s: record %d's Storm ID", p->name, r);
+		humans++;
+	}
+	kp_t_ok(T, humans >= 2, "%s: %d players", p->name, humans);
+}
+
 /* A network game of n programs and a type saved by its menu and resumed by the same players in programs started again,
  * another of them its host, so that every player's Storm ID is another one than in the save: each program plays the
  * record the save has for its ID (RestoreMultiplayerSaveSlots 0x4790b0), the shared state equal at every tick, and the
  * game goes on with everyone's orders. */
 static void programs_resume_their_save(KpT *T, int n, const char *hosts, int type)
 {
-	static const char *const SAVE_TEXT[PROGRAMS - 1] = { JOINS SAVED, JOINS SAVED };
-	static const char *const RESUME_TEXT[PROGRAMS - 1] = { JOINS PLAYS_ON, JOINS PLAYS_ON };
+	/* a command of the first lobby's in the record too, one that moves no unit through the save */
+	static const char *const SAVE_TEXT[PROGRAMS - 1] = { JOINS "select worker 96\n" SAVED, JOINS "select worker 96\n" SAVED };
+	static const char *const RESUME_TEXT[PROGRAMS - 1] = { JOINS PLAYS_ON ORDERS_ONCE_MORE,
+		JOINS PLAYS_ON ORDERS_ONCE_MORE };
 	Program first[PROGRAMS], again[PROGRAMS];
 	int order[PROGRAMS] = { 0 }, k;
 	programs_play(T, first, n, 0, hosts, SAVE_TEXT);
@@ -6328,11 +6434,15 @@ static void programs_resume_their_save(KpT *T, int n, const char *hosts, int typ
 		kp_t_eq(T, header.save_id, first[0].H->date, "%s's save: the saving player's date", first[k].name);
 		kp_t_eq(T, header.type, type, "%s's save: the game's type", first[k].name);
 		order[k] = (k + n - 1) % n; /* the last player the host */
+		recorded_as_the_network(T, &first[k]);
 	}
-	programs_resume(T, first, SAVE_NAME, again, n, order, RESUMES PLAYS_ON, RESUME_TEXT);
+	programs_resume(T, first, SAVE_NAME, again, n, order, RESUMES PLAYS_ON ORDERS_ONCE_MORE, RESUME_TEXT);
 	for (k = 0; k < n; k++) {
 		resumed_plays_on(T, &again[k], k);
 		kp_t_eq(T, again[k].player, first[order[k]].player, "%s: the player it was", again[k].name);
+		/* a team game's playback is another game from its start: IsTeamGame 0x4b2d90 needs the multiplayer byte, 0 in a
+		 * replay */
+		if (type != TYPE_TEAM_MELEE) replay_is_the_game(T, &again[k]);
 	}
 }
 

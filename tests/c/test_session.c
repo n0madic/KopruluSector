@@ -453,6 +453,60 @@ static void turns_replay_feed_and_live_commands(KpT *T)
 	kp_t_eq(T, (int64_t)size, 0, "a playback records no seat");
 }
 
+static void free_net_game(void *p) { free(p); }
+
+/* A network game's recording keeps each player's commands under the Storm ID the record's header has for that player,
+ * whatever the network's now (a resumed game's lobby has others): a playback finds the players by the header. A player
+ * the header has no Storm ID for is not recorded, and a damaged save's header names no record past the eight. */
+static void turns_net_record_under_the_headers_storm_ids(KpT *T)
+{
+	KpTurns *t = turns_new(T);
+	KpRecorder *got = recorder_new(T), *want = recorder_new(T);
+	KpNetGame *net = (KpNetGame *)calloc(1, sizeof *net);
+	KpRepGame game;
+	KpRep rep;
+	KpCommand list[3];
+	const uint8_t *a, *b;
+	size_t na, nb;
+	int k;
+	kp_t_ok(T, net != NULL, "out of memory");
+	kp_t_defer(T, free_net_game, net);
+	memset(&game, 0, sizeof game);
+	for (k = 0; k < 8; k++) {
+		game.players[k].slot = (uint32_t)k;
+		game.players[k].storm = -1;
+	}
+	game.players[2].storm = 1; /* the first lobby's */
+	game.players[4].storm = 0;
+	game.players[6].storm = 3;
+	game.players[7].storm = KP_NETGAME_PLAYERS;
+	memset(&rep, 0, sizeof rep);
+	kp_rep_header(&rep, &game);
+	rep.header[KP_REP_PLAYER_RECORDS + 6 * KP_REP_PLAYER_SIZE + 3] = 0x80; /* record 6's slot: 0x80000006 */
+	net->turns_per_second = 8;
+	memset(net->storm_index, 0xff, sizeof net->storm_index);
+	net->storm_index[0] = 2; /* the resumed one's */
+	net->storm_index[1] = 4;
+	net->storm_index[2] = 5;
+	kp_turns_net(t, net);
+	kp_turns_begin(t, 2);
+	kp_turns_net_begin(t, rep.header, 6);
+	for (k = 0; k < KP_TURNS_SLOTS; k++)
+		kp_t_eq(T, t->storm[k], k == 2 ? 1 : k == 4 ? 0 : -1, "player %d's Storm ID in the record", k);
+	memset(list, 0, sizeof list);
+	for (k = 0; k < 3; k++) {
+		list[k].player = net->storm_index[k];
+		list[k].bytes = k == 1 ? TURN_HOLD : TURN_STOP;
+		list[k].size = sizeof TURN_STOP;
+	}
+	kp_turns_record(t, got, 7, list, 3);
+	kp_record_command(want, 7, 1, TURN_STOP, sizeof TURN_STOP);
+	kp_record_command(want, 7, 0, TURN_HOLD, sizeof TURN_HOLD);
+	a = kp_record_bytes(got, &na);
+	b = kp_record_bytes(want, &nb);
+	kp_t_ok(T, na == nb && memcmp(a, b, na) == 0, "recorded under them (%d bytes, %d)", (int)na, (int)nb);
+}
+
 static void fail_in_the_game(void *ud) { kp_game_fail((KpGame *)ud, "test: a failure in the console's input"); }
 
 static void reach_the_game(void *ud) { (*(int *)ud)++; }
@@ -2634,6 +2688,7 @@ static const KpTest TESTS[] = {
 	{ "session_speed_and_commands", session_speed_and_commands, 0 },
 	{ "turns_local_queue_and_recording", turns_local_queue_and_recording, 0 },
 	{ "turns_replay_feed_and_live_commands", turns_replay_feed_and_live_commands, 0 },
+	{ "turns_net_record_under_the_headers_storm_ids", turns_net_record_under_the_headers_storm_ids, 0 },
 	{ "session_saves_are_compressed_and_refuse_other_builds", session_saves_are_compressed_and_refuse_other_builds, 0 },
 	{ "session_guard_stops_the_game", session_guard_stops_the_game, 0 },
 	{ "session_a_mission_without_its_files_does_not_load", session_a_mission_without_its_files_does_not_load, 0 },

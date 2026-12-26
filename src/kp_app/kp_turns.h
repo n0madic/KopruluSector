@@ -103,10 +103,11 @@ int kp_turns_net_replay(KpTurns *t, KpNetGame *net, const KpRep *rep);
 void kp_turns_seats(KpTurns *t, KpTurnHub *hub, int seat);
 /* A network game's seat: its turns the network game's (kept until kp_turns_free; t zeroed). */
 void kp_turns_net(KpTurns *t, KpNetGame *net);
-/* A network game's seat once the network game began (kp_netgame_game_begin): its Storm IDs' records, under which the
- * recording keeps their commands, and the frames per turn of the game's speed (0..6) with the provider's turns per
- * second. */
-void kp_turns_net_begin(KpTurns *t, int64_t speed);
+/* A network game's seat once the network game began (kp_netgame_game_begin): the Storm IDs the recording keeps the
+ * players' commands under, those of the player records in the record's header (KP_REP_HEADER_SIZE bytes), by which a
+ * playback finds the players again: a resumed game's are its first lobby's, not the network's now, and a player it has
+ * none for is not recorded. And the frames per turn of the game's speed (0..6) with the provider's turns per second. */
+void kp_turns_net_begin(KpTurns *t, const uint8_t *header, int64_t speed);
 /* Once the game started: the local player, whom LOCAL's recording watches (Storm ID 0) and whom the feed's commands
  * run as until a Storm ID names a record. */
 void kp_turns_begin(KpTurns *t, int64_t local_player);

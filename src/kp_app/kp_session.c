@@ -371,7 +371,7 @@ static void net_first(void *ud)
 	if (!s->net_begun) {
 		s->net_begun = 1;
 		kp_netgame_game_begin(s->turns.net, s->g);
-		kp_turns_net_begin(&s->turns, kp_scalar(s->g, KP_SPEED));
+		kp_turns_net_begin(&s->turns, s->rec_header, kp_scalar(s->g, KP_SPEED)); /* a resumed game's record is loaded */
 	}
 	f->status = net_turn(s, 0);
 }
