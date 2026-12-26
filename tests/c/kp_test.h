@@ -204,6 +204,14 @@ void kp_t_dat_set(KpT *T, KpOracleGame *og, const char *table, const char *colum
 KpScalar kp_t_scalar(KpT *T, const char *name);
 /* The units of a list (g.lists.<name>), in order, into out (at most max); returns the count. */
 int kp_t_list_units(KpGame *g, int list, int64_t *out, int max);
+/* A Team Melee lobby on terran01 (whose map slots are 1 a human's, 2 a rescuable's and 4 a computer's): teams 4 (two
+ * players a team), fixed positions, a town hall and four workers, no victory file; records 0 (Storm ID 1, race0) and 1
+ * (Storm ID 0, race1) humans of force 1, record 2 the rescuable (Protoss) and record 4 a lobby computer (Terran) of
+ * force 2, record 3 empty (Zerg). */
+void kp_t_team_setup(KpGameSetup *s, int64_t race0, int64_t race1);
+/* The team game of a setup started for the seat of Storm ID local_storm, as kp_t_game. Of kp_t_team_setup's, Storm ID 0's
+ * seat is force 1's leader (record and player 1), Storm ID 1's its member: record 0 that plays as player 1. */
+KpOracleGame *kp_t_team_game(KpT *T, const KpGameSetup *s, int64_t local_storm);
 
 /* --- the suites (tests/c/test_*.c) --- */
 extern const KpSuite kp_suite_rng, kp_suite_initial_state, kp_suite_scenarios, kp_suite_save, kp_suite_references,

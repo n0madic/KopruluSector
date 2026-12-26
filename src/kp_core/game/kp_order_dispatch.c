@@ -504,7 +504,7 @@ static void order_rescue_passive(KpGame *g, int64_t n)
 	}
 	if (u->owner[n] == g->local_player && !g->w->replay) { /* PlayRescueSound 0x446b30: 0x446940 with [1, 0] */
 		g->w->spr.sel_timer[s] = RESCUE_FLASH;
-		kp_play_unit_sound(g, RESCUE_SOUND + g->players.race[g->local_player], n);
+		kp_play_unit_sound(g, RESCUE_SOUND + kp_local_race(g), n);
 	}
 	g->interface_refresh++; /* RefreshStatusUi 0x4a7ed0, for the interface */
 }

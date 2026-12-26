@@ -28,7 +28,6 @@
 #define TILED_DELETE 4               /* Koprulu's shown Delete: the in-game save dialog's art */
 #define TILED_CANCEL 5
 #define LISTED_MAX 28                /* EnumerateReplayFiles 0x4803d0: names of 28 characters or more stay unlisted */
-#define LIST_OWNED 0x10              /* AddReplayNameToList 0x481300: the row's text copied */
 #define NAME_BYTES 256               /* a listed file's name at most (longer ones are past LISTED_MAX anyway) */
 #define VK_DELETE 0x2e
 #define GLU_TITLE 0xb3               /* gluAll: the dialog's title */
@@ -126,7 +125,7 @@ void kp_ui_replay_listed(KpUi *ui, const char *file)
 	memcpy(name, file, n);
 	name[n] = 0;
 	if (kp_text_chars((const uint8_t *)name) >= LISTED_MAX || strcmp(name, LAST_REPLAY) == 0) return;
-	(void)kp_ui_list_add(ui, ui->replay_save.list, (const uint8_t *)name, LIST_OWNED);
+	(void)kp_ui_list_add(ui, ui->replay_save.list, (const uint8_t *)name, KP_UI_LIST_OWNED); /* 0x481300 */
 }
 
 static void fill(KpUi *ui, int32_t list)
@@ -268,7 +267,7 @@ static void name_text(KpUi *ui, char *out, size_t size, int string, const char *
 	memcpy(cut, name, n);
 	cut[n] = 0;
 	if (n != strlen(name)) memcpy(cut + n, ELLIPSIS, sizeof ELLIPSIS);
-	kp_ui_format_name_xy(out, size, kp_ui_tbl(ui, KP_UI_NETWORK, (uint8_t)string), (const uint8_t *)cut, 0, 0);
+	kp_ui_format(out, size, kp_ui_tbl(ui, KP_UI_NETWORK, (uint8_t)string), (const uint8_t *)cut, 0, 0);
 }
 
 static void name_box(KpUi *ui, int string, const char *name, const char *bin, KpUiModalDone done)

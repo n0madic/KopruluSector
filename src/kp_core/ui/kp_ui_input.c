@@ -171,7 +171,8 @@ static void select_locally(KpUi *ui, const int64_t *units, int n, int sound, int
 	if (send) send_selection(ui, units, n);
 }
 
-/* --- the control groups (group.cpp, atlas P22, P25) --- */
+/* --- the control groups (group.cpp, atlas P22, P25): the rows of the seat's own record (0x508d54), as the commands write
+ * them; in a team game its units are its leader's, the local player's --- */
 
 static int group_kept(KpGame *g, int64_t u, int n)
 {
@@ -185,7 +186,7 @@ int kp_ui_group_held(const KpUi *ui, int group)
 	const int64_t *row;
 	int n = 0, k;
 	if (g == NULL || group < 0 || group >= KP_GROUPS) return 0;
-	row = g->groups[g->local_player][group];
+	row = g->groups[g->local_record][group];
 	while (n < SLOTS && row[n] != 0) n++;
 	for (k = 0; k < n; k++) {
 		if (group_kept(g, kp_unit_from_ref(g, row[k]), n)) return 1; /* select_group would keep it */
@@ -197,7 +198,7 @@ int kp_ui_group_held(const KpUi *ui, int group)
 static void centre_on_group(KpUi *ui, int group)
 {
 	KpGame *g = game(ui);
-	const int64_t *row = g->groups[g->local_player][group];
+	const int64_t *row = g->groups[g->local_record][group];
 	int n = 0, m = 0, k;
 	int32_t sx = 0, sy = 0;
 	if (group >= 10) return;
@@ -272,7 +273,7 @@ static void flash_rally(KpUi *ui, int64_t n)
 static void select_group(KpUi *ui, int group)
 {
 	KpGame *g = game(ui);
-	const int64_t *row = &g->groups[0][0][0] + ((int64_t)g->local_player * KP_GROUPS + group) * KP_SLOTS;
+	const int64_t *row = &g->groups[0][0][0] + ((int64_t)g->local_record * KP_GROUPS + group) * KP_SLOTS;
 	int64_t list[SLOTS], last = 0;
 	int n = 0, kept = 0, k;
 	memset(list, 0, sizeof list);
@@ -297,10 +298,10 @@ static void select_group(KpUi *ui, int group)
 static int recall_group_of(KpUi *ui, int64_t unit)
 {
 	KpGame *g = game(ui);
-	int64_t p = g->local_player, ref = kp_ui_unit_ref(g, unit);
+	int64_t p = g->local_record, ref = kp_ui_unit_ref(g, unit);
 	int best = -1, a, k;
-	/* With no best yet the original compares with the stamps' word before this player's (0x66cad8 + (p * 8 - 1) * 2):
-	 * the previous player's last stamp, and for player 0 a zero (the bss before the table) */
+	/* With no best yet the original compares with the stamps' word before this record's (0x66cad8 + (p * 8 - 1) * 2):
+	 * the previous record's last stamp, and for record 0 a zero (the bss before the table) */
 	uint16_t best_stamp = p > 0 ? (uint16_t)g->recent_stamps[p - 1][KP_RECENT - 1] : 0;
 	for (a = KP_RECENT - 1; a >= 0; a--) {
 		const int64_t *row = &g->groups[0][0][0] + (p * KP_GROUPS + RECENT_FIRST + a) * KP_SLOTS;

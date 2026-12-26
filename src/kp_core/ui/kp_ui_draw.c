@@ -601,9 +601,10 @@ void kp_ui_fill_rect(KpUi *ui, int32_t x, int32_t y, int32_t w, int32_t h, uint8
 void kp_ui_draw_grp_rle(KpUi *ui, int32_t x, int32_t y, const uint8_t *grp, size_t size, int frame, const int32_t crop[4])
 {
 	/* DrawGrpFrameRemapped 0x405e1e: rows from crop top, the left skip consumed packet-wise, the right clip truncating
-	 * the crossing packet, each opaque pixel through the colour map 0x501021 */
+	 * the crossing packet, each opaque pixel through the colour map 0x501021. A cut or damaged GRP (a mod's): a row ends
+	 * with the file, what is left of it is not drawn */
 	KpUiSurface *t = ui->text.target;
-	const uint8_t *rec, *base;
+	const uint8_t *rec;
 	int32_t rows = crop[3], row = 0, pitch;
 	uint32_t off;
 	KpUiImage *im = NULL;
@@ -614,7 +615,6 @@ void kp_ui_draw_grp_rle(KpUi *ui, int32_t x, int32_t y, const uint8_t *grp, size
 	if ((size_t)(rec - grp) + 8 > size) return;
 	off = kp_le_u32(rec + 4);
 	if (off >= size) return;
-	base = grp + off;
 	pitch = t->w;
 	if (ui->hd) { /* the HD interface's image (not the original's, ADR 0013 R4d): the frame where it lies uncropped */
 		im = kp_ui_image_begin(ui, grp, frame & 0xffff, x - crop[0], y - crop[1], rec[2], rec[3]);
@@ -628,16 +628,18 @@ void kp_ui_draw_grp_rle(KpUi *ui, int32_t x, int32_t y, const uint8_t *grp, size
 		}
 	}
 	while (--rows >= 0) {
-		const uint8_t *src = base + kp_le_u16(base + 2 * (crop[1] + row));
+		size_t pos = (size_t)off + 2 * (size_t)(crop[1] + row); /* the row's offset, then its packets' */
 		int32_t skip = crop[0], width = crop[2], dx = x, dy = y + row, n;
 		uint8_t packet;
 		row++;
-/* v (*src++ in a literal run) is read once, and only for a pixel inside the target, as before the image log */
+		if (pos > size - 2) continue;
+		pos = (size_t)off + kp_le_u16(grp + pos);
+/* v (grp[pos++] in a literal run) is read once, and only for a pixel inside the target, as before the image log */
 #define PUT(v) do { if (dx >= 0 && dx < t->w && dy >= 0 && dy < t->h) { uint8_t pv_ = ui->remap[(v)]; \
 	t->pixels[(int64_t)dy * pitch + dx] = pv_; if (im) kp_ui_image_put(im, dx, dy, pv_); } dx++; } while (0)
 		/* the left skip */
-		while (skip > 0) {
-			packet = *src++;
+		while (skip > 0 && pos < size) {
+			packet = grp[pos++];
 			if (packet & 0x80) {
 				n = packet & 0x7f;
 				skip -= n;
@@ -647,27 +649,27 @@ void kp_ui_draw_grp_rle(KpUi *ui, int32_t x, int32_t y, const uint8_t *grp, size
 				}
 			} else if (packet & 0x40) {
 				n = packet & 0x3f;
-				src++;
+				pos++;
 				skip -= n;
 				if (skip < 0) {
 					n = -skip;
-					src--;
+					pos--;
 					goto repeat;
 				}
 			} else {
 				n = packet;
-				src += n;
+				pos += (size_t)n;
 				skip -= n;
 				if (skip < 0) {
 					n = -skip;
-					src -= n;
+					pos -= (size_t)n;
 					goto literal;
 				}
 			}
 		}
 		if (width <= 0) continue;
-		while (width > 0) {
-			packet = *src++;
+		while (width > 0 && pos < size) {
+			packet = grp[pos++];
 			if (packet & 0x80) {
 				n = packet & 0x7f;
 				width -= n;
@@ -677,17 +679,18 @@ void kp_ui_draw_grp_rle(KpUi *ui, int32_t x, int32_t y, const uint8_t *grp, size
 			} else if (packet & 0x40) {
 				n = packet & 0x3f;
 			repeat:
+				if (pos >= size) break;
 				width -= n;
 				if (width < 0) n += width;
-				while (n-- > 0) PUT(*src);
-				src++;
+				while (n-- > 0) PUT(grp[pos]);
+				pos++;
 				continue;
 			} else {
 				n = packet;
 			literal:
 				width -= n;
 				if (width < 0) n += width;
-				while (n-- > 0) PUT(*src++);
+				while (n-- > 0 && pos < size) PUT(grp[pos++]);
 			}
 		}
 #undef PUT

@@ -11,7 +11,6 @@
 
 #define TRACK_TIMER 0x2b
 #define TRACK_PERIOD 1
-#define FLAG_OWNED 0x10             /* an item's text duplicated */
 #define FLAG_TALL 0x20000000u       /* rows of the theme's frame 53 */
 #define FLAG_NO_HOVER 0x10000000u
 #define FLAG_TRACKING 0x40000000u
@@ -635,7 +634,7 @@ static KpUiControl *list_of(KpUi *ui, int32_t list) { return list >= 0 && ui->co
 static const uint8_t *keep(KpUiList *l, int at, const uint8_t *text, uint8_t flags)
 {
 	l->owned[at] = NULL;
-	if (flags & FLAG_OWNED) {
+	if (flags & KP_UI_LIST_OWNED) {
 		size_t n = strlen((const char *)text) + 1;
 		l->owned[at] = (uint8_t *)malloc(n);
 		if (l->owned[at] != NULL) memcpy(l->owned[at], text, n);

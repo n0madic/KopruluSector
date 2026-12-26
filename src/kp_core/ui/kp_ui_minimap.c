@@ -1196,7 +1196,7 @@ static int button_interact(KpUi *ui, KpUiControl *c, KpUiEvent *e)
 	int32_t self = (int32_t)(c - ui->controls);
 	if (e->type == KP_UI_MOUSE_MOVE) { /* MinimapButtonHover 0x46d300 */
 		KpUiMinimap *m = mm(ui);
-		if (kp_scalar(ui->game, KP_PAUSED) != 0 || kp_ui_hit_test(ui, c->parent, e) != self) {
+		if (kp_ui_single_paused(ui) || kp_ui_hit_test(ui, c->parent, e) != self) {
 			m->hovered = -1;
 			kp_ui_tooltip_hide(ui);
 		} else if (m->hovered != self) {
@@ -1359,7 +1359,7 @@ static int dialog_interact(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 	case KP_UI_KEY_DOWN: case KP_UI_KEY_REPEAT:
 		return 0;
 	case KP_UI_MOUSE_MOVE: /* MinimapDialogHover 0x46dfd0 */
-		if (kp_scalar(ui->game, KP_PAUSED) != 0) return 0;
+		if (kp_ui_single_paused(ui)) return 0;
 		hit = kp_ui_hit_test(ui, self, e);
 		if (hit != mm(ui)->hovered) {
 			mm(ui)->hovered = hit;
@@ -1368,7 +1368,7 @@ static int dialog_interact(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 		}
 		return stock(ui, d, e);
 	case KP_UI_LEFT_DOWN: case KP_UI_LEFT_DOUBLE: case KP_UI_RIGHT_DOWN: case KP_UI_RIGHT_DOUBLE:
-		if (kp_scalar(ui->game, KP_PAUSED) != 0) return 0; /* IsSinglePlayerPaused 0x47cb70: the clicks pass on */
+		if (kp_ui_single_paused(ui)) return 0; /* the clicks pass on */
 		hit = kp_ui_hit_test(ui, self, e);
 		if (hit < 0) return 0;
 		if (hit != self && ui->controls[hit].interact) (void)ui->controls[hit].interact(ui, &ui->controls[hit], e);
@@ -1379,7 +1379,7 @@ static int dialog_interact(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 		return stock(ui, d, e);
 	case KP_UI_CHAR: { /* Tab: the terrain; Shift+Tab: the minimap's colours */
 		int32_t b = kp_ui_find_control(ui, self, BUTTON_TERRAIN);
-		if (e->key != KEY_TAB || kp_scalar(ui->game, KP_PAUSED) != 0) return 0;
+		if (e->key != KEY_TAB || kp_ui_single_paused(ui)) return 0;
 		if (ui->input.keys[0]) {
 			KpUiMinimap *m = mm(ui);
 			if (++m->colour_mode > COLOUR_MODES - 1) m->colour_mode = 0;

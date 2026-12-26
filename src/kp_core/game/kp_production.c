@@ -25,7 +25,7 @@
 #define STRING_GAS 0x353
 #define SOUND_SUPPLY_CAP 1        /* + race */
 #define SOUND_SUPPLY 0x99         /* + race */
-#define SOUND_MINERALS 0x93       /* + the local player's race */
+#define SOUND_MINERALS 0x93       /* + the seat's own race (kp_local_race) */
 #define SOUND_GAS 0x96
 
 static int64_t dat_flags(KpGame *g, int64_t t) { return KP_DAT(g, units, special_ability_flags, t); }
@@ -92,7 +92,7 @@ int kp_check_supply(KpGame *g, int64_t p, int64_t t, int feedback)
 /* A price against valid player p's stock with the local race's feedback (signed comparisons). */
 static int stock_covers(KpGame *g, int64_t p, int64_t minerals, int64_t gas, int feedback)
 {
-	int64_t local_race = g->players.race[g->local_player];
+	int64_t local_race = kp_local_race(g);
 	if (kp_s32v(g->players.minerals[p]) < kp_s32v(minerals)) {
 		if (feedback) kp_report_error_sound(g, p, SOUND_MINERALS + local_race, STRING_MINERALS);
 		return 0;

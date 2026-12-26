@@ -155,6 +155,8 @@ endif()
 file(GLOB KP_UI_SOURCES CONFIGURE_DEPENDS ${KP_CORE_DIR}/ui/*.c)
 add_library(kp_ui STATIC ${KP_UI_SOURCES})
 kp_target(kp_ui CXX)
+# A string of the game's tables is no printf format (kp_ui_format): one given to printf is a warning here
+target_compile_options(kp_ui PRIVATE -Wformat-nonliteral)
 target_include_directories(kp_ui PUBLIC ${KP_CORE_DIR}/ui)
 target_link_libraries(kp_ui PUBLIC kp_sim)
 

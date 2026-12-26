@@ -472,6 +472,11 @@ void kp_set_local_player(KpGame *g, int64_t p)
 	if (!g->w->replay) g->w->local_vision = (int32_t)g->local_vision;
 }
 
+int64_t kp_local_race(const KpGame *g)
+{
+	return g->w->replay ? (int64_t)KP_RACE_TERRAN : g->players.race[g->local_record];
+}
+
 void kp_replay_set_vision(KpGame *g, int64_t mask, int reveal)
 {
 	int64_t p, n;

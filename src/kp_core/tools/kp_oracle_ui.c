@@ -694,8 +694,8 @@ int kp_hud_replay_start(KpHudReplay *r, const char *root, const KpHudReplayOpts 
 		return -1;
 	}
 	kp_ui_font_set(r->ui.ui, 1);
-	if (kp_ui_apply_theme(r->ui.ui, kp_oracle_race_theme(r->game.g->players.race[r->game.g->local_player])) != 0) {
-		kp_error_set(err, "ui: no GRP %s", kp_oracle_race_theme(r->game.g->players.race[r->game.g->local_player]));
+	if (kp_ui_apply_theme(r->ui.ui, kp_oracle_race_theme(kp_local_race(r->game.g))) != 0) {
+		kp_error_set(err, "ui: no GRP %s", kp_oracle_race_theme(kp_local_race(r->game.g)));
 		kp_hud_replay_free(r);
 		return -1;
 	}

@@ -209,7 +209,7 @@ void kp_order_nuke_launch(KpGame *g, int64_t n)
 		return;
 	case 1:
 		if (kp_band(u->order_timer[n], 0xff) > WARNING_TIME && kp_move_arrival(g, n) == 0) return;
-		kp_play_unit_sound(g, SOUND_WARNING + g->players.race[g->local_player], 0);
+		kp_play_unit_sound(g, SOUND_WARNING + kp_local_race(g), 0);
 		kp_report_error(g, g->local_player, STRING_NUKE_WARNING);
 		u->order_state[n] = 2;
 		return;

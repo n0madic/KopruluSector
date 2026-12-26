@@ -562,6 +562,11 @@ int kp_ui_multiplayer(const KpUi *ui)
 	return ui->menus.multiplayer || (ui->game != NULL && ui->game->setup.multiplayer != 0);
 }
 
+int kp_ui_single_paused(const KpUi *ui)
+{
+	return ui->game != NULL && kp_scalar(ui->game, KP_PAUSED) != 0 && !kp_ui_multiplayer(ui);
+}
+
 int kp_ui_send_user(KpUi *ui, int32_t control, uint32_t code, uint32_t param)
 {
 	KpUiControl *c = &ui->controls[control];

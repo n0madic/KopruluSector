@@ -1612,8 +1612,8 @@ int kp_cli_result_replay(int argc, char **argv)
 	og = start_game(kp_trace_header(&g.file, "mission", 0), (int)kp_trace_header(&g.file, "expansion", 0));
 	if (kp_oracle_ui_colours(&g.u, ".", og, 0, &err) != 0) return kp_cli_fail("%s", err.msg);
 	kp_ui_font_set(ui, 1);
-	if (kp_ui_apply_theme(ui, kp_oracle_race_theme(og->g->players.race[og->g->local_player])) != 0) {
-		return kp_cli_fail("ui: no GRP %s", kp_oracle_race_theme(og->g->players.race[og->g->local_player]));
+	if (kp_ui_apply_theme(ui, kp_oracle_race_theme(kp_local_race(og->g))) != 0) {
+		return kp_cli_fail("ui: no GRP %s", kp_oracle_race_theme(kp_local_race(og->g)));
 	}
 	only_timers(&g.want);
 	kp_trace_clocks(&g.u, &g.clocks);

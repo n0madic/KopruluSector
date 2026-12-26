@@ -445,7 +445,10 @@ int64_t kp_unit_create(KpGame *g, int64_t t, int64_t x, int64_t y, int64_t owner
 		return n;
 	}
 	child = kp_unit_allocate(g, sub, x, y, owner);
-	if (child == 0) kp_game_fail(g, "unit: subunit allocation failure (0x425cd0) for type %lld", (long long)t);
+	if (child == 0) { /* no record for the turret: the body goes too (DestroyUnit 0x425cd0), the error word stays */
+		kp_unit_destroy(g, n);
+		return 0;
+	}
 	u->subunit[n] = child;
 	u->subunit[child] = n;
 	kp_images_lo_offset(w, kp_check_image(w, w->spr.main[kp_unit_sprite(g, n)]), 2, 0, &ox, &oy);

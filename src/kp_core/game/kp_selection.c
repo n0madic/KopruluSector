@@ -538,6 +538,13 @@ static int64_t *group_row(KpGame *g, int64_t p, int64_t group)
 	return &g->groups[0][0][0] + flat * KP_SLOTS;
 }
 
+/* The turn stamp of a recent group (0x66cad8): group 18's is the next slot's first, as that array runs on too. The group
+ * is one group_row gives. */
+static int64_t *recent_stamp(KpGame *g, int64_t p, int64_t group)
+{
+	return &g->recent_stamps[0][0] + p * KP_RECENT + (group - RECENT_FIRST);
+}
+
 static int group_length(const int64_t *row)
 {
 	int n = 0;
@@ -546,7 +553,8 @@ static int group_length(const int64_t *row)
 }
 
 /* AssignControlGroup 0x4643c0: the player's selection replaces the group or joins it (only multi-selectable units
- * join a nonempty group, none twice; a group led by a unit that is not multi-selectable takes none). */
+ * join a nonempty group, none twice; a group led by a unit that is not multi-selectable takes none). A full group's
+ * next unit is the next group's first, as the original's array runs on. */
 static void assign_control_group(KpGame *g, int64_t p, int64_t group, int replace)
 {
 	int64_t *row = group_row(g, p, group), player = kp_scalar(g, KP_COMMAND_PLAYER);
@@ -567,6 +575,11 @@ static void assign_control_group(KpGame *g, int64_t p, int64_t group, int replac
 		if (!replace) {
 			for (j = 0; j < n; j++) present = present || row[j] == ref;
 			if (present || (n != 0 && !kp_multi_selectable(g, u))) continue;
+		}
+		if (n >= KP_SLOTS && row == g->groups[KP_SELECTION_PLAYERS - 1][KP_GROUPS - 1]) {
+			/* past the original's array, as group 18 of the last record below */
+			if (g->setup.multiplayer != 0) return;
+			kp_game_fail(g, "selection: a unit past group %lld of player %lld", (long long)group, (long long)p);
 		}
 		row[n++] = ref;
 		if (n >= KP_SLOTS) return;
@@ -594,7 +607,7 @@ static void select_control_group(KpGame *g, int64_t p, int64_t group)
 			if (ally_row(g, p)) increment_dashed(g, u);
 		}
 	}
-	if (group >= RECENT_FIRST) g->recent_stamps[p][group - RECENT_FIRST] = kp_mod(kp_scalar(g, KP_TURN), 65536);
+	if (group >= RECENT_FIRST) *recent_stamp(g, p, group) = kp_mod(kp_scalar(g, KP_TURN), 65536);
 	else record_recent(g, p);
 }
 

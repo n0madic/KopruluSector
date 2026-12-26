@@ -23,7 +23,9 @@
 #define RESULT_DRAW 5                /* KP_EVENT_GAME_RESULT's a */
 #define RESULT_DEFEAT 2
 #define ID_OK (-2)
-#define ID_OPTION 1                  /* lmission: Become Observer; wmission: Continue Playing (multiplayer only) */
+#define ID_OPTION 1                  /* lmission: Become Observer; wmission: Continue Playing (a network game's only) */
+#define ID_END_MISSION (-10)         /* wmission's hidden texts of a network game's Ok: after a victory .. */
+#define ID_DRAW_OK (-22)             /* .. and after a draw */
 #define ID_TEXT (-20)
 #define ID_DISCONNECTED (-21)
 #define ID_DRAW (-23)
@@ -36,11 +38,12 @@
 
 static const KpUiFile *tile_grp(const KpUi *ui) { return kp_ui_file(ui->grps, ui->grp_count, TILE_GRP); }
 
-/* GetGrpPixel 0x47c110: a pixel of an RLE frame, 0 outside it or in a transparent packet. */
+/* GetGrpPixel 0x47c110: a pixel of an RLE frame, 0 outside it, in a transparent packet or past a cut GRP's end. */
 static uint8_t grp_pixel(const uint8_t *grp, size_t size, int frame, int32_t x, int32_t y)
 {
-	const uint8_t *rec, *line;
+	const uint8_t *rec;
 	uint32_t off;
+	size_t at;
 	if (grp == NULL || 6 + 8 * (size_t)(frame + 1) > size) return 0;
 	rec = grp + 6 + 8 * (size_t)frame;
 	x -= rec[0];
@@ -48,22 +51,20 @@ static uint8_t grp_pixel(const uint8_t *grp, size_t size, int frame, int32_t x, 
 	if (x < 0 || y < 0 || x >= rec[2] || y >= rec[3]) return 0;
 	off = kp_le_u32(rec + 4) & 0x7fffffffu;
 	if ((size_t)off + 2 * (size_t)(y + 1) > size) return 0;
-	line = grp + off + kp_le_u16(grp + off + 2 * (size_t)y);
-	for (;;) {
-		uint8_t b;
-		int32_t count;
-		if (line >= grp + size) return 0;
-		b = *line++;
-		count = b & 0x3f;
+	at = (size_t)off + kp_le_u16(grp + off + 2 * (size_t)y);
+	while (at < size) {
+		uint8_t b = grp[at++];
+		int32_t count = b & 0x3f;
 		if (x < count) {
 			if (b & 0x80) return 0;
-			if (b & 0x40) return *line;
-			return line[x];
+			if (!(b & 0x40)) at += (size_t)x;
+			return at < size ? grp[at] : 0;
 		}
 		x -= count;
 		if (b & 0x80) continue;
-		line += (b & 0x40) ? 1 : (size_t)count;
+		at += (b & 0x40) ? 1 : (size_t)count;
 	}
+	return 0;
 }
 
 /* DrawTileFrameRow 0x47b3c0: frame f at (0, y), f + 1 every tile width while x < width - tile width, f + 2 last. */
@@ -298,18 +299,24 @@ static int victory_proc(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 	int32_t self = (int32_t)(d - ui->controls), c;
 	if (e->type == KP_UI_USER) {
 		switch (e->code) {
-		case KP_UI_CREATE: { /* InitVictoryDialog 0x4bd220 (single player or a replay) */
+		case KP_UI_CREATE: { /* InitVictoryDialog 0x4bd220: a network game's winner may stay and play on */
 			int replay = ui->game != NULL && ui->game->w->replay, draw = !replay && ui->result_kind == RESULT_DRAW;
+			int network = !replay && kp_ui_multiplayer(ui);
 			init_frame(ui, self, SFX_VICTORY);
 			if ((c = kp_ui_find_control(ui, self, ID_OPTION)) >= 0) ui->controls[c].interact = kp_ui_menu_button_proc; /* 0x50e0d4 */
 			tiled_ok(ui, self);
-			set_visible(ui, self, ID_OPTION, 0);
+			set_visible(ui, self, ID_OPTION, network);
 			set_visible(ui, self, ID_TEXT, !draw);
 			set_visible(ui, self, ID_DISCONNECTED, 0);
 			set_visible(ui, self, ID_DRAW, draw);
 			if (replay) {
 				if ((c = kp_ui_find_control(ui, self, ID_TEXT)) >= 0) kp_ui_set_control_text(ui, c, kp_ui_tbl(ui, KP_UI_GLUALL, GLU_REPLAY_FINISHED));
 				if ((c = kp_ui_find_control(ui, self, ID_OK)) >= 0) kp_ui_set_control_text(ui, c, kp_ui_tbl(ui, KP_UI_GLUALL, GLU_EXIT_REPLAY));
+			} else if (network) {
+				int32_t text = kp_ui_find_control(ui, self, draw ? ID_DRAW_OK : ID_END_MISSION);
+				if ((c = kp_ui_find_control(ui, self, ID_OK)) >= 0 && text >= 0) {
+					kp_ui_set_control_text(ui, c, ui->controls[text].text);
+				}
 			}
 			break;
 		}
@@ -319,12 +326,13 @@ static int victory_proc(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 			ui->result_open = 0;
 			return 1;
 		case KP_UI_CLOSE: /* OnVictoryDialogButton 0x4bd3c0 */
-			if (ui->result == ID_OK) {
-				ui->game_exit = KP_UI_EXIT_VICTORY;
-			} else if (ui->result == ID_OPTION) { /* DisplayTimedMessage 0x46ac90 */
-				kp_ui_timed_message(ui, kp_ui_tbl(ui, KP_UI_NETWORK, CONTINUE_STRING), 0);
-			}
 			ui->result_answered = 1;
+			if (ui->result == ID_OPTION) { /* DisplayTimedMessage 0x46ac90, then the game goes on without the dialog */
+				kp_ui_timed_message(ui, kp_ui_tbl(ui, KP_UI_NETWORK, CONTINUE_STRING), 0);
+				end_dialog(ui, self);
+				return 1;
+			}
+			if (ui->result == ID_OK) ui->game_exit = KP_UI_EXIT_VICTORY; /* kp_ui_end_game destroys the dialog */
 			break;
 		default: break;
 		}

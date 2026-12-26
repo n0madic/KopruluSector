@@ -839,7 +839,7 @@ static int textbox_proc(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 {
 	int32_t self = (int32_t)(d - ui->controls);
 	KpUiInteract stock = kp_ui_type_interact(0);
-	int paused = ui->game != NULL && kp_scalar(ui->game, KP_PAUSED) != 0, r;
+	int paused = kp_ui_single_paused(ui), r;
 	switch (e->type) {
 	case KP_UI_KEY_DOWN: case KP_UI_KEY_REPEAT: case KP_UI_MOUSE_MOVE: case KP_UI_LEFT_DOWN: case KP_UI_LEFT_DOUBLE:
 	case KP_UI_RIGHT_DOWN: case KP_UI_RIGHT_DOUBLE:

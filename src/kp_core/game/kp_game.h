@@ -748,7 +748,7 @@ struct KpGame {
 	int64_t local_selection[KP_SLOTS];
 	/* The network selection's mirror 0x67261c: the selection the network last got (kp_selection_commands). The
 	 * interface's, kept here so that a step's deselections and removals update it where the original's do, in their
-	 * order; not saved: a load sets it to the local player's row (restored). */
+	 * order; not saved: a load sets it to the row of the seat's own record (restored). */
 	int64_t net_mirror[KP_SLOTS];
 	int64_t selections[KP_SELECTION_PLAYERS][KP_SLOTS];
 	int64_t groups[KP_SELECTION_PLAYERS][KP_GROUPS][KP_SLOTS];
@@ -1121,6 +1121,9 @@ int64_t kp_unit_sprite_packed(KpGame *g, int64_t n);
 /* Makes player p (0..11) the local player of the game and of its images world, with the vision derived from it as
  * the start derives it (a replay's world keeps the replay's vision); fails for another p. */
 void kp_set_local_player(KpGame *g, int64_t p);
+/* The local race 0x5264c2 (InitLocalPlayerAndChatTargets 0x443be0), of the console, the icons and the advisor: the race of
+ * the seat's own record, in a team game not its leader's; Terran in a replay. */
+int64_t kp_local_race(const KpGame *g);
 /* ApplyAllianceDialog 0x441cb0 in a replay: the replay's vision 0x67cc84 (and 0x672668) is mask, or every player with
  * reveal (0x67cc88 then 1, else 0), less the finished players (IsPlayerFinished 0x4bd590), and every unit's sprite
  * visibility is computed again (RefreshAllUnitVisibility 0x46a370). Nothing outside a replay. */

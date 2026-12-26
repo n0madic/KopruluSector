@@ -1,5 +1,6 @@
-/* The games' fields by name for the C suites (kp_test.h). */
+/* The games' fields by name and a team game for the C suites (kp_test.h). */
 #include "kp_test.h"
+#include "kp_ids.h"
 
 #include <string.h>
 
@@ -94,4 +95,45 @@ int kp_t_list_units(KpGame *g, int list, int64_t *out, int max)
 		n = g->u.next[n];
 	}
 	return count;
+}
+
+#define TEAM_MAP "missions/terran/terran01"
+#define TEAM_SEED 946684819u
+#define TEAM_MELEE 0x0b
+
+void kp_t_team_setup(KpGameSetup *s, int64_t race0, int64_t race1)
+{
+	static const int64_t RACES[KP_SETUP_SLOTS] = { 0, 0, KP_RACE_PROTOSS, KP_RACE_ZERG, KP_RACE_TERRAN };
+	int p;
+	memset(s, 0, sizeof *s);
+	s->multiplayer = 1;
+	s->template_record[KP_TEMPLATE_TYPE] = TEAM_MELEE;
+	s->template_record[KP_TEMPLATE_STARTING_UNITS] = 2;
+	s->template_record[KP_TEMPLATE_FIXED_POSITIONS] = 1;
+	s->template_record[KP_TEMPLATE_TEAMS] = 4;
+	for (p = 0; p < KP_SETUP_SLOTS; p++) {
+		s->storm[p] = -1;
+		s->race[p] = RACES[p];
+	}
+	s->race[0] = race0;
+	s->race[1] = race1;
+	s->type[0] = s->type[1] = KP_CTRL_HUMAN;
+	s->storm[0] = 1;
+	s->storm[1] = 0;
+	s->force[0] = s->force[1] = 1;
+	s->type[2] = KP_CTRL_RESCUE;
+	s->type[4] = KP_CTRL_LOBBY_COMPUTER;
+	s->force[2] = s->force[4] = 2;
+	for (p = 0; p < 8; p++) s->color[p] = p;
+}
+
+KpOracleGame *kp_t_team_game(KpT *T, const KpGameSetup *s, int64_t local_storm)
+{
+	KpOracleOpts o;
+	kp_oracle_opts(&o);
+	o.host.events = 1;
+	o.host.mission_index = 0;
+	o.host.setup = s;
+	o.host.local_storm = local_storm;
+	return kp_t_game(T, TEAM_MAP, TEAM_SEED, 0, &o);
 }

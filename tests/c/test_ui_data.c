@@ -381,19 +381,26 @@ static void smk_header_opens_in_one_block(KpT *T)
 	}
 }
 
-/* A table string goes through the original's SStrVPrintf rules, never as a printf format: %s the name, %d the numbers,
- * %% one %, anything else (a %n, a third %d's x) copied or formatted safely, within the buffer. */
+/* A table string goes through the original's SStrVPrintf rules, never as a printf format: %s the text, %d, %u and %c the
+ * numbers in turn, %% one %, anything else (a %n, a width) copied, a conversion with nothing left formatted safely, all
+ * within the buffer. */
 static void table_strings_are_no_formats(KpT *T)
 {
 	char out[32];
-	kp_ui_format_name_xy(out, sizeof out, (const uint8_t *)"Replace \"%s\"? %n%x 100%%", (const uint8_t *)"save", 0, 0);
+	kp_ui_format(out, sizeof out, (const uint8_t *)"Replace \"%s\"? %n%x 100%%", (const uint8_t *)"save", 0, 0);
 	kp_t_ok(T, strcmp(out, "Replace \"save\"? %n%x 100%") == 0, "only %%s and %%%% replaced: %s", out);
-	kp_ui_format_name_xy(out, sizeof out, (const uint8_t *)"%s %s %d %d %d", (const uint8_t *)"a", 3, 4);
+	kp_ui_format(out, sizeof out, (const uint8_t *)"%s %s %d %d %d", (const uint8_t *)"a", 3, 4);
 	kp_t_ok(T, strcmp(out, "a a 3 4 4") == 0, "a second %%s, a third %%d: %s", out);
-	kp_ui_format_name_xy(out, 6, (const uint8_t *)"%s!", (const uint8_t *)"a long name", 0, 0);
+	kp_ui_format(out, 6, (const uint8_t *)"%s!", (const uint8_t *)"a long name", 0, 0);
 	kp_t_ok(T, strcmp(out, "a lon") == 0, "cut to the buffer: %s", out);
-	kp_ui_format_name_xy(out, sizeof out, NULL, (const uint8_t *)"a", 0, 0);
+	kp_ui_format(out, sizeof out, NULL, (const uint8_t *)"a", 0, 0);
 	kp_t_ok(T, out[0] == 0, "no table string: empty");
+	kp_ui_format(out, sizeof out, (const uint8_t *)"%ux%u:%c%s", NULL, 128, 0x41);
+	kp_t_ok(T, strcmp(out, "128x65:A") == 0, "%%u and %%c take the numbers in turn, no text is empty: %s", out);
+	kp_ui_format(out, sizeof out, (const uint8_t *)"%d %u", NULL, -1, -1);
+	kp_t_ok(T, strcmp(out, "-1 4294967295") == 0, "%%d signed, %%u unsigned: %s", out);
+	kp_ui_format(out, sizeof out, (const uint8_t *)"a%cb %5d%.2f%*s%", (const uint8_t *)"t", 0, 0);
+	kp_t_ok(T, strcmp(out, "ab %5d%.2f%*s%") == 0, "a zero byte ends nothing, widths and a last %% are text: %s", out);
 }
 
 /* A movie decodes into a target only of its own size (a BIN's or a control's size that differs would overflow it). */

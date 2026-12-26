@@ -980,6 +980,46 @@ static void more_melee_opcodes_follow_the_interpreter(KpT *T)
 	kp_t_eq(T, g->scripts.pc[s], JUMPED, "eval_harass jumps against a stronger enemy");
 }
 
+#define GHOST 1
+#define TURRET 124
+#define NUKE_WORKERS 14 /* SCVs of 60 hit points: 840, a nuke is worth 800 */
+#define NUKE_APART 320  /* past the 192 pixels a candidate's neighbours lie in */
+#define NUKE_BESIDE 64
+
+/* A completed unit of type t at (x, y), wherever that is. */
+static int64_t unit_at(KpT *T, KpGame *g, int64_t t, int64_t x, int64_t y, int64_t owner)
+{
+	int64_t n = kp_unit_create(g, t, x, y, owner);
+	kp_t_ok(T, n != 0, "a unit of type %lld", (long long)t);
+	kp_unit_complete_in_place(g, n);
+	return n;
+}
+
+/* SelectNukeTargetInRect 0x432f60 (nuke_location): the nearest enemy with enough within 192 pixels of it
+ * (NukeScoreCallback 0x432150, each neighbour by its own type: a building that detects is enough at once, else the life
+ * of the workers and of what cannot move must come to 800); with none, the last one looked at. */
+static void nuke_location_scores_each_neighbours_type(KpT *T)
+{
+	static const int64_t TYPES[2] = { TURRET, SCV };
+	int k;
+	if (!kp_t_ready(T, "test_aiscript.nuke_location", FILES)) return;
+	for (k = 0; k < 2; k++) {
+		KpGame *g = new_game(T)->g;
+		int64_t x = g->map_w_px / 2, y = g->map_h_px / 2, ghost, lone, worth, last, rect[4], got;
+		int i, count = TYPES[k] == TURRET ? 1 : NUKE_WORKERS;
+		kp_set_alliance(g, 0, 1, 0);
+		ghost = unit_at(T, g, GHOST, x - 2 * NUKE_APART, y, 0);
+		lone = unit_at(T, g, MARINE, x - NUKE_APART, y, 1);
+		worth = unit_at(T, g, MARINE, x, y, 1);
+		last = unit_at(T, g, MARINE, x + NUKE_APART, y, 1);
+		for (i = 0; i < count; i++) (void)unit_at(T, g, TYPES[k], x + (i - count / 2) * 4, y + NUKE_BESIDE, 1);
+		rect[0] = x - NUKE_APART - 8, rect[1] = y - 8, rect[2] = x + NUKE_APART + 8, rect[3] = y + 8; /* the Marines */
+		got = kp_ai_nuke_target_in_rect(g, ghost, rect);
+		kp_t_ok(T, got == worth, "type %lld: the Marine beside them (%lld), got %lld of %lld, %lld", (long long)TYPES[k],
+			(long long)worth, (long long)got, (long long)lone, (long long)last);
+	}
+}
+
 static const KpTest TESTS[] = {
 	{ "vm_equals_the_original", vm_equals_the_original, 0 },
 	{ "launch_gate", launch_gate, 0 },
@@ -990,5 +1030,6 @@ static const KpTest TESTS[] = {
 	{ "scripts_are_checked_before_a_game", scripts_are_checked_before_a_game, 0 },
 	{ "melee_opcodes_follow_the_interpreter", melee_opcodes_follow_the_interpreter, 0 },
 	{ "more_melee_opcodes_follow_the_interpreter", more_melee_opcodes_follow_the_interpreter, 0 },
+	{ "nuke_location_scores_each_neighbours_type", nuke_location_scores_each_neighbours_type, 0 },
 };
 KP_SUITE(kp_suite_aiscript, "test_aiscript", TESTS);

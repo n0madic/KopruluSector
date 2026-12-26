@@ -102,7 +102,7 @@ int kp_hud_init(KpHud *h, KpUi *ui, KpCanvas *shared, KpGame *g, const KpHudMap 
 		h->own_canvas = 1;
 	}
 	if (from_save) ui->from_save = 1;
-	race = g->players.race[g->local_player];
+	race = kp_local_race(g); /* LoadConsoleSkinAndPickMusic 0x443680 */
 	if (race < 0 || race > 2) race = 1;
 	if (kp_hud_colours(ui, map) != 0) return -1;
 	/* the placement ghost's colours, by owner as the world's images: the rows of game\tunit.pcx the map's colour slots
@@ -625,7 +625,7 @@ int kp_hud_placing(const KpUi *ui) { return ui->game != NULL && kp_scalar(ui->ga
 uint16_t kp_hud_back_key(const KpUi *ui)
 {
 	const KpGame *g = ui->game;
-	if (g == NULL || ui->modeless >= 0 || kp_scalar(g, KP_PAUSED) != 0 || ui->input.targeting || kp_hud_placing(ui)
+	if (g == NULL || ui->modeless >= 0 || kp_ui_single_paused(ui) || ui->input.targeting || kp_hud_placing(ui)
 		|| kp_ui_edit_focused(ui)) {
 		return KP_HUD_VK_ESCAPE;
 	}

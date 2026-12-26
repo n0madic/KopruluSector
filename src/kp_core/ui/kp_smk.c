@@ -542,6 +542,7 @@ int kp_smk_decode(KpSmk *s)
 #define SOUND_BINK 0x0c000000u /* Bink's RDFT or DCT sound, which Smacker 2 and 4 movies do not use */
 #define SOUND_RATE 0x00ffffffu
 #define SOUND_CHUNK_MAX (1u << 24) /* a packed chunk's unpacked bytes at most */
+#define SOUND_TOTAL_MAX (1u << 28) /* a track's: 25 minutes of 44.1 kHz stereo, far below a 32-bit size_t's end */
 
 int kp_smk_sound_format(const KpSmk *s, int track, KpSmkSoundFormat *out)
 {
@@ -559,14 +560,14 @@ int kp_smk_sound_format(const KpSmk *s, int track, KpSmkSoundFormat *out)
 /* A packed chunk (u32 unpacked bytes, then the bits) appended to out at *at: a bit for data, stereo and 16 bits as the
  * header says, a Huffman tree of byte values per channel (two for 16 bits: low, high), the first samples (16 bits big
  * endian, the right channel's first), then each sample the last one of its channel plus the next delta, wrapping. */
-static int packed_chunk(const KpSmkSoundFormat *f, const uint8_t *p, size_t n, uint8_t *out, size_t *at)
+static int packed_chunk(const KpSmkSoundFormat *f, const uint8_t *p, size_t n, uint8_t *out, size_t total, size_t *at)
 {
 	Small trees[4];
 	Bits b;
 	uint32_t size, i, count, stereo = f->channels == 2, wide = f->bits == 16, frame_bytes = (uint32_t)f->channels * (wide ? 2u : 1u);
 	if (n < 4) return -1;
 	size = kp_le_u32(p);
-	if (size > SOUND_CHUNK_MAX || size % frame_bytes) return -1;
+	if (size > SOUND_CHUNK_MAX || size > total - *at || size % frame_bytes) return -1;
 	b.p = p + 4;
 	b.bits = (n - 4) * 8;
 	b.at = 0;
@@ -639,12 +640,17 @@ int kp_smk_sound(const KpSmk *s, int track, KpSmkSoundFormat *format, uint8_t **
 				if (i == (uint32_t)track) {
 					const uint8_t *chunk = s->data + pos + 4;
 					size_t chunk_size = n - 4;
-					if (!format->packed) {
-						if (pass && chunk_size) memcpy(out + at, chunk, chunk_size);
+					if (!pass) {
+						size_t bytes = chunk_size;
+						if (format->packed) {
+							if (chunk_size < 4 || (bytes = kp_le_u32(chunk)) > SOUND_CHUNK_MAX) goto fail;
+						}
+						if (bytes > SOUND_TOTAL_MAX - at) goto fail;
+						at += bytes;
+					} else if (!format->packed) {
+						if (chunk_size) memcpy(out + at, chunk, chunk_size);
 						at += chunk_size;
-					} else if (!pass) {
-						if (chunk_size >= 4) at += kp_le_u32(chunk) <= SOUND_CHUNK_MAX ? kp_le_u32(chunk) : 0;
-					} else if (packed_chunk(format, chunk, chunk_size, out, &at) != 0) {
+					} else if (packed_chunk(format, chunk, chunk_size, out, total, &at) != 0) {
 						goto fail;
 					}
 				}

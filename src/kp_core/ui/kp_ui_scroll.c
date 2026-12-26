@@ -53,8 +53,9 @@ static KpUiInput *in(KpUi *ui) { return &ui->input; }
 static KpUiScroll *sc(KpUi *ui) { return &ui->input.scroll; }
 
 /* A limit on the original's 8-pixel grid, which its limits are always on: the screen's positions and the pan's target
- * are (& ~7) and the pan's steps are 8 pixels or more, so a pan from a limit off the grid never arrived. */
-static int32_t on_grid(int32_t v) { return v > 0 ? v & ~7 : v; }
+ * are (& ~7) and the pan's steps are 8 pixels or more, so a pan from a limit off the grid never arrived. 0 for a map
+ * smaller than the view, which stays at the map's corner: a negative limit is none in the unsigned comparisons below. */
+static int32_t on_grid(int32_t v) { return v > 0 ? v & ~7 : 0; }
 
 /* InitScreenScroll's limits: (W - 20) * 32 and (H - 12) * 32 + 8 for the original's 640 x 400 view, which a wider
  * layout's view (kp_ui_set_view) replaces, down to the 8-pixel grid for a view's size of no multiple of 8. */
@@ -189,7 +190,7 @@ void kp_ui_view_target(const KpUi *ui, int32_t *x, int32_t *y)
 static void pan_target(KpUi *ui)
 {
 	KpUiScroll *s = sc(ui);
-	int32_t x = s->target_x, y = s->target_y, mx = max_x(ui) > 0 ? max_x(ui) : 0, my = max_y(ui) > 0 ? max_y(ui) : 0;
+	int32_t x = s->target_x, y = s->target_y, mx = max_x(ui), my = max_y(ui);
 	kp_ui_view_target(ui, &x, &y);
 	s->pan_x = (x < 0 ? 0 : x > mx ? mx : x) & ~7;
 	s->pan_y = (y < 0 ? 0 : y > my ? my : y) & ~7;
@@ -250,7 +251,7 @@ int kp_ui_update_scroll(KpUi *ui, int32_t cursor_x, int32_t cursor_y)
 	int dx, dy, moving, moved = 0;
 	uint32_t speed;
 	if (ui->inactive) return 0; /* the application's activity 0x66fd24 */
-	if (ui->game != NULL && kp_scalar(ui->game, KP_PAUSED) != 0) return 0; /* IsSinglePlayerPaused 0x47cb70 */
+	if (kp_ui_single_paused(ui)) return 0;
 	if (s->pan) {
 		pan_target(ui); /* for the view as it is now (the window may have been resized) */
 		p->box = 0; /* CancelDragBox 0x4bccc0 (its dirty cells are the view's) */

@@ -132,7 +132,7 @@ static void message_box(KpUi *ui, const char *text, BoxDone done, const char *bi
 static void name_box(KpUi *ui, int string, const char *name, BoxDone done, const char *bin)
 {
 	char buf[KP_UI_POPUP_TEXT];
-	kp_ui_format_name_xy(buf, sizeof buf, kp_ui_tbl(ui, KP_UI_NETWORK, string), (const uint8_t *)name, 0, 0);
+	kp_ui_format(buf, sizeof buf, kp_ui_tbl(ui, KP_UI_NETWORK, string), (const uint8_t *)name, 0, 0);
 	message_box(ui, buf, done, bin);
 }
 
@@ -449,6 +449,12 @@ static void save_confirm(KpUi *ui, int32_t dialog)
 	snprintf(ui->save.name, sizeof ui->save.name, "%s",
 		edit >= 0 && ui->controls[edit].text != NULL ? (const char *)ui->controls[edit].text : "");
 	for (n = strlen(ui->save.name); n > 0 && ui->save.name[n - 1] == ' '; n--) ui->save.name[n - 1] = 0;
+	if (kp_ui_multiplayer(ui) && !legacy_only(ui->save.name)) {
+		/* Koprulu's: the original's ANSI edit box takes no character windows-1252 lacks, and its name travels as is.
+		 * Before the replacement, which deletes the save of that name (a single player's may have such a one). */
+		message_box(ui, (const char *)kp_ui_tbl(ui, KP_UI_NETWORK, NET_INVALID_CHARACTER), reopen_save, "rez\\ok.bin");
+		return;
+	}
 	if (save_index_of(ui, ui->save.name) >= 0) {
 		name_box(ui, NET_REPLACE, ui->save.name, confirm_overwrite, "rez\\okcancel.bin");
 		return;
@@ -459,11 +465,6 @@ static void save_confirm(KpUi *ui, int32_t dialog)
 	}
 	if (kp_ui_invalid_file_name(ui, ui->save.name, SAVE_NAME_LIMIT, 0)) {
 		message_box(ui, (const char *)kp_ui_tbl(ui, KP_UI_NETWORK, NET_RESERVED), reopen_save, "rez\\ok.bin");
-		return;
-	}
-	if (kp_ui_multiplayer(ui) && !legacy_only(ui->save.name)) {
-		/* Koprulu's: the original's ANSI edit box takes no character windows-1252 lacks, and its name travels as is */
-		message_box(ui, (const char *)kp_ui_tbl(ui, KP_UI_NETWORK, NET_INVALID_CHARACTER), reopen_save, "rez\\ok.bin");
 		return;
 	}
 	send_save(ui, ui->save.name);

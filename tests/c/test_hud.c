@@ -4154,6 +4154,127 @@ static void glue_list_point(const Glue *G, int32_t list, int row, int32_t dx, in
 	*y = G->glue->place_y + d->top + k->top + row * k->list->row_h + k->list->row_h / 2;
 }
 
+/* The login screen over a profile of the IDs, the first one selected. */
+static Glue *glue_login(KpT *T, const char *const *ids, int count)
+{
+	Glue *G = glue_bare(T);
+	int k;
+	G->profile->character_count = count;
+	for (k = 0; k < count; k++) {
+		snprintf(G->profile->characters[k].name, sizeof G->profile->characters[k].name, "%s", ids[k]);
+	}
+	snprintf(G->profile->name, sizeof G->profile->name, "%s", ids[0]);
+	kp_glue_saves(G->ui, G->profile);
+	G->ui->delete_profile_saves = glue_delete_profile_saves;
+	deleted_id[0] = 0;
+	kp_glue_menus(G->glue, KP_GLUE_MAIN);
+	wait_for(G, "rez\\glumain.bin", 2000);
+	glue_click(G, 3, -1, -1); /* Single Player */
+	wait_for(G, "rez\\glugamemode.bin", 2000);
+	glue_key(G, 'e');
+	wait_for(G, "rez\\glulogin.bin", 2000);
+	kp_t_eq(T, kp_ui_list_count(G->ui, glue_list(G->ui)), count, "the login lists the IDs");
+	kp_ui_list_select(G->ui, glue_list(G->ui), 0);
+	return G;
+}
+
+/* The login's rows, listed (FillLoginList 0x45a620) or new (CreateNewProfile 0x45a320), keep their IDs once one before
+ * them goes (DeleteSelectedProfile 0x45a4b0): a second Delete takes the ID its row shows, with its saves. */
+static void glue_login_rows_keep_their_ids(KpT *T)
+{
+	enum { LOGIN_NEW = 6, LOGIN_DELETE = 7, POPUP_OK = 1, LISTED = 2, COUNT = 4 };
+	static const char *const IDS[COUNT] = { "Anna", "Boris", "Clara", "David" };
+	Glue *G;
+	KpUi *ui;
+	int gone, k;
+	if (!kp_t_ready(T, "test_hud.glue_login_rows_keep_their_ids", GLUE_FILES)) return;
+	G = glue_login(T, IDS, LISTED);
+	ui = G->ui;
+	for (k = LISTED; k < COUNT; k++) {
+		glue_click(G, LOGIN_NEW, -1, -1);
+		wait_for(G, "rez\\glupedit.bin", 2000);
+		kp_hud_text(ui, IDS[k]);
+		glue_click(G, POPUP_OK, -1, -1);
+		wait_for(G, "rez\\glulogin.bin", 2000);
+	}
+	kp_t_eq(T, kp_ui_list_count(ui, glue_list(ui)), COUNT, "the listed IDs and the new ones");
+	kp_ui_list_select(ui, glue_list(ui), 0);
+	for (gone = 1; gone < COUNT; gone++) {
+		glue_click(G, LOGIN_DELETE, -1, -1);
+		wait_for(G, "rez\\glupokcancel.bin", 2000);
+		glue_click(G, POPUP_OK, -1, -1);
+		wait_for(G, "rez\\glulogin.bin", 2000);
+		kp_t_eq_str(T, deleted_id, IDS[gone - 1], "Delete %d takes the first row's ID", gone);
+		kp_t_eq(T, kp_ui_list_count(ui, glue_list(ui)), COUNT - gone, "the rows after Delete %d", gone);
+		for (k = gone; k < COUNT; k++) {
+			kp_t_eq_str(T, (const char *)kp_ui_list_text(ui, glue_list(ui), k - gone), IDS[k], "row %d after Delete %d",
+				k - gone + 1, gone);
+		}
+	}
+}
+
+static int stale_continuations;
+
+static void stale_continuation(KpUi *ui, int32_t control)
+{
+	(void)ui;
+	(void)control;
+	stale_continuations++;
+}
+
+/* The new ID's popup is a modal run (RunEditPopup 0x45fd50 by RunModal 0x4c35c0): no click beside it and no key it leaves
+ * reaches the login under it, and it ends with its own continuation alone, not with one an earlier dialog left. */
+static void glue_new_id_popup_blocks_the_login(KpT *T)
+{
+	enum { LOGIN_NEW = 6, POPUP_CANCEL = 3, VK_ENTER = 0x0d };
+	static const char *const IDS[2] = { "Anna", "Boris" };
+	static const int BUTTONS[4] = { 4, 5, 6, 7 }; /* the login's Ok, Cancel, New ID and Delete */
+	Glue *G;
+	KpUi *ui;
+	int32_t login, popup, xs[4], ys[4];
+	int k, clicks = 0;
+	char name[128];
+	if (!kp_t_ready(T, "test_hud.glue_new_id_popup_blocks_the_login", GLUE_FILES)) return;
+	G = glue_login(T, IDS, 2);
+	ui = G->ui;
+	login = ui->open;
+	for (k = 0; k < 4; k++) {
+		const KpUiControl *d = &ui->controls[login], *c = &ui->controls[child_of(ui, login, BUTTONS[k])];
+		xs[k] = d->left + half(c->left + c->right);
+		ys[k] = d->top + half(c->top + c->bottom);
+	}
+	kp_t_ok(T, ui->menus.modal_count < KP_UI_MODALS, "a free modal run");
+	ui->menus.modal[ui->menus.modal_count].then = stale_continuation; /* an earlier dialog's, ended long ago */
+	stale_continuations = 0;
+	glue_click(G, LOGIN_NEW, -1, -1);
+	wait_for(G, "rez\\glupedit.bin", 2000);
+	popup = ui->open;
+	for (k = 0; k < 4; k++) {
+		const KpUiControl *d = &ui->controls[popup];
+		int j;
+		if (xs[k] >= d->left && xs[k] <= d->right && ys[k] >= d->top && ys[k] <= d->bottom) continue; /* under the popup */
+		clicks++;
+		for (j = 0; j < 3; j++) {
+			static const int EVENTS[3] = { MOUSE_MOVE, LEFT_DOWN, LEFT_UP };
+			kp_glue_input(G->glue, EVENTS[j], G->glue->place_x + xs[k], G->glue->place_y + ys[k]);
+			glue_frame(G);
+		}
+		for (j = 0; j < 30; j++) glue_frame(G);
+		kp_t_eq_str(T, top(G, name, sizeof name), "rez\\glupedit.bin", "a click on the login's control %d", BUTTONS[k]);
+		kp_t_ok(T, ui->open == popup && ui->menus.screen == login && ui->menus.action == KP_UI_MENU_NONE,
+			"the login's control %d takes no click", BUTTONS[k]);
+	}
+	kp_t_ok(T, clicks > 0, "a button of the login's beside the popup");
+	glue_vk(ui, VK_ENTER); /* the popup's Ok is disabled with no name typed */
+	for (k = 0; k < 30; k++) glue_frame(G);
+	kp_t_ok(T, ui->open == popup && ui->menus.action == KP_UI_MENU_NONE, "Enter logs nobody in under the popup");
+	glue_click(G, POPUP_CANCEL, -1, -1);
+	wait_for(G, "rez\\glulogin.bin", 2000);
+	kp_t_ok(T, ui->open == login && ui->menus.action == KP_UI_MENU_NONE, "the login again");
+	kp_t_eq(T, stale_continuations, 0, "an earlier dialog's continuation");
+	kp_t_eq(T, ui->menus.profile_count, 2, "the IDs as they were");
+}
+
 /* The list's scroll bar position. */
 static int bar_pos(KpUi *ui, int32_t list) { return kp_ui_scrollbar_pos(&ui->controls[ui->controls[list].list->bar]); }
 
@@ -4495,6 +4616,105 @@ static void alliance_dialog_queues_stances_and_vision(KpT *T)
 	kp_t_eq(T, kp_alliance(g, NET_ALPHA, NET_BETA), 0, "the game changes by the command only");
 }
 
+/* The logical point of a console dialog's control: its middle where the canvas places the dialog. */
+static void net_point(NetConsole *c, int32_t k, int32_t *x, int32_t *y)
+{
+	const KpUiControl *b = &c->H->ui->controls[k];
+	int32_t px = 0, py = 0;
+	kp_t_ok(c->T, kp_canvas_place(c->H->hud.canvas, b->parent, &px, &py), "the control's dialog placed");
+	*x = px + half(b->left + b->right);
+	*y = py + half(b->top + b->bottom);
+}
+
+/* Whether the pointer over the console's control shows a tooltip (moved there from the game view, none shown). */
+static int net_tooltip(NetConsole *c, int32_t k)
+{
+	int32_t x, y;
+	net_point(c, k, &x, &y);
+	input(c->H, MOUSE_MOVE, 320, 100, 0, 0);
+	kp_t_ok(c->T, !tooltip_shown(c->H->ui), "no tooltip over the game view");
+	input(c->H, MOUSE_MOVE, x, y, 0, 0);
+	return tooltip_shown(c->H->ui);
+}
+
+/* IsSinglePlayerPaused 0x47cb70 (the flag and no network game): a player who pauses a network game stops neither the
+ * others' chat (TextboxDialogProc 0x4b3960) nor their scroll (UpdateMapScroll 0x49bf10), their minimap (0x46de70, its
+ * buttons and Tab) or the menu button's tooltip; a phone's Back opens the menu there as in a running game. A single
+ * player's pause stops them all. */
+static void a_network_pause_stops_no_chat_scroll_or_minimap(KpT *T)
+{
+	enum { MENU = 1, TAB = 9, ARROW_RIGHT = 0x27 };
+	static const char *const KIND[2] = { "a single player's pause", "a network game's pause" };
+	int net;
+	if (!ready(T, "test_hud.a_network_pause_stops_no_chat_scroll_or_minimap", TERRAN01)) return;
+	for (net = 1; net >= 0; net--) {
+		NetConsole *c = net_console(T);
+		KpUi *ui = c->H->ui;
+		int32_t message = net_control(c, ui->minimap.dialog, MINIMAP_MESSAGE), menu, x, y;
+		int64_t cx, cy;
+		int hidden, got;
+		char name[128];
+		menu = net_control(c, dialog_of(ui, "rez\\stat_f10.bin", 0), MENU);
+		if (!net) {
+			ui->menus.multiplayer = 0;
+			c->H->g->setup.multiplayer = 0;
+		}
+		kp_scalar_set(c->H->g, KP_PAUSED, 1);
+		got = kp_hud_back_key(ui);
+		kp_t_ok(T, got == (net ? KP_HUD_VK_F10 : KP_HUD_VK_ESCAPE), "%s: Back is the key %d", KIND[net], got);
+		got = net_tooltip(c, message);
+		kp_t_ok(T, got == net, "%s: the Messaging button's tooltip %d", KIND[net], got);
+		got = net_tooltip(c, menu);
+		kp_t_ok(T, got == net, "%s: the menu button's tooltip %d", KIND[net], got);
+		hidden = ui->minimap.terrain_hidden;
+		type_key(ui, TAB, TAB);
+		got = ui->minimap.terrain_hidden != hidden;
+		kp_t_ok(T, got == net, "%s: Tab switches the terrain %d", KIND[net], got);
+		kp_ui_set_screen(ui, 0, 0);
+		kp_hud_take_camera(ui, &cx, &cy);
+		kp_t_ui_input(ui, KEY_DOWN, ARROW_RIGHT, 0);
+		got = scrolled(ui);
+		kp_t_ui_input(ui, KEY_UP, ARROW_RIGHT, 0);
+		kp_t_ok(T, got == net, "%s: the arrow scrolls %d", KIND[net], got);
+		net_enter(c);
+		got = kp_ui_edit_focused(ui) != 0;
+		kp_t_ok(T, got == net, "%s: Enter opens the chat line %d", KIND[net], got);
+		kp_hud_text(ui, "hi");
+		net_enter(c);
+		kp_t_ok(T, c->host.chats == net, "%s: %d lines sent", KIND[net], c->host.chats);
+		if (net) kp_t_eq_str(T, c->host.chat, "hi", "the line");
+		kp_t_ok(T, !kp_ui_edit_focused(ui), "%s: the chat line closed", KIND[net]);
+		net_point(c, message, &x, &y);
+		(void)net_tooltip(c, message);
+		input(c->H, LEFT_DOWN, x, y, 0, 0);
+		input(c->H, MOUSE_MOVE, x + 1, y, 0, 0); /* the held button gets the moves itself (0x46d300) */
+		got = tooltip_shown(ui);
+		kp_t_ok(T, got == net, "%s: the held Messaging button's tooltip %d", KIND[net], got);
+		net_frames(c, 2);
+		input(c->H, LEFT_UP, x, y, 0, 0);
+		net_frames(c, 10);
+		kp_t_eq_str(T, net_modeless(c, name, sizeof name), net ? "rez\\msgfltr.bin" : "", "%s", KIND[net]);
+	}
+}
+
+/* The console over a team member's seat has the art of the member's own race (the theme by 0x5264c2, 0x443680), not of the
+ * leader it plays as. */
+static void a_team_members_theme_is_of_its_own_race(KpT *T)
+{
+	KpGameSetup s;
+	int seat;
+	if (!ready(T, "test_hud.a_team_members_theme_is_of_its_own_race", TERRAN01)) return;
+	kp_t_team_setup(&s, KP_RACE_ZERG, KP_RACE_PROTOSS); /* record 0, a member; record 1, its leader */
+	for (seat = 0; seat < 2; seat++) {
+		KpTNetHost host;
+		KpUi *ui = hud_of(T, kp_t_team_game(T, &s, 1 - seat), 640, 480, &host)->ui;
+		const char *path = kp_oracle_race_theme(seat == 0 ? KP_RACE_ZERG : KP_RACE_PROTOSS);
+		const KpUiFile *art = kp_ui_file(ui->grps, ui->grp_count, path);
+		kp_t_ok(T, ui->game->local_record == seat && ui->game->local_player == 1, "record %d's seat", seat);
+		kp_t_ok(T, art != NULL && ui->theme.grp == art->data, "record %d's art: %s", seat, path);
+	}
+}
+
 /* --- the multiplayer screens over a network of the test's (KpUiNet, phase N stage N3) --- */
 
 typedef struct {
@@ -4515,6 +4735,8 @@ typedef struct {
 	int map_ready;          /* the lobby's map is loaded and every peer has it (the preview's timer goes on) */
 	const KpUiPreview *world; /* lobby_preview's answer (NULL: the map does not load) */
 	int previews, preview_releases;
+	int games_gone;           /* fake_listed_games' first games that left */
+	uint32_t joined_id;       /* the game the last join named */
 } FakeNet;
 
 static FakeNet *fake(void *host) { return (FakeNet *)host; }
@@ -4634,7 +4856,23 @@ static int fake_join(void *host, const KpUiGame *game)
 {
 	FakeNet *n = fake(host);
 	n->joins++;
+	n->joined_id = game->id;
 	return game->id == 7 ? n->join_answer : 0;
+}
+
+#define LISTED_GAMES 4
+
+/* Four listed games, less the first ones that left */
+static int fake_listed_games(void *host, KpUiGame *out, int max)
+{
+	static const char *const NAMES[LISTED_GAMES] = { "Alpha", "Bravo", "Charlie", "Delta" };
+	int k, n = 0;
+	for (k = fake(host)->games_gone; k < LISTED_GAMES && n < max; k++, n++) {
+		(void)fake_games(host, &out[n], 1);
+		out[n].id = (uint32_t)(k + 1);
+		snprintf(out[n].name, sizeof out[n].name, "%s", NAMES[k]);
+	}
+	return n;
 }
 
 /* The interface's network: the test's, the UDP provider chosen, in multiplayer */
@@ -4735,6 +4973,154 @@ static void glue_join_waits_for_the_network(KpT *T)
 	until_event(G, FRAMES);
 	kp_t_ok(T, n->joins == 3 && !ui->menus.join.waiting && G->has_last && ui->menus.state == CHAT,
 		"joined at once: the chat room's state, no wait");
+}
+
+/* The join screen's rows keep their games once one before them leaves (PruneGameList 0x459640 packs the records the
+ * rows' texts come from): the rows name the games that stay, and Ok joins the one its row names. */
+static void glue_join_rows_keep_their_games(KpT *T)
+{
+	enum { JOIN = 10, FRAMES = 1000, LIST = 5, OK = 13 };
+	static const char *const NAMES[LISTED_GAMES] = { "Alpha", "Bravo", "Charlie", "Delta" };
+	Glue *G;
+	KpUi *ui;
+	FakeNet *n;
+	int32_t list;
+	int gone, k;
+	if (!kp_t_ready(T, "test_hud.glue_join_rows_keep_their_games", GLUE_FILES)) return;
+	G = glue_bare(T);
+	ui = G->ui;
+	n = fake_net(T, ui);
+	n->net.games = fake_listed_games;
+	n->net.join = fake_join;
+	kp_glue_menus(G->glue, JOIN);
+	wait_for(G, "rez\\glujoin.bin", FRAMES);
+	list = child_of(ui, ui->open, LIST);
+	for (gone = 0; gone < LISTED_GAMES - 1; gone++) {
+		n->games_gone = gone;
+		for (k = 0; k < FRAMES && kp_ui_list_count(ui, list) != LISTED_GAMES - gone; k++) glue_frame(G);
+		kp_t_eq(T, kp_ui_list_count(ui, list), LISTED_GAMES - gone, "the games with %d gone", gone);
+		for (k = gone; k < LISTED_GAMES; k++) {
+			const char *text = (const char *)kp_ui_list_text(ui, list, k - gone);
+			kp_t_ok(T, strncmp(text, NAMES[k], strlen(NAMES[k])) == 0, "row %d with %d gone: %s, not %s", k - gone + 1, gone,
+				text, NAMES[k]);
+		}
+	}
+	kp_ui_list_select(ui, list, 0);
+	glue_click(G, OK, -1, -1);
+	kp_t_eq(T, (int64_t)n->joined_id, LISTED_GAMES - 1, "Ok joins the first row's game");
+}
+
+/* --- a string table of a translation's or a mod's --- */
+
+typedef struct {
+	uint32_t id;
+	const char *text;
+} TableRow;
+
+/* The interface's string table with the rows' texts replaced. */
+static void replace_texts(KpT *T, KpUi *ui, int table, const TableRow *rows, int count)
+{
+	uint32_t n = ui->tbl_wide[table] ? kp_le_u32(ui->tbl[table]) : kp_le_u16(ui->tbl[table]), id;
+	uint8_t *out = NULL;
+	size_t at = 0;
+	int pass, k;
+	for (pass = 0; pass < 2; pass++) { /* the size, then the texts */
+		at = 4 + 4 * (size_t)n;
+		for (id = 1; id <= n; id++) {
+			const char *text = (const char *)kp_ui_tbl(ui, table, id);
+			for (k = 0; k < count; k++) {
+				if (rows[k].id == id) text = rows[k].text;
+			}
+			if (pass) {
+				kp_le_put32(out + 4 * (size_t)id, (uint32_t)at);
+				memcpy(out + at, text, strlen(text) + 1);
+			}
+			at += strlen(text) + 1;
+		}
+		if (pass) break;
+		out = (uint8_t *)malloc(at);
+		kp_t_ok(T, out != NULL, "out of memory");
+		kp_t_defer(T, free, out);
+		kp_le_put32(out, n);
+	}
+	ui->tbl[table] = out;
+	ui->tbl_size[table] = at;
+	ui->tbl_wide[table] = 1;
+}
+
+static int fake_providers(void *host, KpUiProvider *out, int max)
+{
+	(void)host;
+	if (max < 1) return 0;
+	memset(out, 0, sizeof *out);
+	out->id = 0x5544504eu; /* 'UDPN' */
+	out->max_players = 8;
+	snprintf(out->name, sizeof out->name, "Local Area Network");
+	return 1;
+}
+
+/* Play Custom's folder with one map, read */
+static int fake_maps(void *host, KpUi *ui)
+{
+	KpUiMapEntry *e = &ui->menus.entries[0];
+	(void)host;
+	memset(e, 0, sizeof *e);
+	e->kind = KP_UI_ENTRY_MAP;
+	e->loaded = 1;
+	e->players = 4;
+	e->computers = 3;
+	e->humans = 2;
+	e->width = 128;
+	e->height = 96;
+	snprintf(e->file, sizeof e->file, "a.scm");
+	snprintf(e->map, sizeof e->map, "A Map");
+	ui->menus.entry_count = 1;
+	return 1;
+}
+
+/* A gluAll.tbl whose texts have other conversions than the original's (a mod's, another translation's) reaches no
+ * printf: its %s takes a text where the screen has one, nothing where it has none, its numbers the screen's, and any
+ * other % stays as written. On the connection screen, the chat room, and Play Custom's map panel. */
+static void glue_foreign_formats_show_as_texts(KpT *T)
+{
+	enum { CONNECTION = 2, CHAT = 3, FRAMES = 1000 };
+	static const TableRow ROWS[] = {
+		{ 0x68, "%s%d players%n" }, { 0x20, "%u%s x %u%n" }, { 0x1e, "%s%u%n" }, { 0x23, "%s%u" }, { 0x25, "%s%u" },
+		{ 0x1f, "Players%c%s%s%s" }, { 0x21, "Size%s%c" }, { 0x24, "%n%s" }, { 0x26, "%5d%s" },
+	};
+	Glue *G;
+	KpUi *ui;
+	FakeNet *n;
+	if (!kp_t_ready(T, "test_hud.glue_foreign_formats_show_as_texts", GLUE_FILES)) return;
+	G = glue_bare(T);
+	ui = G->ui;
+	replace_texts(T, ui, KP_UI_GLUALL, ROWS, (int)(sizeof ROWS / sizeof ROWS[0]));
+	ui->list_entries = fake_maps;
+	kp_glue_menus(G->glue, KP_GLUE_PLAY_CUSTOM);
+	wait_for(G, "rez\\glucustm.bin", 2000);
+	kp_ui_list_select(ui, ui->menus.map_list, 0);
+	glue_frame(G);
+	kp_t_eq_str(T, (const char *)ui->menus.map_lines[0], "Players\x12" "4%n4%n4%n", "the players' line");
+	kp_t_eq_str(T, (const char *)ui->menus.map_lines[1], "Size128 x 96%n\x12", "the size's");
+	kp_t_eq_str(T, (const char *)ui->menus.map_lines[2], "%n3", "the computers'");
+	kp_t_eq_str(T, (const char *)ui->menus.map_lines[3], "%5d2", "the humans'");
+
+	G = glue_bare(T);
+	ui = G->ui;
+	replace_texts(T, ui, KP_UI_GLUALL, ROWS, (int)(sizeof ROWS / sizeof ROWS[0]));
+	n = fake_net(T, ui);
+	n->net.providers = fake_providers;
+	kp_glue_menus(G->glue, CONNECTION);
+	wait_for(G, "rez\\gluconn.bin", FRAMES);
+	kp_t_eq_str(T, (const char *)ui->menus.conn.players, "8 players%n", "the provider's players");
+
+	G = glue_bare(T);
+	ui = G->ui;
+	replace_texts(T, ui, KP_UI_GLUALL, ROWS, (int)(sizeof ROWS / sizeof ROWS[0]));
+	(void)fake_net(T, ui);
+	kp_glue_menus(G->glue, CHAT);
+	wait_for(G, "rez\\gluchat.bin", FRAMES);
+	kp_t_eq_str(T, (const char *)ui->menus.chat.size, "64 x 64%n", "the chat room's map size");
 }
 
 /* The chat room (glue state 3) on the network's answers: PollLobby's start ends the screens with the network's event in
@@ -6434,12 +6820,18 @@ static const KpTest TESTS[] = {
 	{ "glue_menus_start_a_campaign_mission", glue_menus_start_a_campaign_mission, 0 },
 	{ "glue_login_delete_then_new_id_starts_without_progress", glue_login_delete_then_new_id_starts_without_progress,
 		0 },
+	{ "glue_login_rows_keep_their_ids", glue_login_rows_keep_their_ids, 0 },
+	{ "glue_new_id_popup_blocks_the_login", glue_new_id_popup_blocks_the_login, 0 },
 	{ "glue_room_cancel_by_back_leaves_no_game_input", glue_room_cancel_by_back_leaves_no_game_input, 0 },
 	{ "glue_chat_room_follows_the_network", glue_chat_room_follows_the_network, 0 },
 	{ "glue_join_waits_for_the_network", glue_join_waits_for_the_network, 0 },
+	{ "glue_join_rows_keep_their_games", glue_join_rows_keep_their_games, 0 },
+	{ "glue_foreign_formats_show_as_texts", glue_foreign_formats_show_as_texts, 0 },
 	{ "glue_join_address_asks_the_host", glue_join_address_asks_the_host, 0 },
 	{ "message_dialog_chooses_the_chat_target", message_dialog_chooses_the_chat_target, 0 },
 	{ "alliance_dialog_queues_stances_and_vision", alliance_dialog_queues_stances_and_vision, 0 },
+	{ "a_network_pause_stops_no_chat_scroll_or_minimap", a_network_pause_stops_no_chat_scroll_or_minimap, 0 },
+	{ "a_team_members_theme_is_of_its_own_race", a_team_members_theme_is_of_its_own_race, 0 },
 	{ "glue_network_ready_room_waits_for_the_players", glue_network_ready_room_waits_for_the_players, 0 },
 	{ "glue_fatal_network_report_exits_the_glue", glue_fatal_network_report_exits_the_glue, 0 },
 	{ "glue_chat_room_takes_its_messages_as_they_arrive", glue_chat_room_takes_its_messages_as_they_arrive, 0 },

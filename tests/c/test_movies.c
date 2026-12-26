@@ -186,6 +186,43 @@ static void smk_palette_records_and_sound(KpT *T)
 	kp_smk_close(&s);
 }
 
+/* A frame's packed chunk that declares the largest unpacked size a chunk may have, and no data. */
+#define CHUNK_DECLARED (1u << 24)
+
+static size_t declaring_chunks(void *ctx, int f, uint8_t *type, uint8_t *out)
+{
+	(void)ctx;
+	(void)f;
+	*type = 2;
+	kp_le_put32(out, 12);
+	kp_le_put32(out + 4, CHUNK_DECLARED);
+	kp_le_put32(out + 8, 0); /* the first bit: no data */
+	return 12;
+}
+
+/* A track's memory is taken for the sizes its chunks declare, before they are decoded: a file whose sum passes the
+ * decoder's limit (1 << 28 bytes) is refused. Unlimited, 256 such chunks summed to 0 in a 32-bit size_t (the web
+ * build), and the first one's samples were written past the byte taken. */
+static void smk_sound_of_a_huge_declared_size_is_refused(KpT *T)
+{
+	static const struct { uint32_t frames; int result; } CASES[] = { { 1, 0 }, { 17, -1 }, { 256, -1 } };
+	static const uint32_t TRACKS[2] = { 0xf0000000u | 22050, 0 };
+	size_t c;
+	for (c = 0; c < sizeof CASES / sizeof CASES[0]; c++) {
+		size_t size, n;
+		uint8_t *data = kp_t_smk(T, W, H, CASES[c].frames, FILL, TRACKS, declaring_chunks, NULL, &size), *pcm;
+		KpSmk s;
+		KpSmkSoundFormat f;
+		int result;
+		kp_t_eq(T, kp_smk_open(&s, data, size), 0, "%u frames: the movie opens", (unsigned)CASES[c].frames);
+		result = kp_smk_sound(&s, 0, &f, &pcm, &n);
+		kp_smk_close(&s);
+		kp_t_defer(T, free, pcm);
+		kp_t_eq(T, result, CASES[c].result, "%u chunks of %u declared bytes", (unsigned)CASES[c].frames, CHUNK_DECLARED);
+		kp_t_eq(T, (int64_t)n, 0, "no samples");
+	}
+}
+
 /* --- a movie in memory played --- */
 
 static void smk_movie_plays(KpT *T)
@@ -517,6 +554,7 @@ static void run_plays_an_installs_movies(KpT *T)
 
 static const KpTest TESTS[] = {
 	{ "smk_palette_records_and_sound", smk_palette_records_and_sound, 0 },
+	{ "smk_sound_of_a_huge_declared_size_is_refused", smk_sound_of_a_huge_declared_size_is_refused, 0 },
 	{ "smk_movie_plays", smk_movie_plays, 0 },
 	{ "webm_movie_plays", webm_movie_plays, 0 },
 	{ "subtitles_of_an_srt", subtitles_of_an_srt, 0 },

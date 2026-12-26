@@ -521,7 +521,8 @@ static void replay_panel(KpUi *ui)
 		tbl_text(ui, KP_UI_STAT_TXT, STRING_REPLAY_PROGRESS));
 	if (t / 3600 > 0) snprintf(time, sizeof time, "%u:%02u:%02u", t / 3600, t / 60 % 60, t % 60);
 	else snprintf(time, sizeof time, "%02u:%02u", t / 60 % 60, t % 60);
-	snprintf((char *)k->replay_text[1], sizeof k->replay_text[1], tbl_text(ui, KP_UI_GLUALL, GLU_ELAPSED), time);
+	kp_ui_format((char *)k->replay_text[1], sizeof k->replay_text[1], kp_ui_tbl(ui, KP_UI_GLUALL, GLU_ELAPSED),
+		(const uint8_t *)time, 0, 0);
 	if (g->replay_paused) {
 		snprintf((char *)k->replay_text[2], sizeof k->replay_text[2], "%s",
 			k->replay_blink ? tbl_text(ui, KP_UI_STAT_TXT, STRING_PAUSED) : "");

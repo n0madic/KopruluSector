@@ -560,7 +560,7 @@ static int nuke_score(KpGame *g, int64_t c, int64_t n)
 	found = kp_query_rect(g, kp_s16v(x - NUKE_SCORE_RADIUS), kp_s16v(y - NUKE_SCORE_RADIUS), kp_s16v(x + NUKE_SCORE_RADIUS),
 		kp_s16v(y + NUKE_SCORE_RADIUS), &count);
 	for (k = 0; k < count; k++) {
-		int64_t m = found[k], f = flags(g, u->type[m]);
+		int64_t m = found[k], f = flags(g, m);
 		if (kp_band(u->status[m], STATUS_INVINCIBLE) != 0 || !kp_is_enemy(g, n, m)) continue;
 		if (kp_band(f, DAT_WORKER) != 0 || kp_band(u->status[m], STATUS_CAN_MOVE) == 0) sum += kp_current_life(g, m);
 		/* a Lurker is never a building: that test never matches */

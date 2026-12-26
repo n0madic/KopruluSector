@@ -32,7 +32,10 @@
 #define RESTART_COMMAND 0x08
 #define CONTROL_GROUP_COMMAND 0x13
 #define TARGETED_ORDER_COMMAND 0x15
+#define GROUP_ASSIGN 0
 #define GROUP_SELECT 1
+#define GROUP_ADD 2
+#define GROUP_LAST 17
 #define GROUP_PAST 18 /* the original accepts groups 0..18 */
 #define ORDER_PAST 0xff
 #define EXIT_RESTART 5 /* RequestGameExit 0x444e00's code */
@@ -619,6 +622,66 @@ static void restart_and_past_the_tables_in_a_network_game(KpT *T)
 	kp_t_eq(T, count_events(g, KP_EVENT_GAME_EXIT, since), 0, "a network game: no restart");
 }
 
+static void group_command(KpGame *g, int64_t record, uint8_t action, uint8_t group)
+{
+	uint8_t b[3] = { CONTROL_GROUP_COMMAND, action, group };
+	kp_execute_command(g, record, b, sizeof b);
+}
+
+/* `count` completed Marines of owner in out, all at the local player's first unit. */
+static void marines(KpT *T, KpGame *g, int64_t owner, int64_t *out, int count)
+{
+	int32_t s = kp_unit_sprite(g, g->player_units[g->local_player]);
+	int k;
+	for (k = 0; k < count; k++) {
+		out[k] = kp_unit_create(g, KP_TYPE_MARINE, g->w->spr.x[s], g->w->spr.y[s], owner);
+		kp_t_ok(T, out[k] != 0, "Marine %d of player %lld", k + 1, (long long)owner);
+		kp_unit_complete_in_place(g, out[k]);
+	}
+}
+
+/* The original's groups 0x527140 and stamps 0x66cad8 run on from a record to the next (AssignControlGroup 0x4643c0,
+ * ExecuteSelectGroup 0x464200): a thirteenth unit added to a full last group is the next record's first entry, group 18
+ * the next record's group 0 and its stamp the next record's first. Past record 7's last group they leave the tables:
+ * offline the game is refused, a network game ignores the unit, and nothing beside the groups changes. */
+static void control_groups_run_on_within_their_tables(KpT *T)
+{
+	enum { RECORD = 3, NEXT = RECORD + 1, LAST = KP_SELECTION_PLAYERS - 1, TURN = 5 };
+	static const uint8_t add_last[3] = { CONTROL_GROUP_COMMAND, GROUP_ADD, GROUP_LAST };
+	int64_t units[KP_SLOTS + 1], stamps[KP_SELECTION_PLAYERS][KP_RECENT];
+	KpGame *g;
+	if (!kp_t_ready(T, "test_multiplayer", FILES)) return;
+	g = game(T);
+	g->setup.multiplayer = 1;
+	kp_scalar_set(g, KP_TURN, TURN);
+	marines(T, g, RECORD, units, KP_SLOTS + 1);
+	select_units(g, RECORD, units, KP_SLOTS);
+	group_command(g, RECORD, GROUP_ASSIGN, GROUP_LAST);
+	select_units(g, RECORD, units + KP_SLOTS, 1);
+	group_command(g, RECORD, GROUP_ADD, GROUP_LAST);
+	kp_t_eq(T, g->groups[NEXT][0][0], kp_unit_ref(g, units[KP_SLOTS]), "a full group's next entry: the next record's group 0");
+	kp_t_eq(T, g->groups[RECORD][GROUP_LAST][KP_SLOTS - 1], kp_unit_ref(g, units[KP_SLOTS - 1]), "the full group stays");
+	memcpy(stamps, g->recent_stamps, sizeof stamps);
+	select_units(g, RECORD, units, 1);
+	group_command(g, RECORD, GROUP_SELECT, GROUP_PAST);
+	kp_t_eq(T, g->selections[RECORD][0], units[KP_SLOTS], "group 18: the next record's group 0");
+	kp_t_eq(T, g->recent_stamps[NEXT][0], TURN, "its stamp: the next record's first");
+	stamps[NEXT][0] = TURN;
+	kp_t_ok(T, memcmp(stamps, g->recent_stamps, sizeof stamps) == 0, "and no other");
+
+	marines(T, g, LAST, units, KP_SLOTS + 1);
+	select_units(g, LAST, units, KP_SLOTS);
+	group_command(g, LAST, GROUP_ASSIGN, GROUP_LAST);
+	select_units(g, LAST, units + KP_SLOTS, 1);
+	memcpy(stamps, g->recent_stamps, sizeof stamps);
+	kp_t_ok(T, !refused(g, LAST, add_last, sizeof add_last), "a network game: a unit past the last group is ignored");
+	kp_t_ok(T, memcmp(stamps, g->recent_stamps, sizeof stamps) == 0, "record 7: nothing written past the groups");
+	kp_t_eq(T, g->groups[LAST][GROUP_LAST][KP_SLOTS - 1], kp_unit_ref(g, units[KP_SLOTS - 1]), "record 7: the full group stays");
+	g->setup.multiplayer = 0;
+	kp_t_ok(T, refused(g, LAST, add_last, sizeof add_last), "offline: a unit past the last group is refused");
+	kp_t_ok(T, memcmp(stamps, g->recent_stamps, sizeof stamps) == 0, "offline: nothing written past the groups");
+}
+
 /* ExecPauseGame 0x472c70: in a network game a human with pauses left (CanPlayerPause 0x47cb20) pauses and spends one
  * (0x47cc60; 3 at the start, 0x47cb90), the line 0x39 shows the pauses left; any player resumes (ExecResumeGame
  * 0x472be0); both cancel the cursor modes at the turn's end (0x672985 in ExecuteGameTurn 0x4768a0). A single player's
@@ -716,52 +779,13 @@ static void latency_command_shows_its_line(KpT *T)
 
 /* --- team games (stage M5d) --- */
 
-#define TEAM_MELEE 0x0b
+#define SOUND_RESCUE 0x20 /* these + the local race */
+#define SOUND_NUKE_WARNING 127
+#define SOUND_MINERALS 0x93
+#define SOUND_GAS 0x96
 #define DASHED_FIRST 0x23b
 #define DASHED_LAST 0x244
 #define REMOVE_COMMAND 0x0b
-
-/* A Team Melee lobby on terran01 (whose map slots are 1 a human's, 2 a rescuable's and 4 a computer's): teams 4 (two
- * players a team), fixed positions, a town hall and four workers, no victory file; records 0 (Storm ID 1, race0) and 1
- * (Storm ID 0, race1) humans of force 1, record 2 the rescuable (Protoss) and record 4 a lobby computer (Terran) of
- * force 2, record 3 empty (Zerg). */
-static void team_setup(KpGameSetup *s, int64_t race0, int64_t race1)
-{
-	static const int64_t RACES[KP_SETUP_SLOTS] = { 0, 0, KP_RACE_PROTOSS, KP_RACE_ZERG, KP_RACE_TERRAN };
-	int p;
-	memset(s, 0, sizeof *s);
-	s->multiplayer = 1;
-	s->template_record[KP_TEMPLATE_TYPE] = TEAM_MELEE;
-	s->template_record[KP_TEMPLATE_STARTING_UNITS] = 2;
-	s->template_record[KP_TEMPLATE_FIXED_POSITIONS] = 1;
-	s->template_record[KP_TEMPLATE_TEAMS] = 4;
-	for (p = 0; p < KP_SETUP_SLOTS; p++) {
-		s->storm[p] = -1;
-		s->race[p] = RACES[p];
-	}
-	s->race[0] = race0;
-	s->race[1] = race1;
-	s->type[0] = s->type[1] = KP_CTRL_HUMAN;
-	s->storm[0] = 1;
-	s->storm[1] = 0;
-	s->force[0] = s->force[1] = 1;
-	s->type[2] = KP_CTRL_RESCUE;
-	s->type[4] = KP_CTRL_LOBBY_COMPUTER;
-	s->force[2] = s->force[4] = 2;
-	for (p = 0; p < 8; p++) s->color[p] = p;
-}
-
-/* The team game of a setup, the seat of Storm ID local_storm. */
-static KpGame *team_game(KpT *T, const KpGameSetup *s, int64_t local_storm)
-{
-	KpOracleOpts o;
-	kp_oracle_opts(&o);
-	o.host.events = 1;
-	o.host.mission_index = 0;
-	o.host.setup = s;
-	o.host.local_storm = local_storm;
-	return kp_t_game(T, MAP, SEED, 0, &o)->g;
-}
 
 /* The units of type t (KP_TYPE_NONE: any) that player p owns. */
 static int owned(KpGame *g, int64_t p, int64_t t)
@@ -784,8 +808,8 @@ static void team_slots_place_the_leaders(KpT *T)
 	KpGame *g;
 	int64_t leaders[2];
 	if (!kp_t_ready(T, "test_multiplayer", FILES)) return;
-	team_setup(&s, KP_RACE_ZERG, KP_RACE_TERRAN);
-	g = team_game(T, &s, 1);
+	kp_t_team_setup(&s, KP_RACE_ZERG, KP_RACE_TERRAN);
+	g = kp_t_team_game(T, &s, 1)->g;
 	kp_t_eq(T, g->setup.started, 1, "started");
 	kp_t_eq(T, g->setup.leader[1], 1, "force 1's leader: Storm ID 0's record in the map's first offered slot");
 	kp_t_eq(T, g->setup.leader[2], 2, "force 2's: the computer, in the next (the rescuable's)");
@@ -807,11 +831,11 @@ static void team_slots_place_the_leaders(KpT *T)
 	kp_t_eq(T, kp_setup_record_player(&g->setup, 0), 1, "a member's commands play as the leader");
 	kp_t_eq(T, kp_setup_record_player(&g->setup, 1), 1, "the leader's as itself");
 	kp_t_eq(T, kp_setup_record_player(&g->setup, 2), 2, "a computer's as itself");
-	g = team_game(T, &s, 0);
+	g = kp_t_team_game(T, &s, 0)->g;
 	kp_t_ok(T, g->local_record == 1 && g->local_player == 1, "Storm ID 0's seat: the leader's record");
 
 	s.template_record[KP_TEMPLATE_FIXED_POSITIONS] = 0;
-	g = team_game(T, &s, 0);
+	g = kp_t_team_game(T, &s, 0)->g;
 	leaders[0] = g->setup.leader[1];
 	leaders[1] = g->setup.leader[2];
 	kp_t_ok(T, leaders[0] != leaders[1] && (leaders[0] == 1 || leaders[0] == 2 || leaders[0] == 4)
@@ -835,8 +859,8 @@ static void team_units_and_supply_are_the_leaders(KpT *T)
 	KpGameSetup s;
 	KpGame *g;
 	if (!kp_t_ready(T, "test_multiplayer", FILES)) return;
-	team_setup(&s, KP_RACE_ZERG, KP_RACE_TERRAN);
-	g = team_game(T, &s, 1);
+	kp_t_team_setup(&s, KP_RACE_ZERG, KP_RACE_TERRAN);
+	g = kp_t_team_game(T, &s, 1)->g;
 	kp_t_eq(T, owned(g, 1, KP_TYPE_HATCHERY), 1, "team 1: the Hatchery of record 0's race");
 	kp_t_eq(T, owned(g, 1, KP_TYPE_OVERLORD), 1, "and its Overlord");
 	kp_t_ok(T, owned(g, 1, KP_TYPE_DRONE) == 2 && owned(g, 1, KP_TYPE_SCV) == 2, "two Drones, two SCVs");
@@ -848,8 +872,8 @@ static void team_units_and_supply_are_the_leaders(KpT *T)
 	kp_t_ok(T, kp_supply_max(g, KP_TYPE_DRONE, 1) == 400 && kp_supply_max(g, KP_TYPE_SCV, 1) == 400
 		&& kp_supply_max(g, KP_TYPE_PROBE, 1) == 400, "a leader's caps: at least 400");
 	kp_t_ok(T, kp_supply_max(g, KP_TYPE_DRONE, 0) == 0 && kp_supply_max(g, KP_TYPE_SCV, 3) == 0, "the others' 0");
-	team_setup(&s, KP_RACE_ZERG, KP_RACE_ZERG);
-	g = team_game(T, &s, 1);
+	kp_t_team_setup(&s, KP_RACE_ZERG, KP_RACE_ZERG);
+	g = kp_t_team_game(T, &s, 1)->g;
 	kp_t_ok(T, kp_supply_max(g, KP_TYPE_DRONE, 1) == 800 && kp_supply_max(g, KP_TYPE_SCV, 1) == 400,
 		"two Zerg in the block: 800");
 	kp_t_eq(T, owned(g, 1, KP_TYPE_DRONE), 4, "four Drones");
@@ -866,8 +890,8 @@ static void team_triggers_run_the_leaders(KpT *T)
 	int64_t active[KP_PLAYERS], string = 0, force = -1, c, since;
 	int n, k;
 	if (!kp_t_ready(T, "test_multiplayer", FILES)) return;
-	team_setup(&s, KP_RACE_ZERG, KP_RACE_TERRAN);
-	g = team_game(T, &s, 1);
+	kp_t_team_setup(&s, KP_RACE_ZERG, KP_RACE_TERRAN);
+	g = kp_t_team_game(T, &s, 1)->g;
 	n = kp_trigger_active_players(g, active);
 	kp_t_ok(T, n == 2 && active[0] == 1 && active[1] == 2, "the leaders: %d", n);
 	defeat_trigger(records, 0);
@@ -914,8 +938,8 @@ static void team_commands_play_as_the_leader(KpT *T)
 	uint8_t pause[1] = { PAUSE_COMMAND }, remove[4];
 	int count = 0;
 	if (!kp_t_ready(T, "test_multiplayer", FILES)) return;
-	team_setup(&s, KP_RACE_TERRAN, KP_RACE_TERRAN);
-	g = team_game(T, &s, 1);
+	kp_t_team_setup(&s, KP_RACE_TERRAN, KP_RACE_TERRAN);
+	g = kp_t_team_game(T, &s, 1)->g;
 	for (n = g->player_units[1]; n != 0 && count < 4; n = g->u.player_next[n]) {
 		if (g->u.type[n] == KP_TYPE_SCV) workers[count++] = n;
 	}
@@ -952,6 +976,81 @@ static void team_commands_play_as_the_leader(KpT *T)
 	kp_t_eq(T, g->command_record, g->local_record, "the turn's end: the seat's record again");
 }
 
+/* The one sound event of a kind since event `since` (on the whole screen, at a unit), -1 with none or several. */
+static int64_t one_sound(KpGame *g, int kind, int64_t since)
+{
+	int64_t a = 0, b, c;
+	return events(g, kind, since, &a, &b, &c) == 1 ? a & 0xffff : -1;
+}
+
+/* The local race 0x5264c2 (InitLocalPlayerAndChatTargets 0x443be0: 0x5264a0 of the seat's own lobby slot, Terran in a
+ * replay) is the race of the seat's record, not of the leader it plays as: the advisor's words on the stock
+ * (0x41ba50's sounds 0x93 and 0x96 + the race), on a nuclear launch (0x436540: 127 + the race) and the sound of a unit
+ * rescued (PlayRescueSound 0x446b30: 0x20 + the race). */
+static void a_team_members_advisor_is_of_its_own_race(KpT *T)
+{
+	KpGameSetup s;
+	int seat;
+	if (!kp_t_ready(T, "test_multiplayer", FILES)) return;
+	kp_t_team_setup(&s, KP_RACE_ZERG, KP_RACE_TERRAN);
+	for (seat = 0; seat < 2; seat++) { /* record 0, the Zerg member; record 1, the Terran leader */
+		int64_t race = seat == 0 ? KP_RACE_ZERG : KP_RACE_TERRAN, since, own, rescued, missile;
+		KpGame *g = kp_t_team_game(T, &s, 1 - seat)->g;
+		kp_t_ok(T, g->local_player == 1 && g->local_record == seat, "record %d plays as player 1", seat);
+		since = kp_event_sequence(g);
+		kp_t_eq(T, kp_check_stock_of(g, 1, g->players.minerals[1] + 1, 0, 1), 0, "too few minerals");
+		kp_t_eq(T, one_sound(g, KP_EVENT_SOUND_SCREEN, since), SOUND_MINERALS + race, "record %d's advisor on the minerals",
+			seat);
+		since = kp_event_sequence(g);
+		kp_t_eq(T, kp_check_stock_of(g, 1, 0, g->players.gas[1] + 1, 1), 0, "too little gas");
+		kp_t_eq(T, one_sound(g, KP_EVENT_SOUND_SCREEN, since), SOUND_GAS + race, "record %d's advisor on the gas", seat);
+		marines(T, g, 1, &own, 1);
+		marines(T, g, 2, &rescued, 1);
+		since = kp_event_sequence(g);
+		g->u.order_timer[rescued] = 0;
+		kp_t_ok(T, kp_order_handler_run(g, KP_ORD_RESCUE_PASSIVE, rescued) && g->u.owner[rescued] == 1, "a unit rescued");
+		kp_t_eq(T, one_sound(g, KP_EVENT_SOUND_UNIT, since), SOUND_RESCUE + race, "record %d's rescue", seat);
+		missile = kp_unit_create(g, KP_TYPE_NUCLEAR_MISSILE, g->u.x[own], g->u.y[own], 1);
+		kp_t_ok(T, missile != 0, "a missile");
+		g->u.connected[missile] = own;
+		g->u.order_state[missile] = 1; /* risen, about to warn */
+		g->u.order_timer[missile] = 0;
+		since = kp_event_sequence(g);
+		kp_order_nuke_launch(g, missile);
+		kp_t_eq(T, one_sound(g, KP_EVENT_SOUND_SCREEN, since), SOUND_NUKE_WARNING + race, "record %d's nuclear launch", seat);
+	}
+}
+
+/* A loaded game's mirror of the network's selection (0x6a5ef0: the next right click and selection command go by it) is the
+ * row of the seat's own record (LoadGameFromSave 0x499890 by 0x508d54), not of the leader it plays as. */
+static void a_team_members_loaded_selection_is_its_own(KpT *T)
+{
+	KpGameSetup s;
+	int seat;
+	if (!kp_t_ready(T, "test_multiplayer", FILES)) return;
+	kp_t_team_setup(&s, KP_RACE_TERRAN, KP_RACE_TERRAN);
+	for (seat = 0; seat < 2; seat++) {
+		KpOracleGame *og = kp_t_team_game(T, &s, 1 - seat);
+		KpGame *g = og->g;
+		KpError err;
+		uint8_t *bytes;
+		size_t size;
+		int64_t units[2];
+		int k;
+		marines(T, g, g->local_player, units, 2);
+		for (k = 0; k < 2; k++) select_units(g, k, &units[k], 1); /* a row a record */
+		kp_t_ok(T, kp_save(g, og->name, og->identity, &bytes, &size, &err) == 0, "%s", err.msg);
+		kp_t_defer(T, free, bytes);
+		kp_selection_mirror_set(g, NULL, 0);
+		kp_t_ok(T, kp_load(g, bytes, size, og->name, og->identity, &err) == 0, "%s", err.msg);
+		kp_t_ok(T, g->local_record == seat && g->local_player == 1, "record %d's seat", seat);
+		kp_t_ok(T, g->selections[0][0] != 0 && g->selections[1][0] != 0 && g->selections[0][0] != g->selections[1][0],
+			"the two rows");
+		kp_t_eq(T, g->net_mirror[0], g->selections[seat][0], "record %d's mirror", seat);
+		kp_t_eq(T, g->net_mirror[1], 0, "one unit");
+	}
+}
+
 static const KpTest TESTS[] = {
 	{ "alliance_command_sets_the_issuers_stances", alliance_command_sets_the_issuers_stances, 0 },
 	{ "replay_circles_are_one_colour", replay_circles_are_one_colour, 0 },
@@ -967,6 +1066,7 @@ static const KpTest TESTS[] = {
 	{ "results_free_the_trigger_lists_in_a_network_game", results_free_the_trigger_lists_in_a_network_game, 0 },
 	{ "speed_and_cheats_are_single_players", speed_and_cheats_are_single_players, 0 },
 	{ "restart_and_past_the_tables_in_a_network_game", restart_and_past_the_tables_in_a_network_game, 0 },
+	{ "control_groups_run_on_within_their_tables", control_groups_run_on_within_their_tables, 0 },
 	{ "pauses_are_limited_in_a_network_game", pauses_are_limited_in_a_network_game, 0 },
 	{ "saves_and_loads_in_a_network_game", saves_and_loads_in_a_network_game, 0 },
 	{ "latency_command_shows_its_line", latency_command_shows_its_line, 0 },
@@ -974,6 +1074,8 @@ static const KpTest TESTS[] = {
 	{ "team_units_and_supply_are_the_leaders", team_units_and_supply_are_the_leaders, 0 },
 	{ "team_triggers_run_the_leaders", team_triggers_run_the_leaders, 0 },
 	{ "team_commands_play_as_the_leader", team_commands_play_as_the_leader, 0 },
+	{ "a_team_members_advisor_is_of_its_own_race", a_team_members_advisor_is_of_its_own_race, 0 },
+	{ "a_team_members_loaded_selection_is_its_own", a_team_members_loaded_selection_is_its_own, 0 },
 };
 
 KP_SUITE(kp_suite_multiplayer, "test_multiplayer", TESTS);

@@ -25,13 +25,8 @@ static const uint16_t PLACEMENT_STRINGS[12] = { 0, 0x355, 0x354, 0x356, 0x358, 0
  * with the name of p's force (GetForceName 0x4b2bf0). */
 static void message(KpGame *g, int64_t p, int64_t string, int sound)
 {
-	int64_t race;
 	if (!kp_setup_ctf(&g->setup)) return;
-	if (sound) {
-		/* 0x5264c2 (InitLocalPlayerAndChatTargets 0x443be0): the seat's lobby race, its own record's */
-		race = g->w->replay ? (int64_t)KP_RACE_TERRAN : g->players.race[g->local_record];
-		kp_unit_sound(g, SOUND_FLAG + race, 0, KP_SOUND_ON, 0, KP_TALK_NONE, 0, 0);
-	}
+	if (sound) kp_unit_sound(g, SOUND_FLAG + kp_local_race(g), 0, KP_SOUND_ON, 0, KP_TALK_NONE, 0, 0);
 	p = kp_band(p, 0xff);
 	if (kp_setup_team_game(&g->setup)) {
 		if (p >= KP_PLAYERS) kp_game_fail(g, "ctf: the force of player %lld", (long long)p);

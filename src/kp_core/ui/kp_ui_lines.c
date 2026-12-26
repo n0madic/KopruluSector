@@ -296,30 +296,31 @@ const KpUiSurface *kp_ui_lines_layer(KpUi *ui)
 	return &l->layer;
 }
 
-void kp_ui_format_name_xy(char *out, size_t size, const uint8_t *format, const uint8_t *name, int64_t x, int64_t y)
+void kp_ui_format(char *out, size_t size, const uint8_t *format, const uint8_t *text, int64_t x, int64_t y)
 {
 	size_t at = 0;
-	int numbers = 0;
+	int64_t number = x; /* the next one */
 	const uint8_t *f = format;
 	out[0] = 0;
 	if (f == NULL) return;
 	while (*f != 0 && at + 1 < size) {
-		if (f[0] == '%' && f[1] == 's') {
-			const uint8_t *n = name;
-			while (n != NULL && *n != 0 && at + 1 < size) out[at++] = (char)*n++;
-			f += 2;
-		} else if (f[0] == '%' && f[1] == 'd') {
-			char digits[24];
-			int k;
-			snprintf(digits, sizeof digits, "%d", (int)(numbers++ == 0 ? x : y));
-			for (k = 0; digits[k] != 0 && at + 1 < size; k++) out[at++] = digits[k];
-			f += 2;
-		} else if (f[0] == '%' && f[1] == '%') {
-			out[at++] = '%';
-			f += 2;
-		} else {
+		char value[24];
+		const uint8_t *v = (const uint8_t *)value;
+		if (f[0] != '%' || f[1] == 0 || strchr("sduc%", f[1]) == NULL) {
 			out[at++] = (char)*f++;
+			continue;
 		}
+		value[0] = value[1] = 0;
+		switch (f[1]) {
+		case 's': v = text; break;
+		case 'd': snprintf(value, sizeof value, "%d", (int)number); break;
+		case 'u': snprintf(value, sizeof value, "%u", (unsigned)number); break;
+		case 'c': value[0] = (char)number; break;
+		default: value[0] = '%'; break;
+		}
+		if (f[1] == 'd' || f[1] == 'u' || f[1] == 'c') number = y;
+		while (v != NULL && *v != 0 && at + 1 < size) out[at++] = (char)*v++;
+		f += 2;
 	}
 	out[at] = 0;
 }
@@ -389,7 +390,7 @@ void kp_ui_game_event(KpUi *ui, int64_t kind, int64_t a, int64_t b, int64_t c, c
 		char line[FORMAT_SIZE];
 		const uint8_t *format = kp_ui_tbl(ui, KP_UI_NETWORK, (uint32_t)a);
 		if (format == NULL) break;
-		kp_ui_format_name_xy(line, sizeof line, format, kp_ui_record_name(ui, b), c, 0);
+		kp_ui_format(line, sizeof line, format, kp_ui_record_name(ui, b), c, 0);
 		kp_ui_timed_message(ui, (const uint8_t *)line, 0);
 		break;
 	}
@@ -397,7 +398,7 @@ void kp_ui_game_event(KpUi *ui, int64_t kind, int64_t a, int64_t b, int64_t c, c
 		char line[FORMAT_SIZE];
 		const uint8_t *format = kp_ui_tbl(ui, KP_UI_NETWORK, (uint32_t)a);
 		if (format == NULL) break;
-		kp_ui_format_name_xy(line, sizeof line, format, kp_ui_force_name(ui, b), 0, 0);
+		kp_ui_format(line, sizeof line, format, kp_ui_force_name(ui, b), 0, 0);
 		kp_ui_timed_message(ui, (const uint8_t *)line, 0);
 		break;
 	}
@@ -406,7 +407,7 @@ void kp_ui_game_event(KpUi *ui, int64_t kind, int64_t a, int64_t b, int64_t c, c
 	case KP_EVENT_CURSOR_MODES: kp_ui_cursor_modes_ended(ui, a != 0); break;
 	case KP_EVENT_UNIT_UNPLACED: {
 		char line[FORMAT_SIZE];
-		kp_ui_format_name_xy(line, sizeof line, kp_ui_tbl(ui, KP_UI_NETWORK, UNPLACED_STRING), kp_ui_unit_type_name(ui, a), b, c);
+		kp_ui_format(line, sizeof line, kp_ui_tbl(ui, KP_UI_NETWORK, UNPLACED_STRING), kp_ui_unit_type_name(ui, a), b, c);
 		kp_ui_lines_add(ui, (const uint8_t *)line, SYSTEM_COLOUR, ui->now + MESSAGE_MS, 0);
 		break;
 	}

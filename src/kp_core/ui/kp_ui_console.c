@@ -22,11 +22,7 @@ static const char CONSOLE_LETTERS[4] = { 'z', 't', 'p', 'n' };
 
 static void console_pieces(KpUi *ui, char letter);
 
-int kp_ui_local_race(const KpUi *ui)
-{
-	const KpGame *g = ui->game;
-	return g->w->replay ? 1 : (int)g->players.race[g->local_player];
-}
+int kp_ui_local_race(const KpUi *ui) { return (int)kp_local_race(ui->game); }
 
 int kp_ui_load_console(KpUi *ui, int race)
 {
@@ -211,10 +207,11 @@ static void menu_tooltip(KpUi *ui, int32_t b)
 	kp_ui_tooltip_text(ui, d->left + c->right, d->top + c->top, kp_ui_tbl(ui, KP_UI_STAT_TXT, S_GAME_MENU));
 }
 
-/* MenuButtonHoverTooltip 0x4a6360 and MenuDialogHover 0x4a6480: the control under the cursor (none while paused). */
+/* MenuButtonHoverTooltip 0x4a6360 and MenuDialogHover 0x4a6480: the control under the cursor (none while a single
+ * player's game is paused). */
 static void menu_hover(KpUi *ui, int32_t dialog, int32_t self, const KpUiEvent *e)
 {
-	int32_t hit = kp_scalar(ui->game, KP_PAUSED) != 0 ? -1 : kp_ui_hit_test(ui, dialog, e);
+	int32_t hit = kp_ui_single_paused(ui) ? -1 : kp_ui_hit_test(ui, dialog, e);
 	if (self >= 0 ? hit == self : hit >= 0 && hit != dialog) {
 		menu_tooltip(ui, hit);
 	} else if (self >= 0 || hit != ui->menu_hovered) {

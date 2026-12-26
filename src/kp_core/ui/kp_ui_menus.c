@@ -477,13 +477,19 @@ static int edit_popup_proc(KpUi *ui, KpUiControl *d, KpUiEvent *e)
 	return popup_proc(ui, d, e);
 }
 
+/* The edit's length, set before the dialog's records are */
+static void edit_length(KpUi *ui, int32_t dialog)
+{
+	int32_t edit = kp_ui_find_control(ui, dialog, ID_EDIT);
+	if (edit >= 0) ui->controls[edit].user = (uint32_t)mn(ui)->edit_max;
+}
+
 /* RunEditPopup 0x45fd50 over the dialog bin (gluPEdit's records: Ok 1, the prompt 2, Cancel 3, the edit 4) */
 static void edit_popup_in(KpUi *ui, const char *bin, const uint8_t *prompt, const char *text, int max,
 	const uint8_t *extra, KpUiInteract proc, KpUiModalDone done)
 {
 	KpUiMenus *m = mn(ui);
 	static const KpUiInteract PROCS[4] = { kp_ui_text_button_proc, NULL, kp_ui_text_button_proc, edit_interact };
-	int32_t d, edit;
 	close_popup(ui);
 	snprintf(m->popup_text, sizeof m->popup_text, "%s", prompt != NULL ? (const char *)prompt : "");
 	snprintf(m->edit_text, sizeof m->edit_text, "%s", text);
@@ -492,16 +498,7 @@ static void edit_popup_in(KpUi *ui, const char *bin, const uint8_t *prompt, cons
 	popup_background(ui, "pEPopup.pcx");
 	memcpy(m->popup_procs, PROCS, sizeof PROCS);
 	m->popup_proc_count = 4;
-	d = kp_ui_load_dialog(ui, bin);
-	if (d < 0) return;
-	if ((edit = kp_ui_find_control(ui, d, ID_EDIT)) >= 0) ui->controls[edit].user = (uint32_t)max;
-	m->modal[m->modal_count].dialog = d;
-	m->modal[m->modal_count].done = done;
-	m->modal[m->modal_count].suspended = ui->timers.in_pass > 0;
-	if (ui->timers.in_pass > 0) ui->timers.suspend = 1;
-	m->modal_count++;
-	m->popup = d;
-	kp_ui_init_dialog(ui, d, proc);
+	m->popup = modal_prepared(ui, bin, proc, done, edit_length);
 }
 
 static void edit_popup(KpUi *ui, const uint8_t *prompt, const char *text, int max, const uint8_t *extra,
@@ -1026,7 +1023,9 @@ static int login_list_proc(KpUi *ui, KpUiControl *c, KpUiEvent *e)
 			if (del >= 0) kp_ui_set_enabled(ui, del, 0);
 			if (ok >= 0) kp_ui_set_enabled(ui, ok, 0);
 			kp_ui_list_redraw(ui, self, 0);
-			for (k = 0; k < m->profile_count; k++) (void)kp_ui_list_add(ui, self, (const uint8_t *)m->profiles[k].name, 0);
+			for (k = 0; k < m->profile_count; k++) { /* a deleted ID moves the names after it: the rows keep copies */
+				(void)kp_ui_list_add(ui, self, (const uint8_t *)m->profiles[k].name, KP_UI_LIST_OWNED);
+			}
 			kp_ui_list_redraw(ui, self, 1);
 			kp_ui_list_select(ui, self, 0);
 			break;
@@ -1081,7 +1080,7 @@ static void new_profile_done(KpUi *ui, int32_t r)
 	m->profiles[at].time = time;
 	m->profile_count++;
 	m->profiles_changed = 1;
-	kp_ui_list_insert(ui, m->login_list, at, (const uint8_t *)m->profiles[at].name, 0);
+	kp_ui_list_insert(ui, m->login_list, at, (const uint8_t *)m->profiles[at].name, KP_UI_LIST_OWNED);
 	kp_ui_list_select(ui, m->login_list, at);
 	{
 		int32_t ok = kp_ui_find_control(ui, m->login_dialog, ID_LOGIN_OK);
@@ -1284,8 +1283,7 @@ static void provider_selected(KpUi *ui, int32_t list)
 	(void)kp_text_copy((char *)c->name, sizeof c->name, p->name);
 	conn_text(ui, ID_CONN_NAME, c->name, 0);
 	conn_text(ui, ID_CONN_DESCRIPTION, provider_description(ui, p), 0);
-	snprintf((char *)c->players, sizeof c->players, (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_SUPPORTS),
-		(int)p->max_players);
+	kp_ui_format((char *)c->players, sizeof c->players, kp_ui_tbl(ui, KP_UI_GLUALL, STR_SUPPORTS), NULL, p->max_players, 0);
 	conn_text(ui, ID_CONN_PLAYERS, c->players, 0);
 	kp_ui_mark_dirty(ui, list);
 	if (!c->gateways) return;
@@ -2213,14 +2211,14 @@ static void publish_info(KpUi *ui, int k)
 				(const char *)kp_ui_tbl(ui, KP_UI_GLUALL, r->description));
 		} else {
 			size_t n;
-			snprintf((char *)m->map_description, sizeof m->map_description,
-				(const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_MAP_NAME), r->map);
+			kp_ui_format((char *)m->map_description, sizeof m->map_description, kp_ui_tbl(ui, KP_UI_GLUALL, STR_MAP_NAME),
+				(const uint8_t *)r->map, 0, 0);
 			n = strlen((const char *)m->map_description);
 			snprintf((char *)m->map_description + n, sizeof m->map_description - n, "\n\n%s", r->text);
-			snprintf(value[FIELD_PLAYERS], sizeof value[0], (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_COUNT),
-				(unsigned)r->game_players);
-			snprintf(value[FIELD_SIZE], sizeof value[0], (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_DIMENSIONS),
-				(unsigned)r->width, (unsigned)r->height);
+			kp_ui_format(value[FIELD_PLAYERS], sizeof value[0], kp_ui_tbl(ui, KP_UI_GLUALL, STR_COUNT), NULL, r->game_players,
+				0);
+			kp_ui_format(value[FIELD_SIZE], sizeof value[0], kp_ui_tbl(ui, KP_UI_GLUALL, STR_DIMENSIONS), NULL, r->width,
+				r->height);
 			if (r->tileset < TILESETS) {
 				snprintf(value[FIELD_TILESET], sizeof value[0], "%s",
 					(const char *)kp_ui_tbl(ui, KP_UI_GLUALL, (uint32_t)(STR_TILESET_FIRST + r->tileset)));
@@ -2239,22 +2237,22 @@ static void publish_info(KpUi *ui, int k)
 			if (replay) {
 				(void)kp_text_copy_chars((char *)m->map_title, sizeof m->map_title,
 					(const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_REPLAY), KP_UI_MAP_TITLE_CHARS);
-				snprintf((char *)m->map_description, sizeof m->map_description,
-					(const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_MAP_NAME), r->map);
+				kp_ui_format((char *)m->map_description, sizeof m->map_description,
+					kp_ui_tbl(ui, KP_UI_GLUALL, STR_MAP_NAME), (const uint8_t *)r->map, 0, 0);
 				strncat((char *)m->map_description, "\n\n",
 					sizeof m->map_description - strlen((char *)m->map_description) - 1);
 			} else {
 				(void)kp_text_copy_chars((char *)m->map_title, sizeof m->map_title, r->map, KP_UI_MAP_TITLE_CHARS);
 				(void)kp_text_copy((char *)m->map_description, sizeof m->map_description, r->text);
 			}
-			snprintf(value[FIELD_PLAYERS], sizeof value[0], (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_COUNT),
-				replay ? 1u : (unsigned)r->players);
-			snprintf(value[FIELD_SIZE], sizeof value[0], (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_DIMENSIONS),
-				(unsigned)r->width, (unsigned)r->height);
-			snprintf(value[FIELD_COMPUTERS], sizeof value[0], (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_COMPUTER_COUNT),
-				(unsigned)r->computers);
-			snprintf(value[FIELD_HUMANS], sizeof value[0], (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_HUMAN_COUNT),
-				(unsigned)r->humans);
+			kp_ui_format(value[FIELD_PLAYERS], sizeof value[0], kp_ui_tbl(ui, KP_UI_GLUALL, STR_COUNT), NULL,
+				replay ? 1 : r->players, 0);
+			kp_ui_format(value[FIELD_SIZE], sizeof value[0], kp_ui_tbl(ui, KP_UI_GLUALL, STR_DIMENSIONS), NULL, r->width,
+				r->height);
+			kp_ui_format(value[FIELD_COMPUTERS], sizeof value[0], kp_ui_tbl(ui, KP_UI_GLUALL, STR_COMPUTER_COUNT), NULL,
+				r->computers, 0);
+			kp_ui_format(value[FIELD_HUMANS], sizeof value[0], kp_ui_tbl(ui, KP_UI_GLUALL, STR_HUMAN_COUNT), NULL,
+				r->humans, 0);
 			if (r->tileset < TILESETS) {
 				snprintf(value[FIELD_TILESET], sizeof value[0], "%s",
 					(const char *)kp_ui_tbl(ui, KP_UI_GLUALL, (uint32_t)(STR_TILESET_FIRST + r->tileset)));
@@ -2272,10 +2270,10 @@ static void publish_info(KpUi *ui, int k)
 	}
 	ums = selected_ums(ui);
 	for (j = 0; j < FIELD_LINES; j++) { /* SetMapInfoText 0x455d10: the label is the format, 0x12 aligns the value */
-		const char *label = (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, INFO_LINES[j].label);
+		const uint8_t *label = kp_ui_tbl(ui, KP_UI_GLUALL, INFO_LINES[j].label);
 		int32_t ctl = kp_ui_find_control(ui, m->create_dialog, INFO_LINES[j].control);
-		if (strlen(label) + strlen(value[j]) < sizeof m->map_lines[0]) {
-			snprintf((char *)m->map_lines[j], sizeof m->map_lines[j], label, 0x12, value[j]);
+		if (strlen((const char *)label) + strlen(value[j]) < sizeof m->map_lines[0]) {
+			kp_ui_format((char *)m->map_lines[j], sizeof m->map_lines[j], label, (const uint8_t *)value[j], 0x12, 0);
 		} /* else the line keeps its old text: 0x455d51 skips SetControlText */
 		if (ctl < 0) continue;
 		kp_ui_set_control_text(ui, ctl, m->map_lines[j]);
@@ -2425,8 +2423,7 @@ static void format_subtype(KpUi *ui, char *out, size_t size, const uint8_t *r, u
 		const uint8_t *t = kp_ui_tbl(ui, KP_UI_GLUALL, STR_SUBTYPE_FIRST + value);
 		snprintf(out, size, "%s", t != NULL ? (const char *)t : "");
 	} else if (r[0] == TEMPLATE_TOP_VS_BOTTOM) {
-		snprintf(out, size, (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_TOP_VS_BOTTOM), (unsigned)value,
-			(unsigned)(total - value));
+		kp_ui_format(out, size, kp_ui_tbl(ui, KP_UI_GLUALL, STR_TOP_VS_BOTTOM), NULL, value, total - value);
 	} else {
 		snprintf(out, size, "%u", (unsigned)value);
 	}
@@ -2442,7 +2439,7 @@ static void add_subtype_item(KpUi *ui, int32_t list, const uint8_t *r)
 	if (r[0] == TEMPLATE_TOP_VS_BOTTOM && (c->slots < 2 || value >= c->slots)) return;
 	format_subtype(ui, full, sizeof full, r, c->slots);
 	(void)kp_text_copy_chars(text, sizeof text, full, SUBTYPE_CHARS);
-	at = kp_ui_list_add(ui, list, (const uint8_t *)text, 0x10);
+	at = kp_ui_list_add(ui, list, (const uint8_t *)text, KP_UI_LIST_OWNED);
 	if (at != KP_UI_LIST_NONE) kp_ui_list_set_data(ui, list, at, record16(r, KP_TEMPLATE_SUBTYPE));
 }
 
@@ -2520,7 +2517,7 @@ static void fill_types(KpUi *ui, int32_t list)
 		int at;
 		if (record16(t->record, KP_TEMPLATE_SUBTYPE) != 1 || !template_selectable(t->record, m->multiplayer)) continue;
 		(void)kp_text_from_legacy(t->name, name, sizeof name); /* the template's name: the list's own copy */
-		at = kp_ui_list_add(ui, list, (const uint8_t *)name, 0x10);
+		at = kp_ui_list_add(ui, list, (const uint8_t *)name, KP_UI_LIST_OWNED);
 		if (at != KP_UI_LIST_NONE) kp_ui_list_set_data(ui, list, at, t->record[0]);
 	}
 	n = kp_ui_list_count(ui, list);
@@ -3375,7 +3372,7 @@ static void add_game_entry(KpUi *ui, int32_t list, const KpUiGame *g)
 		snprintf(n->text, sizeof n->text, "%s" GAME_RIGHT_REST "%u/%u", g->name, (unsigned)g->players,
 			(unsigned)(g->replay ? 8 : g->max_players));
 	}
-	item = kp_ui_list_add(ui, list, (const uint8_t *)n->text, 0);
+	item = kp_ui_list_add(ui, list, (const uint8_t *)n->text, KP_UI_LIST_OWNED); /* PruneGameList moves the nodes */
 	if (item == KP_UI_LIST_NONE) { /* full: RemoveGameListNode 0x459060 */
 		memmove(n, n + 1, (size_t)(j->nodes + j->node_count - (n + 1)) * sizeof *n);
 		j->node_count--;

@@ -2703,6 +2703,131 @@ static void panel_point_is_the_layouts(KpT *T)
 	kp_t_ok(T, !kp_ui_on_panel(ui), "the game view");
 }
 
+/* --- a cut or damaged GRP of a mod's --- */
+
+#define GRP_W 8                    /* one-row and two-row frames of this width, their offsets below */
+#define GRP_MARK 0xee              /* the bytes after the file's end: a transparent run of 110, or a colour */
+#define GRP_REPEAT (0x40 | GRP_W)  /* a packet: the next byte GRP_W times */
+
+/* A bare interface that draws into a surface of its own, the colours as they are. */
+static KpUi *drawing_ui(KpT *T, KpUiSurface *t, uint8_t *pixels, int32_t w, int32_t h)
+{
+	KpUi *ui = (KpUi *)calloc(1, sizeof *ui);
+	int k;
+	kp_t_ok(T, ui != NULL, "out of memory");
+	kp_t_defer(T, free, ui);
+	for (k = 0; k < 256; k++) ui->remap[k] = (uint8_t)k;
+	memset(pixels, 0, (size_t)w * (size_t)h);
+	t->w = w;
+	t->h = h;
+	t->pixels = pixels;
+	ui->text.target = t;
+	return ui;
+}
+
+/* The file in a block of its own size: the sanitizers' build sees a read past its end that draws nothing. */
+static uint8_t *exact_file(KpT *T, const uint8_t *data, size_t size)
+{
+	uint8_t *p = (uint8_t *)malloc(size);
+	kp_t_ok(T, p != NULL, "out of memory");
+	kp_t_defer(T, free, p);
+	memcpy(p, data, size);
+	return p;
+}
+
+/* Whatever a GRP says (DrawGrpFrameRemapped 0x405e1e's packets), its drawing reads none of the bytes after the file's end:
+ * a frame of two rows, the first whole, the second cut in a run, in its colour, at its start, its offset past the end, or
+ * the table of the rows itself cut. The first row is drawn, of the second the pixels the file has, and nothing of what lies
+ * after the end. */
+static void a_cut_grp_draws_nothing_past_its_end(KpT *T)
+{
+	enum { ROW0 = 18, ROW1 = 20, SIZE = 0x200, FIRST = 5, SECOND = 6 };
+	/* the rows drawn whole; the second one's pixels that are in the file */
+	static const struct { const char *name; uint16_t row1; uint8_t packet; size_t size; int rows, left; } CASES[] = {
+		{ "a cut literal run", ROW1 - 14, GRP_W, ROW1 + 4, 1, 3 },
+		{ "a repeat with no colour", ROW1 - 14, GRP_REPEAT, ROW1 + 1, 1, 0 },
+		{ "a row that starts at the end", ROW1 - 14, GRP_REPEAT, ROW1, 1, 0 },
+		{ "a row's offset past the end", 0x100, GRP_REPEAT, ROW1 + 2, 1, 0 },
+		{ "a row of empty runs", ROW1 - 14, 0, ROW1 + 1, 1, 0 },
+		{ "a cut table of the rows", ROW1 - 14, GRP_REPEAT, 17, 0, 0 },
+	};
+	static const int32_t CROPS[3][4] = { { 0, 0, GRP_W, 2 }, { 3, 0, GRP_W - 3, 2 }, { 2, 0, 3, 2 } };
+	uint8_t grp[SIZE], pixels[GRP_W * 2];
+	size_t c, n;
+	for (c = 0; c < sizeof CASES / sizeof CASES[0]; c++) {
+		for (n = 0; n < sizeof CROPS / sizeof CROPS[0]; n++) {
+			const int32_t *crop = CROPS[n];
+			KpUiSurface t;
+			KpUi *ui = drawing_ui(T, &t, pixels, GRP_W, 2);
+			int x, y, wrong = 0;
+			size_t k;
+			for (k = 0; k < SIZE; k++) grp[k] = k & 1 ? GRP_MARK : GRP_REPEAT; /* a packet that draws, if it is read */
+			memset(grp, 0, ROW0);
+			kp_le_put16(grp, 1);
+			kp_le_put16(grp + 2, GRP_W);
+			kp_le_put16(grp + 4, 2);
+			grp[8] = GRP_W;
+			grp[9] = 2;
+			kp_le_put32(grp + 10, 14);
+			kp_le_put16(grp + 14, ROW0 - 14);
+			kp_le_put16(grp + 16, CASES[c].row1);
+			grp[ROW0] = GRP_REPEAT;
+			grp[ROW0 + 1] = FIRST;
+			if (CASES[c].size > ROW1) grp[ROW1] = CASES[c].packet;
+			memset(grp + ROW1 + 1, SECOND, (size_t)CASES[c].left);
+			kp_ui_draw_grp_rle(ui, 0, 0, grp, CASES[c].size, 0, crop);
+			for (y = 0; y < 2; y++) {
+				for (x = 0; x < GRP_W; x++) {
+					int want = x >= crop[2] ? 0 : y < CASES[c].rows ? FIRST : y == 1 && crop[0] + x < CASES[c].left ? SECOND : 0;
+					wrong += pixels[y * GRP_W + x] != want;
+				}
+			}
+			kp_t_eq(T, wrong, 0, "%s, from column %d: wrong pixels", CASES[c].name, crop[0]);
+			kp_ui_draw_grp_rle(ui, 0, 0, exact_file(T, grp, CASES[c].size), CASES[c].size, 0, crop);
+		}
+	}
+}
+
+/* GetGrpPixel 0x47c110 (the dialogs' border colour: dlgs\tile.grp's frame 4) reads none of them either. */
+static void a_cut_tile_grp_gives_no_colour(KpT *T)
+{
+	enum { FRAMES = 5, FRAME = 4, ROWS = 6 + 8 * FRAMES, SIZE = 0x200 };
+	static const struct { const char *name; uint16_t row; uint8_t packet; size_t size; int colour; } CASES[] = {
+		{ "a repeat", 2, 0x41, ROWS + 4, 7 }, { "a literal", 2, 1, ROWS + 4, 7 },
+		{ "a repeat with no colour", 2, 0x41, ROWS + 3, 0 }, { "a literal with no colour", 2, 1, ROWS + 3, 0 },
+		{ "a row's offset past the end", 0x100, 0x41, ROWS + 4, 0 },
+	};
+	size_t c, k;
+	for (c = 0; c < sizeof CASES / sizeof CASES[0]; c++) {
+		static const char PATH[] = "dlgs\\tile.grp";
+		uint8_t grp[SIZE];
+		KpUiFile file;
+		KpUi *ui = (KpUi *)calloc(1, sizeof *ui);
+		kp_t_ok(T, ui != NULL, "out of memory");
+		kp_t_defer(T, free, ui);
+		for (k = 0; k < SIZE; k++) grp[k] = k & 1 ? GRP_MARK : 0x41;
+		memset(grp, 0, ROWS);
+		kp_le_put16(grp, FRAMES);
+		kp_le_put16(grp + 2, 1);
+		kp_le_put16(grp + 4, 1);
+		grp[6 + 8 * FRAME + 2] = grp[6 + 8 * FRAME + 3] = 1;
+		kp_le_put32(grp + 6 + 8 * FRAME + 4, ROWS);
+		kp_le_put16(grp + ROWS, CASES[c].row);
+		grp[ROWS + 2] = CASES[c].packet;
+		if (CASES[c].size > ROWS + 3) grp[ROWS + 3] = 7;
+		file.path = PATH;
+		file.path_len = sizeof PATH - 1;
+		file.data = grp;
+		file.size = CASES[c].size;
+		ui->grps = &file;
+		ui->grp_count = 1;
+		kp_ui_border_colour(ui, 0);
+		kp_t_eq(T, ui->effects.colour[0], CASES[c].colour, "%s", CASES[c].name);
+		file.data = exact_file(T, grp, CASES[c].size);
+		kp_ui_border_colour(ui, 0);
+	}
+}
+
 /* A console that cannot be made (no console art) leaves no live mark and no game input procedures: a ready room's
  * capture would install them later for a game its Cancel ends (kp_ui_install_game_input refuses without the mark). */
 static void failed_console_leaves_no_game_input(KpT *T)
@@ -2870,7 +2995,7 @@ static void save_dialog_reports_a_file_that_stays(KpT *T)
 		kp_t_eq(T, del.calls, pass + 1, "the host asked to delete");
 		kp_t_eq_str(T, del.name, "alpha", NULL);
 		kp_t_eq_str(T, kp_t_ui_bin(ui, ui->open, name, sizeof name), "rez\\ok.bin", "the error box");
-		kp_ui_format_name_xy(want, sizeof want, kp_ui_tbl(ui, KP_UI_NETWORK, pass + 1), (const uint8_t *)"alpha", 0, 0);
+		kp_ui_format(want, sizeof want, kp_ui_tbl(ui, KP_UI_NETWORK, pass + 1), (const uint8_t *)"alpha", 0, 0);
 		kp_t_ok(T, want[0] != 0, "network.tbl string %d", pass + 1);
 		kp_t_eq_str(T, ui->box.text, want, "network.tbl string %d with the name", pass + 1);
 		kp_t_eq(T, kp_t_ui_take_commands(ui, NULL, &size), 0, "no save sent");
@@ -2946,6 +3071,55 @@ static void network_save_names_are_windows_1252(KpT *T)
 	kp_t_eq_str(T, ui->box.text, (const char *)kp_ui_tbl(ui, KP_UI_NETWORK, NET_INVALID_CHARACTER), "Invalid character");
 	kp_t_eq(T, kp_t_ui_take_commands(ui, NULL, &size), 0, "no save sent");
 	ui->menus.multiplayer = 0;
+}
+
+/* A replace's Ok deletes the old file before the save command goes (ConfirmOverwriteSaveCallback 0x49b010), so a
+ * multiplayer game refuses a listed name windows-1252 cannot hold (a single player's save of the same ID) before it asks:
+ * the file stays. A single player's game replaces it. */
+static void a_network_save_replaces_no_name_it_cannot_send(KpT *T)
+{
+	enum { ID_OK = -2, NET_INVALID_CHARACTER = 0x58 };
+	static const char NAME[] = "\320\234\320\270\321\201\321\201\320\270\321\217 5"; /* Russian for "Mission 5" */
+	int net;
+	if (!kp_t_ready(T, "test_kp_ui.a_network_save_replaces_no_name_it_cannot_send", GAME_FILES)) return;
+	/* 0 a single player's, 1 a network game's, 2 a multiplayer game no menu chose (--seats) */
+	for (net = 0; net < 3; net++) {
+		KpGame *g = terran01(T)->g;
+		KpUi *ui = kp_t_ui(T, KP_ORACLE_UI_STRINGS)->ui;
+		Deletes del;
+		Clock c;
+		char name[128];
+		size_t size;
+		kp_ui_font_set(ui, 1);
+		theme(T, ui, 1);
+		ui->now = 1000;
+		hud(T, ui, g);
+		c.ui = ui;
+		c.now = 1000;
+		memset(&del, 0, sizeof del);
+		del.result = 1;
+		ui->delete_save = test_delete_save;
+		ui->host = &del;
+		snprintf(ui->menus.saves[0], sizeof ui->menus.saves[0], "%s", NAME);
+		ui->menus.save_count = 1;
+		ui->menus.multiplayer = net == 1;
+		g->setup.multiplayer = net == 2;
+		kp_ui_save_dialog(ui, 0);
+		frames(&c, 10);
+		(void)kp_t_ui_take_commands(ui, NULL, &size);
+		name_typed(ui, NAME);
+		dialog_click(T, &c, ID_OK);
+		kp_t_eq_str(T, kp_t_ui_bin(ui, ui->open, name, sizeof name), net ? "rez\\ok.bin" : "rez\\okcancel.bin",
+			"the answer to the listed name (%d)", net);
+		if (net) {
+			kp_t_eq_str(T, ui->box.text, (const char *)kp_ui_tbl(ui, KP_UI_NETWORK, NET_INVALID_CHARACTER),
+				"Invalid character (%d)", net);
+		}
+		dialog_click(T, &c, ID_OK);
+		kp_t_eq(T, del.calls, net == 0, "the old file deleted (%d)", net);
+		kp_t_eq(T, ui->menus.save_count, net != 0, "the listed name (%d)", net);
+		kp_t_eq(T, kp_t_ui_take_commands(ui, NULL, &size), net == 0, "the save sent (%d)", net);
+	}
 }
 
 /* --- the score's Save Replay (kp_ui_replay_save.c, replay.cpp: atlas P28) --- */
@@ -3159,7 +3333,7 @@ static void save_replay_dialog_names_a_replay(KpT *T)
 		kp_t_eq_str(T, edit_text(ui), "alpha", "the row's name");
 		dialog_click(T, &c, REPLAY_ID_OK);
 		kp_t_eq_str(T, kp_t_ui_bin(ui, ui->open, name, sizeof name), "rez\\okcancel.bin", "asked first");
-		kp_ui_format_name_xy(want, sizeof want, kp_ui_tbl(ui, KP_UI_NETWORK, NET_REPLACE), (const uint8_t *)"alpha", 0, 0);
+		kp_ui_format(want, sizeof want, kp_ui_tbl(ui, KP_UI_NETWORK, NET_REPLACE), (const uint8_t *)"alpha", 0, 0);
 		kp_t_eq_str(T, ui->box.text, want, "network.tbl 3 with the name");
 		dialog_click(T, &c, pass == 0 ? REPLAY_ID_CANCEL : REPLAY_ID_OK);
 		kp_t_eq(T, r.copies, 1 + pass, pass == 0 ? "no copy" : "copied over");
@@ -3197,14 +3371,14 @@ static void save_replay_dialog_names_a_replay(KpT *T)
 		r.delete_result = pass == 2;
 		dialog_click(T, &c, REPLAY_ID_DELETE);
 		kp_t_eq_str(T, kp_t_ui_bin(ui, ui->open, name, sizeof name), "rez\\okcancel.bin", "asked first");
-		kp_ui_format_name_xy(want, sizeof want, kp_ui_tbl(ui, KP_UI_NETWORK, NET_DELETE), (const uint8_t *)"alpha", 0, 0);
+		kp_ui_format(want, sizeof want, kp_ui_tbl(ui, KP_UI_NETWORK, NET_DELETE), (const uint8_t *)"alpha", 0, 0);
 		kp_t_eq_str(T, ui->box.text, want, "network.tbl 4 with the selected name");
 		dialog_click(T, &c, pass == 0 ? REPLAY_ID_CANCEL : REPLAY_ID_OK);
 		kp_t_eq(T, r.deletes, pass, "the host asked to delete");
 		if (pass == 1) {
 			kp_t_eq_str(T, r.deleted, "alpha", NULL);
 			kp_t_eq_str(T, kp_t_ui_bin(ui, ui->open, name, sizeof name), "rez\\ok.bin", "the failure's box");
-			kp_ui_format_name_xy(want, sizeof want, kp_ui_tbl(ui, KP_UI_NETWORK, NET_DELETE_FAILED),
+			kp_ui_format(want, sizeof want, kp_ui_tbl(ui, KP_UI_NETWORK, NET_DELETE_FAILED),
 				(const uint8_t *)"alpha", 0, 0);
 			kp_t_eq_str(T, ui->box.text, want, "network.tbl 1 with the name");
 			dialog_click(T, &c, REPLAY_ID_OK);
@@ -3850,7 +4024,7 @@ static void loaded_save_refreshes_the_console(KpT *T)
 	kp_t_ok(T, kp_load(g, row, row_size, og->name, og->identity, &err) == 0, "%s", err.msg);
 	kp_ui_hud_frame(u->ui);
 	kp_t_ok(T, g->net_mirror[0] != 0, "the network's mirror holds the loaded row");
-	for (k = 0; k < 12; k++) kp_t_eq(T, g->net_mirror[k], g->selections[g->local_player][k], "the mirror's slot %d", k + 1);
+	for (k = 0; k < 12; k++) kp_t_eq(T, g->net_mirror[k], g->selections[g->local_record][k], "the mirror's slot %d", k + 1);
 }
 
 /* A wider view centres a unit at its own centre (CenterScreenOnUnit 0x422b10 by tiles: 10, 6 of the original's
@@ -4428,6 +4602,49 @@ static void letters_scroll_the_map(KpT *T)
 	key(m, KEY_ESCAPE, KEY_ESCAPE, 5);
 	held_scrolls(ui, 'D', &dx, &dy);
 	kp_t_ok(T, dx > 0, "and a scroll key again after it");
+}
+
+/* A map smaller than the view (24 tiles wide under a 16:9 view, or low): its view stays at the map's corner on that axis,
+ * whatever asks for another. */
+static void a_map_smaller_than_the_view_stays_at_its_corner(KpT *T)
+{
+	enum { VIEW_W = 853, VIEW_H = 400, TILE_PX = 32, LAST_X = 639, LAST_Y = 479, ARROW_RIGHT = 0x27, ARROW_DOWN = 0x28 };
+	/* each map's size in tiles and its last view: 12 tiles leave (H - 12) * 32 + 8 = 8 pixels to scroll down (0x543224) */
+	static const int32_t MAPS[3][4] = { { 24, 8, 0, 0 }, { 1, 1, 0, 0 }, { 26, 12, 0, 8 } };
+	KpGame *g;
+	Menu *m;
+	KpUi *ui;
+	KpUiInput *p;
+	size_t c;
+	int k, dx, dy, icon;
+	if (!kp_t_ready(T, "test_kp_ui.a_map_smaller_than_the_view_stays_at_its_corner", GAME_FILES)) return;
+	g = terran01(T)->g;
+	m = game_menu(T, g);
+	ui = m->ui;
+	p = &ui->input;
+	frames(&m->clock, 5);
+	kp_ui_set_view(ui, VIEW_W, VIEW_H);
+	for (c = 0; c < sizeof MAPS / sizeof MAPS[0]; c++) {
+		int w = MAPS[c][0], h = MAPS[c][1], x = MAPS[c][2], y = MAPS[c][3];
+		g->map_w = w;
+		g->map_h = h;
+		kp_ui_set_screen(ui, 0, 0);
+		kp_ui_set_screen_position(ui, TILE_PX, TILE_PX);
+		kp_t_ok(T, p->screen_x == x && p->screen_y == y, "%d x %d: a view asked for: %d, %d", w, h, p->screen_x, p->screen_y);
+		kp_ui_set_screen(ui, 0, 0);
+		kp_ui_start_screen(ui);
+		kp_t_ok(T, p->screen_x == x && p->screen_y <= y, "%d x %d: the first view: %d, %d", w, h, p->screen_x, p->screen_y);
+		kp_ui_set_screen(ui, 0, 0);
+		icon = kp_ui_edge_scroll(ui, LAST_X, LAST_Y, &dx, &dy);
+		kp_t_ok(T, dx == 0 && dy == (y > 0) && (icon != 0) == (y > 0), "%d x %d: the edges scroll by %d, %d", w, h, dx, dy);
+		kp_ui_window_key(ui, 1, ARROW_RIGHT, 0);
+		kp_ui_window_key(ui, 1, ARROW_DOWN, 0);
+		for (k = 0; k < 6; k++) kp_ui_update_scroll(ui, LAST_X / 2, LAST_Y / 2);
+		kp_ui_window_key(ui, 0, ARROW_RIGHT, 0);
+		kp_ui_window_key(ui, 0, ARROW_DOWN, 0);
+		kp_ui_update_scroll(ui, LAST_X / 2, LAST_Y / 2);
+		kp_t_ok(T, p->screen_x == x && p->screen_y == y, "%d x %d: after the arrows: %d, %d", w, h, p->screen_x, p->screen_y);
+	}
 }
 
 /* A letter given to a command leaves those that had it beside it on a card without one, and no others. */
@@ -5114,6 +5331,149 @@ static void timeout_dialog_counts_down_and_drops(KpT *T)
 	kp_t_eq_str(T, modeless(m->ui, name, sizeof name), "", "the turn came");
 }
 
+/* InitVictoryDialog 0x4bd220 and OnVictoryDialogButton 0x4bd3c0: a network game's winner may stay on the map (Continue
+ * Playing: network.tbl's 0x10 and the game goes on) or end the mission, Ok's text control -10's, in a draw -22's. A
+ * replay's end and a single player's victory have their Ok alone. */
+static void a_network_winner_may_continue_playing(KpT *T)
+{
+	enum { DRAW = 5, ID_OK = -2, ID_CONTINUE = 1, TEXT_END = -10, TEXT_OK = -22, NET_CONTINUES = 0x10 };
+	static const struct { const char *name; int net, replay, result; int16_t ok_text; } CASES[] = {
+		{ "a network victory", 1, 0, VICTORY, TEXT_END }, { "a network draw", 1, 0, DRAW, TEXT_OK },
+		{ "a network game's replay", 1, 1, VICTORY, 0 }, { "a single player's victory", 0, 0, VICTORY, 0 },
+	};
+	size_t c;
+	int k, said;
+	if (!kp_t_ready(T, "test_kp_ui.a_network_winner_may_continue_playing", GAME_FILES)) return;
+	for (c = 0; c < sizeof CASES / sizeof CASES[0]; c++) {
+		KpGame *g = CASES[c].net ? net_game(T, 0) : terran01(T)->g;
+		KpTNetHost h;
+		Menu *m = CASES[c].net ? net_menu(T, g, &h) : game_menu(T, g);
+		KpUi *ui = m->ui;
+		const char *text;
+		int offered = CASES[c].net && !CASES[c].replay;
+		char name[128];
+		g->w->replay = CASES[c].replay;
+		kp_t_ok(T, kp_ui_show_result(ui, CASES[c].result) >= 0, "%s: the dialog", CASES[c].name);
+		frames(&m->clock, 4);
+		kp_t_eq_str(T, modeless(ui, name, sizeof name), "rez\\wmission.bin", "%s", CASES[c].name);
+		kp_t_eq(T, shown(m, in_modeless(m, ID_CONTINUE)), offered, "%s: Continue Playing", CASES[c].name);
+		if (!offered) continue;
+		text = (const char *)ui->controls[in_modeless(m, CASES[c].ok_text)].text;
+		kp_t_ok(T, text != NULL && text[0] != 0, "%s: control %d's text", CASES[c].name, CASES[c].ok_text);
+		kp_t_eq_str(T, (const char *)ui->controls[in_modeless(m, ID_OK)].text, text, "%s: Ok's", CASES[c].name);
+		activate(m, in_modeless(m, ID_CONTINUE));
+		kp_t_eq_str(T, modeless(ui, name, sizeof name), "", "%s: the dialog closes", CASES[c].name);
+		kp_t_ok(T, ui->game_exit == 0 && ui->result_answered, "%s: the game goes on, exit %d", CASES[c].name, ui->game_exit);
+		text = (const char *)kp_ui_tbl(ui, KP_UI_NETWORK, NET_CONTINUES);
+		for (k = 0, said = 0; k < KP_UI_LINES; k++) said |= strncmp((const char *)ui->lines.text[k], text, 17) == 0;
+		kp_t_ok(T, said, "%s: the line \"%s\"", CASES[c].name, text);
+	}
+	{ /* Ok ends the mission as a single player's */
+		KpTNetHost h;
+		Menu *m = net_menu(T, net_game(T, 0), &h);
+		(void)kp_ui_show_result(m->ui, VICTORY);
+		frames(&m->clock, 4);
+		activate(m, in_modeless(m, ID_OK));
+		kp_t_eq(T, m->ui->game_exit, 6, "Ok's exit code");
+	}
+}
+
+/* --- a team member's console (Team Melee: every member plays as its force's leader, 0x508d50, from its own record,
+ * 0x508d54) --- */
+
+#define MEMBER 0                   /* kp_t_team_setup's records: Storm ID 1's, a member; Storm ID 0's, the leader */
+#define LEADER 1
+#define CMD_SELECT 0x09
+
+/* The unit selected and given to the control group by the record's commands. */
+static void group_unit(KpGame *g, int64_t record, uint8_t group, int64_t unit)
+{
+	uint16_t ref = kp_ui_unit_ref(g, unit);
+	uint8_t select[4], assign[3];
+	select[0] = CMD_SELECT;
+	select[1] = 1;
+	select[2] = (uint8_t)ref;
+	select[3] = (uint8_t)(ref >> 8);
+	assign[0] = 0x13;
+	assign[1] = 0;
+	assign[2] = group;
+	kp_execute_command(g, record, select, sizeof select);
+	kp_execute_command(g, record, assign, sizeof assign);
+}
+
+/* The command 0x13 keeps a group in the row of the record that sent it, and the interface reads the seat's own row
+ * (0x527140 + 0x508d54's: SelectControlGroupLocal 0x463ee0, CenterViewOnControlGroup 0x463d60, SelectRecentGroupOfUnit
+ * 0x464030): a team member's number keys recall its groups, not its leader's. */
+static void a_team_members_groups_are_its_own(KpT *T)
+{
+	enum { KEY_1 = 0x31, GROUP = 1, RECENT_GROUP = 12, FAR = 200, ALT = 2 };
+	KpGameSetup s;
+	KpTNetHost h;
+	KpGame *g;
+	Menu *m;
+	KpUi *ui;
+	int64_t units[2]; /* the member's, the leader's: both the leader's player's */
+	int32_t x, y;
+	int k, count;
+	if (!kp_t_ready(T, "test_kp_ui.a_team_members_groups_are_its_own", GAME_FILES)) return;
+	kp_t_team_setup(&s, KP_RACE_TERRAN, KP_RACE_TERRAN);
+	g = kp_t_team_game(T, &s, 1)->g;
+	kp_t_ok(T, g->local_record == MEMBER && g->local_player == LEADER, "the member's seat");
+	m = net_menu(T, g, &h);
+	ui = m->ui;
+	for (k = 0; k < 2; k++) {
+		int64_t off = k == MEMBER ? -FAR : FAR;
+		units[k] = kp_unit_create(g, KP_TYPE_MARINE, g->map_w_px / 2 + off, g->map_h_px / 2 + off, LEADER);
+		kp_t_ok(T, units[k] != 0, "Marine %d", k + 1);
+		kp_unit_complete_in_place(g, units[k]);
+	}
+	group_unit(g, LEADER, GROUP, units[LEADER]);
+	kp_t_ok(T, !kp_ui_group_held(ui, GROUP), "the leader's group is not the member's");
+	key(m, KEY_1, '1', 1);
+	kp_t_ok(T, g->local_selection[0] != units[LEADER], "its number key selects nothing");
+	group_unit(g, MEMBER, GROUP, units[MEMBER]);
+	kp_t_ok(T, kp_ui_group_held(ui, GROUP), "the member's own group");
+	kp_ui_set_screen(ui, 0, 0);
+	key(m, KEY_1, '1', 1);
+	kp_t_eq(T, g->local_selection[0], units[MEMBER], "the number key selects it");
+	key(m, KEY_1, '1', 1); /* the double tap */
+	x = (int32_t)(g->u.x[units[MEMBER]] - ui->view_w / 2) & ~7;
+	y = (int32_t)(g->u.y[units[MEMBER]] - ui->view_h / 2) & ~7;
+	kp_t_ok(T, ui->input.screen_x == x && ui->input.screen_y == y, "the double tap centres on it: %d, %d, not %d, %d",
+		ui->input.screen_x, ui->input.screen_y, x, y);
+	/* Alt with a unit: the member's automatic group that holds it, by the member's stamps */
+	g->groups[MEMBER][RECENT_GROUP][0] = kp_ui_unit_ref(g, units[MEMBER]);
+	g->groups[MEMBER][RECENT_GROUP][1] = kp_ui_unit_ref(g, units[LEADER]);
+	g->recent_stamps[MEMBER][RECENT_GROUP - 10] = 1;
+	ui->input.keys[ALT] = 1;
+	kp_ui_select_units(ui, &units[MEMBER], 1, 0);
+	ui->input.keys[ALT] = 0;
+	for (k = 0, count = 0; k < KP_SLOTS; k++) count += g->local_selection[k] != 0;
+	kp_t_eq(T, count, 2, "Alt recalls the member's automatic group");
+}
+
+/* The console's race is the local race 0x5264c2, the seat's own record's (InitLocalPlayerAndChatTargets 0x443be0), not
+ * its leader's; Terran in a replay. */
+static void a_team_members_console_is_of_its_own_race(KpT *T)
+{
+	KpGameSetup s;
+	int seat;
+	char name[128];
+	if (!kp_t_ready(T, "test_kp_ui.a_team_members_console_is_of_its_own_race", GAME_FILES)) return;
+	kp_t_team_setup(&s, KP_RACE_ZERG, KP_RACE_PROTOSS); /* the member's, the leader's */
+	for (seat = MEMBER; seat <= LEADER; seat++) {
+		KpGame *g = kp_t_team_game(T, &s, seat == MEMBER)->g;
+		KpTNetHost h;
+		Menu *m = net_menu(T, g, &h);
+		kp_t_ok(T, g->local_record == seat && g->local_player == LEADER, "record %d's seat", seat);
+		kp_t_eq(T, kp_ui_local_race(m->ui), seat == MEMBER ? KP_RACE_ZERG : KP_RACE_PROTOSS, "record %d's race", seat);
+		kp_t_eq_str(T, kp_t_ui_bin(m->ui, m->ui->hud.textbox, name, sizeof name),
+			seat == MEMBER ? "rez\\ztextbox.bin" : "rez\\ptextbox.bin", "record %d's text box", seat);
+		g->w->replay = 1;
+		kp_t_eq(T, kp_ui_local_race(m->ui), KP_RACE_TERRAN, "a replay's");
+	}
+}
+
 /* A network game's options menu has Network and, below it, Hotkeys, over no other control. */
 static void network_options_have_the_hotkeys_below(KpT *T)
 {
@@ -5286,10 +5646,13 @@ static const KpTest TESTS[] = {
 	{ "result_dialogs_leave_exit_codes", result_dialogs_leave_exit_codes, 0 },
 	{ "next_game_forgets_the_last_result", next_game_forgets_the_last_result, 0 },
 	{ "panel_point_is_the_layouts", panel_point_is_the_layouts, 0 },
+	{ "a_cut_grp_draws_nothing_past_its_end", a_cut_grp_draws_nothing_past_its_end, 0 },
+	{ "a_cut_tile_grp_gives_no_colour", a_cut_tile_grp_gives_no_colour, 0 },
 	{ "failed_console_leaves_no_game_input", failed_console_leaves_no_game_input, 0 },
 	{ "end_game_resets_the_input_procedures", end_game_resets_the_input_procedures, 0 },
 	{ "save_dialog_reports_a_file_that_stays", save_dialog_reports_a_file_that_stays, 0 },
 	{ "network_save_names_are_windows_1252", network_save_names_are_windows_1252, 0 },
+	{ "a_network_save_replaces_no_name_it_cannot_send", a_network_save_replaces_no_name_it_cannot_send, 0 },
 	{ "save_replay_is_a_custom_games", save_replay_is_a_custom_games, 0 },
 	{ "save_replay_dialog_names_a_replay", save_replay_dialog_names_a_replay, 0 },
 	{ "save_replay_frame_is_dlgs_tiles_in_hd", save_replay_frame_is_dlgs_tiles_in_hd, 0 },
@@ -5316,6 +5679,7 @@ static const KpTest TESTS[] = {
 	{ "hotkeys_follow_the_layout", hotkeys_follow_the_layout, 0 },
 	{ "hotkey_texts_name_the_key", hotkey_texts_name_the_key, 0 },
 	{ "letters_scroll_the_map", letters_scroll_the_map, 0 },
+	{ "a_map_smaller_than_the_view_stays_at_its_corner", a_map_smaller_than_the_view_stays_at_its_corner, 0 },
 	{ "a_letter_leaves_its_command", a_letter_leaves_its_command, 0 },
 	{ "hotkeys_dialog_changes_the_keys", hotkeys_dialog_changes_the_keys, 0 },
 	{ "hotkeys_dialog_gives_back_a_lost_key", hotkeys_dialog_gives_back_a_lost_key, 0 },
@@ -5326,6 +5690,9 @@ static const KpTest TESTS[] = {
 	{ "network_menu_follows_the_lowest_storm_id", network_menu_follows_the_lowest_storm_id, 0 },
 	{ "network_chat_goes_to_its_recipients", network_chat_goes_to_its_recipients, 0 },
 	{ "timeout_dialog_counts_down_and_drops", timeout_dialog_counts_down_and_drops, 0 },
+	{ "a_network_winner_may_continue_playing", a_network_winner_may_continue_playing, 0 },
+	{ "a_team_members_groups_are_its_own", a_team_members_groups_are_its_own, 0 },
+	{ "a_team_members_console_is_of_its_own_race", a_team_members_console_is_of_its_own_race, 0 },
 	{ "network_options_queue_the_latency", network_options_queue_the_latency, 0 },
 	{ "network_score_lists_the_storm_players", network_score_lists_the_storm_players, 0 },
 	{ "popup_button_glows_under_the_cursor", popup_button_glows_under_the_cursor, 0 },

@@ -826,7 +826,7 @@ typedef struct KpUiScrollBar {
 #define KP_UI_LIST_NONE 0xff
 typedef struct KpUiList {
 	const uint8_t *text[KP_UI_LIST_CAPACITY];
-	uint8_t *owned[KP_UI_LIST_CAPACITY]; /* a text duplicated by flag 0x10 */
+	uint8_t *owned[KP_UI_LIST_CAPACITY]; /* a text duplicated by the flag KP_UI_LIST_OWNED */
 	uint8_t flags[KP_UI_LIST_CAPACITY];
 	uint32_t data[KP_UI_LIST_CAPACITY];
 	uint8_t count, capacity, selected, page, last_top, top, hover; /* +0x46, +0x47, +0x48, +0x4a, +0x4b, +0x4d, +0x4e */
@@ -2027,8 +2027,8 @@ void kp_ui_fill_rect(KpUi *ui, int32_t x, int32_t y, int32_t w, int32_t h, uint8
 
 /* LoadConsoleBitmap 0x4a7e20: the console art of race 0 Zerg, 1 Terran, 2 Protoss, 3 a replay's. */
 int kp_ui_load_console(KpUi *ui, int race);
-/* The interface's race 0x5264c2 (InitGamePlayers 0x4780b0): the local player's, or Terran (1) in a replay; the art
- * whose letter a replay turns to 'n' (console, statbtn, conover) asks w->replay itself. */
+/* The interface's race 0x5264c2 (kp_local_race: the seat's own, or Terran in a replay); the art whose letter a replay
+ * turns to 'n' (console, statbtn, conover) asks w->replay itself. */
 int kp_ui_local_race(const KpUi *ui);
 /* console.kpd (kept by the caller): the pieces the console is composed from on other screens; -1 when it is not one
  * (the console stays the original's). */
@@ -2218,9 +2218,10 @@ const uint8_t *kp_ui_record_name(KpUi *ui, int64_t p);
 #define KP_UI_CHAT_ALLIES 9
 /* GetForceName 0x4b2bf0: network.tbl's "Team 1".."Team 4" of a force (its low byte), "" when the table has none. */
 const uint8_t *kp_ui_force_name(KpUi *ui, int64_t force);
-/* A table string formatted as the original's SStrVPrintf with a name and two numbers (%s the name, %d x then y, %%;
- * anything else copied), never the string as a printf format: out holds at most size - 1 bytes and a 0. */
-void kp_ui_format_name_xy(char *out, size_t size, const uint8_t *format, const uint8_t *name, int64_t x, int64_t y);
+/* A table string formatted as the original's SStrVPrintf with a text and two numbers: %s the text, %d and %u the numbers
+ * (x, then y), %c the next number as a byte, %%; anything else is copied. A table string is never a printf format: a
+ * translation's or a mod's may hold any conversion. out holds at most size - 1 bytes and a 0. */
+void kp_ui_format(char *out, size_t size, const uint8_t *format, const uint8_t *text, int64_t x, int64_t y);
 void kp_ui_lines_clear_trigger(KpUi *ui);
 void kp_ui_lines_expire(KpUi *ui);
 const KpUiSurface *kp_ui_lines_layer(KpUi *ui);
@@ -2270,7 +2271,7 @@ int kp_ui_touch_target(KpUi *ui, int32_t x, int32_t y);
 enum { KP_UI_PAD_SHIFT_OFF, KP_UI_PAD_SHIFT_ONCE, KP_UI_PAD_SHIFT_LOCKED };
 void kp_ui_touch_pad(KpUi *ui, KpUiSurface *s, int32_t bw, int32_t bh, int32_t gap, const int *buttons, int count,
 	int pressed, int shift, int open, uint32_t held);
-/* The local player's groups with units in them (bit n: group n), each a group whose recall selects a unit
+/* The seat's groups with units in them (bit n: group n), each a group whose recall selects a unit
  * (kp_ui_group_held: a live, shown unit of the player's; a group keeps its units' refs after they die). */
 uint32_t kp_ui_groups_held(const KpUi *ui);
 int kp_ui_group_held(const KpUi *ui, int group);
@@ -2444,8 +2445,10 @@ void kp_ui_centre_glue_dialog(KpUiControl *d);
 void kp_ui_resume_pass(KpUi *ui);
 void kp_ui_score_free(KpUi *ui);
 /* The list boxes (kp_ui_list.c): ListBoxProc 0x4c6480 and DrawListBox 0x4c6740 (the stock type 12), AddListItem
- * 0x4c61d0 (flags 0x10: the text duplicated; the index or 0xff), InsertListItem 0x4c6a70, DeleteListItem 0x4c6f60,
- * ClearList 0x4c6ef0, SelectListItem 0x4c7250, SetListRedraw 0x4c7230, GetListSelection 0x4c6890. */
+ * 0x4c61d0 (the index or 0xff), InsertListItem 0x4c6a70, DeleteListItem 0x4c6f60, ClearList 0x4c6ef0, SelectListItem
+ * 0x4c7250, SetListRedraw 0x4c7230, GetListSelection 0x4c6890. An item keeps a pointer to its text, or with the flag
+ * KP_UI_LIST_OWNED a copy of its own: a text that moves or changes while its row stays needs it. */
+#define KP_UI_LIST_OWNED 0x10
 int kp_ui_list_proc(KpUi *ui, KpUiControl *c, KpUiEvent *e);
 void kp_ui_list_draw(KpUi *ui, KpUiControl *c, int32_t x, int32_t y, const int16_t clip[4]);
 /* The combo boxes over the same items (type 13): ComboBoxProc 0x4c63b0 (the left button's press drops the list open,
@@ -2782,6 +2785,10 @@ void kp_ui_start_screen(KpUi *ui);
 /* The multiplayer byte 0x672664: the menus' multiplayer, or the game's own when no menu chose it (--seats' hub); 0 in a
  * replay, which plays without it. */
 int kp_ui_multiplayer(const KpUi *ui);
+/* IsSinglePlayerPaused 0x47cb70: the paused flag, and no network game. A player's pause of a network game stops the
+ * others' orders and their presses on the minimap's picture (IsPaused 0x47cb60, the flag alone), not their chat, their
+ * scroll and the minimap's buttons. */
+int kp_ui_single_paused(const KpUi *ui);
 /* The options' mouse or key scroll speed the view takes: UpdateMapScroll and InitSpeedSlider 0x49f240 take the
  * multiplayer pair 0x6d314c, 0x6d3150 under the multiplayer byte, the single player's 0x6d3134, 0x6d3138 otherwise. */
 uint32_t *kp_ui_scroll_speed(KpUi *ui, int key);

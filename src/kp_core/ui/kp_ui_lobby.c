@@ -87,7 +87,6 @@
 #define CHAT_COLOUR_OWN 2
 #define CHAT_COLOUR_PLAYER 6
 #define CHAT_COLOUR_SYSTEM 4
-#define LIST_COPY 0x10
 
 /* gluAll's strings */
 #define STR_SIZE 0x20           /* "%ux%u" */
@@ -287,8 +286,7 @@ static void describe_game(KpUi *ui)
 	KpUiChat *c = ch(ui);
 	const KpUiLobby *v = lb(ui);
 	uint32_t total = (uint32_t)v->max_players + (v->save_id != 0 ? v->save_players : 0);
-	snprintf((char *)c->size, sizeof c->size, (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_SIZE), (unsigned)v->width,
-		(unsigned)v->height);
+	kp_ui_format((char *)c->size, sizeof c->size, kp_ui_tbl(ui, KP_UI_GLUALL, STR_SIZE), NULL, v->width, v->height);
 	(void)kp_ui_game_texts(ui, v->type, v->sub, v->subtype, total, v->replay, c->type_name, c->label, c->subtype);
 	set_text(ui, ID_GAME_NAME, (const uint8_t *)v->game_name);
 	set_text(ui, ID_MAP_NAME, (const uint8_t *)v->title);
@@ -351,7 +349,7 @@ static void append_line(KpUi *ui, const char *text, int kind)
 	kp_ui_select_control_font(ui, &ui->controls[list]);
 	width = list_text_width(ui, list) - ui->text.max_width;
 	if (kp_ui_text_width(&ui->text, (const uint8_t *)text) < width) {
-		at = kp_ui_list_add(ui, list, (const uint8_t *)text, (uint8_t)(colour | LIST_COPY));
+		at = kp_ui_list_add(ui, list, (const uint8_t *)text, (uint8_t)(colour | KP_UI_LIST_OWNED));
 		kp_ui_list_select(ui, list, at);
 		kp_ui_mark_dirty(ui, list);
 		return;
@@ -372,7 +370,7 @@ static void append_line(KpUi *ui, const char *text, int kind)
 		}
 		saved = rest[n];
 		rest[n] = 0;
-		at = kp_ui_list_add(ui, list, (const uint8_t *)rest, (uint8_t)(colour | LIST_COPY));
+		at = kp_ui_list_add(ui, list, (const uint8_t *)rest, (uint8_t)(colour | KP_UI_LIST_OWNED));
 		if (at == KP_UI_LIST_NONE) return;
 		kp_ui_list_select(ui, list, at);
 		if (saved == 0) break;
@@ -517,14 +515,14 @@ static const uint8_t *swap_label(KpUi *ui, int t, int side)
 			if (cursor == t) {
 				const uint8_t *format = kp_ui_tbl(ui, KP_UI_GLUALL,
 					r->kind == KP_UI_ROW_OPEN ? STR_MOVE_TO : STR_SWITCH_WITH);
-				const char *arg = r->kind == KP_UI_ROW_OPEN ? (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_HOME_TEAM + side)
-					: r->kind == KP_UI_ROW_COMPUTER ? (const char *)kp_ui_tbl(ui, KP_UI_GLUALL, STR_COMPUTER_SWAP) : r->name;
+				const uint8_t *arg = r->kind == KP_UI_ROW_OPEN ? kp_ui_tbl(ui, KP_UI_GLUALL, STR_HOME_TEAM + side)
+					: r->kind == KP_UI_ROW_COMPUTER ? kp_ui_tbl(ui, KP_UI_GLUALL, STR_COMPUTER_SWAP) : (const uint8_t *)r->name;
 				if (r->kind == KP_UI_ROW_CLOSED) {
 					cursor++;
 					continue;
 				}
 				if (format == NULL) return NULL;
-				snprintf((char *)out, KP_UI_CHAT_SWAP_LABEL, (const char *)format, arg != NULL ? arg : "");
+				kp_ui_format((char *)out, KP_UI_CHAT_SWAP_LABEL, format, arg, 0, 0);
 				return out;
 			}
 			cursor++;
@@ -1165,7 +1163,7 @@ static int slot_menu_select(KpUi *ui, KpUiControl *menu, int index)
 	case 2: {
 		char text[KP_UI_POPUP_TEXT];
 		const uint8_t *format = kp_ui_tbl(ui, KP_UI_GLUALL, STR_CONFIRM_BOOT);
-		snprintf(text, sizeof text, format != NULL ? (const char *)format : "%s", names);
+		kp_ui_format(text, sizeof text, format != NULL ? format : (const uint8_t *)"%s", (const uint8_t *)names, 0, 0);
 		c->confirm_row = row;
 		c->confirm_action = (int)value;
 		kp_ui_menus_ok_cancel_popup(ui, (const uint8_t *)text, confirm_done);
